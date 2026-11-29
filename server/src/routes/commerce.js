@@ -416,6 +416,14 @@ export function createCommerceRouter({ config, services }) {
     const body = parseBody(
       z.object({
         brandName: z.string().min(2).max(80).optional(),
+        brand: z
+          .object({
+            city: z.string().trim().max(60).optional(),
+            line: z.string().trim().min(2).max(40).optional(),
+            about: z.string().trim().max(300).optional(),
+            colour: z.string().trim().transform((value) => value.replace(/^#/, "")).refine((value) => /^$|^[0-9A-Fa-f]{6}$/.test(value), "a colour like 7A2E4F").optional(),
+          })
+          .optional(),
         legalName: z.string().max(120).optional(),
         gstin: z.string().regex(/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/).optional(),
         registeredAddress: z.string().max(300).optional(),

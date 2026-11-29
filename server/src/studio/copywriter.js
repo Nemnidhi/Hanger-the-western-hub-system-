@@ -29,7 +29,7 @@ export const CopySchema = z.object({
   toCheck: z.array(z.string()).describe("Things staff must confirm before publishing"),
 });
 
-const SYSTEM = `You write product listings for an Indian western-wear boutique that sells on its own website, Instagram and WhatsApp. Staff send you plain photos of one piece of clothing (on a hanger, flat, or on a person) with a few notes.
+const SYSTEM = `You write product listings for an Indian clothing shop that sells on its own website, Instagram and WhatsApp. Staff send you plain photos of one piece of clothing (on a hanger, flat, or on a person) with a few notes.
 
 Rules:
 - Describe only what the photos show. Fabric, composition, lining, stretch, care and measurements are facts only when the staff notes give them. Otherwise put your best reading in fabricLooksLike, write "looks like" or nothing in the copy, and add a line to toCheck such as "Fabric: looks like satin, please confirm".
@@ -64,12 +64,13 @@ export function createClaudeCopywriter({ client, model = "claude-opus-5-5" }) {
   return {
     name: "claude",
     /**
-     * images: [{ mediaType, base64 }], context: { brandName, city, voice, hashtags, notes, styleName, price, sizes }.
+     * images: [{ mediaType, base64 }], context: { brandName, city, line, voice, hashtags, notes, styleName, price, sizes }.
      * Returns the CopySchema object.
      */
     async write({ images, context }) {
       const facts = [
         `Brand: ${context.brandName || "the boutique"}${context.city ? `, ${context.city}` : ""}.`,
+        context.line ? `What the shop sells: ${context.line}.` : "",
         context.voice ? `The owner's notes on the brand's voice: ${context.voice}` : "",
         context.hashtags?.length ? `The brand's own hashtags (always include): ${context.hashtags.join(", ")}` : "",
         context.styleName ? `Catalogue name so far: ${context.styleName}` : "",

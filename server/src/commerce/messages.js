@@ -29,7 +29,7 @@ export const askSavedAddress = (order, prefix, saved) => ({
   ],
 });
 
-export const askAddressAgain = () => ({ text: "Please send the full address including the 6-digit pincode (for example: 12 Saket Nagar, near the temple, Indore 452018)." });
+export const askAddressAgain = () => ({ text: "Please send the full address including the 6-digit pincode (for example: 12 Nehru Nagar, near the temple, Bhopal 462003)." });
 
 export const askPayment = (order, { codAllowed, prepaidAllowed }) => {
   const buttons = [];

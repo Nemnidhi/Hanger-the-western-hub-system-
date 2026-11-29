@@ -11,6 +11,7 @@ export interface Style {
   slug: string;
   name: string;
   category: string;
+  part: "dress" | "top" | "bottom" | "layer" | "other";
   description: string;
   highlights: string[];
   imageAlt: string;
@@ -49,6 +50,8 @@ export interface Facets {
 
 export interface ShopInfo {
   brandName: string;
+  brand: { city: string; line: string; about: string; colour: string };
+  demo: boolean;
   legalName: string;
   address: string;
   gstin: string;
@@ -112,4 +115,29 @@ export interface CustomerOrder {
   holdUntil: string | null;
   shipTo: { name: string; address: string; pincode: string };
   shipment: { courier: string; awb: string; trackingUrl: string };
+}
+
+export type LookPart = "dress" | "top" | "bottom" | "layer";
+
+export interface StyledLook {
+  occasion: string;
+  pieces: string[];
+}
+
+export interface SavedLook {
+  _id: string;
+  name: string;
+  pieces: { styleCode: string; size: string }[];
+  createdAt?: string;
+}
+
+export interface FittingPick {
+  styleCode: string;
+  slug: string;
+  part: LookPart;
+  kind: "complete" | "swap";
+  size: string;
+  skuCode: string;
+  left: number;
+  reasons: string[];
 }

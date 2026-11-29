@@ -15,7 +15,7 @@ export function createBriefRouter({ config }) {
     const settings = await getSettings(tenantId);
     const brief = await buildBrief({ tenantId });
     const kept = await DailySummary.findOne({ tenantId, date: brief.date }).lean();
-    res.json({ brief, headline: briefHeadline(brief), text: briefText(brief, settings.brandName || "The Hanger"), sent: kept?.data?.sentAt ? { at: kept.data.sentAt, results: kept.data.results || [] } : null, settings: settings.brief });
+    res.json({ brief, headline: briefHeadline(brief), text: briefText(brief, settings.brandName), sent: kept?.data?.sentAt ? { at: kept.data.sentAt, results: kept.data.results || [] } : null, settings: settings.brief });
   }));
 
   router.post("/api/brief/send", requireAuth(), requirePermission("settings:write"), route(async (req, res) => {

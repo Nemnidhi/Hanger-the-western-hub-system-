@@ -6,6 +6,7 @@ import { ProductCard } from "@/components/ProductCard";
 import { Gallery } from "@/components/Gallery";
 import { BuyBox } from "@/components/BuyBox";
 import { rupees, titleCase } from "@/lib/format";
+import { brandOf } from "@/lib/brand";
 
 export const revalidate = 60;
 
@@ -30,7 +31,7 @@ export default async function ProductPage({ params, searchParams }: Props) {
   const [data, info] = await Promise.all([getStyle(slug), getInfo()]);
   if (!data) notFound();
   const { style, pairs, sizeChart } = data;
-  const brand = info?.brandName || "The Hanger";
+  const brand = brandOf(info).name;
 
   // Google's product data: one offer per size, in stock or not.
   const jsonLd = {
@@ -62,6 +63,10 @@ export default async function ProductPage({ params, searchParams }: Props) {
     })),
   };
 
+  // The fitting room opens with this piece on the form and what the staff pair it with.
+  const lookCodes = [style.code, ...pairs.filter((pair) => pair.part !== style.part).map((pair) => pair.code)].slice(0, 3).join(",");
+  const canTry = ["dress", "top", "bottom", "layer"].includes(style.part) && style.inStock;
+
   return (
     <div className="wrap">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
@@ -83,6 +88,11 @@ export default async function ProductPage({ params, searchParams }: Props) {
           </div>
           <div className="small muted">Price includes GST</div>
           <BuyBox style={style} sizeChart={sizeChart} startSize={query.size || ""} />
+          {canTry && (
+            <Link className="try-on" href={`/fitting-room?look=${lookCodes}`}>
+              <span aria-hidden="true">✦</span> Put it on the form with what goes with it <span aria-hidden="true">→</span>
+            </Link>
+          )}
           <div className="notes">
             <div>
               <span aria-hidden="true">✦</span>
@@ -121,6 +131,11 @@ export default async function ProductPage({ params, searchParams }: Props) {
                 Finish <em>the look</em>
               </h2>
             </div>
+            {canTry && (
+              <Link className="btn ghost" href={`/fitting-room?look=${lookCodes}`}>
+                See it together in the fitting room
+              </Link>
+            )}
           </div>
           <div className="grid">
             {pairs.map((pair) => (

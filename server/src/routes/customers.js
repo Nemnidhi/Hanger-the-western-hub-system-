@@ -1,7 +1,7 @@
 import express from "express";
 import mongoose from "mongoose";
 import { z } from "zod";
-import { Contact, Creator, CreatorPayout, Order, PointsEntry, Return, getSettings } from "../models/index.js";
+import { Contact, Creator, CreatorPayout, Order, PointsEntry, Return, SavedLook, Style, getSettings } from "../models/index.js";
 import { requireAuth, requirePermission } from "../auth/middleware.js";
 import { withTransaction, isDuplicateKeyError } from "../db.js";
 import { audit } from "../audit.js";
@@ -91,8 +91,27 @@ export function createCustomersRouter({ config }) {
       orders: orders.map((order) => ({ _id: order._id, number: order.number, channel: order.channel, status: order.status, createdAt: order.createdAt, totalPaise: order.totals.totalPaise, lines: order.lines, discount: order.discount })),
       returns,
       points,
+      looks: await savedLooks(contact._id),
     });
   }));
+
+  // The looks she saved in the website's fitting room, with each piece's name and photo, so staff can
+  // offer the whole look on WhatsApp or keep it aside at the store.
+  async function savedLooks(contactId) {
+    const looks = await SavedLook.find({ tenantId, contactId }).sort({ createdAt: -1 }).limit(10).lean();
+    const codes = [...new Set(looks.flatMap((look) => look.pieces.map((piece) => piece.styleCode)))];
+    const styles = codes.length ? await Style.find({ tenantId, code: trusted({ $in: codes }) }, { code: 1, name: 1, images: 1, pricePaise: 1, status: 1 }).lean() : [];
+    const byCode = new Map(styles.map((style) => [style.code, style]));
+    return looks.map((look) => ({
+      _id: look._id,
+      name: look.name,
+      createdAt: look.createdAt,
+      pieces: look.pieces.map((piece) => {
+        const style = byCode.get(piece.styleCode);
+        return { styleCode: piece.styleCode, size: piece.size, name: style?.name || piece.styleCode, image: style?.images?.[0] || "", pricePaise: style?.pricePaise || 0, live: style?.status === "live" };
+      }),
+    }));
+  }
 
   router.patch("/api/customers/:id", requireAuth(), requirePermission("orders:write"), route(async (req, res) => {
     const body = parseBody(

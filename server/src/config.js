@@ -59,13 +59,16 @@ const schema = z.object({
   STYLIST_MODEL: z.string().default("claude-opus-5-5"),
   PHOTOROOM_API_KEY: optional(z.string().min(10)),
   PHOTOROOM_API_BASE: z.url().default("https://image-api.photoroom.com"),
-  // Development and tests only: a local stand-in that returns the photo as it is and a template
+  // A sales demo on a public server: allows the stand-ins below in production. Only with a database
+  // whose name contains "demo", so it can never be switched on over a real shop's data.
+  DEMO_MODE: z.preprocess((value) => value === "true" || value === true, z.boolean()).default(false),
+  // Development, tests and demos only: a local stand-in that returns the photo as it is and a template
   // write-up, so the studio can be tried without either account. Refused in production.
   STUDIO_STAND_IN: z.preprocess((value) => value === "true" || value === true, z.boolean()).default(false),
-  // Development and tests only: website sign-in codes are returned to the page instead of sent on
+  // Development, tests and demos only: website sign-in codes are returned to the page instead of sent on
   // WhatsApp when no template is set. Refused in production.
   SHOP_CODE_STAND_IN: z.preprocess((value) => value === "true" || value === true, z.boolean()).default(false),
-  // Development and tests only: a rule-based stand-in for the WhatsApp stylist. Refused in production.
+  // Development, tests and demos only: a rule-based stand-in for the WhatsApp stylist. Refused in production.
   STYLIST_STAND_IN: z.preprocess((value) => value === "true" || value === true, z.boolean()).default(false),
 
   // Meta ads, on the brand's own Business Manager: the pixel (dataset) that receives purchases through
@@ -95,11 +98,13 @@ const schema = z.object({
 }).superRefine((value, ctx) => {
   const razorpay = [value.RAZORPAY_KEY_ID, value.RAZORPAY_KEY_SECRET, value.RAZORPAY_WEBHOOK_SECRET].filter(Boolean).length;
   if (razorpay && razorpay < 3) ctx.addIssue({ code: "custom", path: ["RAZORPAY_KEY_ID"], message: "Set all three Razorpay settings, or none" });
-  if (value.STUDIO_STAND_IN && value.NODE_ENV === "production") ctx.addIssue({ code: "custom", path: ["STUDIO_STAND_IN"], message: "STUDIO_STAND_IN is for development only" });
-  if (value.STYLIST_STAND_IN && value.NODE_ENV === "production") ctx.addIssue({ code: "custom", path: ["STYLIST_STAND_IN"], message: "STYLIST_STAND_IN is for development only" });
+  const live = value.NODE_ENV === "production" && !value.DEMO_MODE;
+  if (value.DEMO_MODE && !/\/[^/?]*demo[^/?]*(\?|$)/i.test(value.MONGODB_URI)) ctx.addIssue({ code: "custom", path: ["DEMO_MODE"], message: "DEMO_MODE needs a database with demo in its name" });
+  if (value.STUDIO_STAND_IN && live) ctx.addIssue({ code: "custom", path: ["STUDIO_STAND_IN"], message: "STUDIO_STAND_IN is for development only" });
+  if (value.STYLIST_STAND_IN && live) ctx.addIssue({ code: "custom", path: ["STYLIST_STAND_IN"], message: "STYLIST_STAND_IN is for development only" });
   if ((value.META_PIXEL_ID || value.META_AD_ACCOUNT_ID) && !value.META_ADS_TOKEN) ctx.addIssue({ code: "custom", path: ["META_ADS_TOKEN"], message: "META_ADS_TOKEN is needed for META_PIXEL_ID / META_AD_ACCOUNT_ID" });
   if (Boolean(value.INSTAGRAM_ACCOUNT_ID) !== Boolean(value.INSTAGRAM_ACCESS_TOKEN)) ctx.addIssue({ code: "custom", path: ["INSTAGRAM_ACCOUNT_ID"], message: "Set INSTAGRAM_ACCOUNT_ID and INSTAGRAM_ACCESS_TOKEN together" });
-  if (value.SHOP_CODE_STAND_IN && value.NODE_ENV === "production") ctx.addIssue({ code: "custom", path: ["SHOP_CODE_STAND_IN"], message: "SHOP_CODE_STAND_IN is for development only" });
+  if (value.SHOP_CODE_STAND_IN && live) ctx.addIssue({ code: "custom", path: ["SHOP_CODE_STAND_IN"], message: "SHOP_CODE_STAND_IN is for development only" });
   if (value.SHIPPING_PROVIDER === "shiprocket") {
     for (const name of ["SHIPROCKET_EMAIL", "SHIPROCKET_PASSWORD", "SHIPROCKET_WEBHOOK_TOKEN"]) {
       if (!value[name]) ctx.addIssue({ code: "custom", path: [name], message: `${name} is required for SHIPPING_PROVIDER=shiprocket` });

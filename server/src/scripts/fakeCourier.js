@@ -8,7 +8,7 @@ import { createFakeShiprocket } from "../shipping/fakeShiprocket.js";
 
 const config = loadConfig();
 const port = 4299;
-if (config.NODE_ENV === "production" || !config.SHIPROCKET_API_BASE.includes(`127.0.0.1:${port}`)) {
+if ((config.NODE_ENV === "production" && !config.DEMO_MODE) || !config.SHIPROCKET_API_BASE.includes(`127.0.0.1:${port}`)) {
   console.log("fake courier: not started (the server is not pointed at it).");
   process.exit(0);
 }

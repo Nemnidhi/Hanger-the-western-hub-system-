@@ -140,7 +140,7 @@ export function createStudioHandlers({ config, services }) {
         const sizes = style ? (await Sku.find({ tenantId, styleId: style._id }).lean()).map((sku) => sku.size) : [];
         const copy = await copywriter.write({
           images,
-          context: { brandName: settings.brandName, city: "Indore", voice: settings.studio?.voice, hashtags: settings.studio?.hashtags || [], notes: job.notes, styleName: style?.name || "", price: style ? rupees(style.pricePaise) : "", sizes },
+          context: { brandName: settings.brandName, city: settings.brand?.city || "", line: settings.brand?.line || "", voice: settings.studio?.voice, hashtags: settings.studio?.hashtags || [], notes: job.notes, styleName: style?.name || "", price: style ? rupees(style.pricePaise) : "", sizes },
         });
         await StudioJob.updateOne({ _id: jobId, tenantId }, { $set: { copy, copyStatus: "done", copyError: "" } });
       } catch (error) {

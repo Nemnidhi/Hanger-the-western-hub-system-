@@ -365,7 +365,7 @@ export async function picksFor({ tenantId, pieces, phone = "", letter = "", wais
  * What goes to her phone: inside WhatsApp's 24-hour window, a product list from the shop's Meta
  * catalogue (she can add to a cart right there); outside it, the owner's approved marketing template.
  */
-export function picksMessage({ firstName, anchorName, picks, catalogId, insideWindow, template, brandName = "The Hanger", storeLine = "" }) {
+export function picksMessage({ firstName, anchorName, picks, catalogId, insideWindow, template, brandName = "the shop", storeLine = "" }) {
   const greeting = firstName ? `Hi ${firstName}!` : "Hi!";
   const lines = picks.map((pick) => `${pick.name} (${pick.size}) ${rupees(pick.pricePaise)}`);
   if (insideWindow && catalogId) {

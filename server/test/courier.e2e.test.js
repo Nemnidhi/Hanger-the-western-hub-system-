@@ -45,7 +45,7 @@ function lastSentTo(waId) {
 }
 
 async function seed() {
-  await Settings.create({ tenantId: config.TENANT_ID, brandName: "The Hanger", legalName: "The Hanger Western Hub", gstin: "23ABCDE1234F1Z5", stateCode: "23", onlineLocationCode: "ONL" });
+  await Settings.create({ tenantId: config.TENANT_ID, brandName: "The Hanger", orderPrefix: "HWH", legalName: "The Hanger Western Hub", gstin: "23ABCDE1234F1Z5", stateCode: "23", onlineLocationCode: "ONL" });
   const [online] = await Location.create([{ tenantId: config.TENANT_ID, code: "ONL", name: "Online stock room", kind: "warehouse", address: "Indore", pincode: "452001", invoicePrefix: "IN1" }]);
   await withTransaction(async (session) => {
     const { style, skus } = await createStyle({ tenantId: config.TENANT_ID, data: { code: "DRS-001", name: "Linen midi dress", category: "dresses", pricePaise: 199900, images: ["https://img.test/1.jpg"] }, sizes: ["M"], session });

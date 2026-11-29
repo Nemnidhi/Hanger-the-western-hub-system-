@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { getCatalog } from "@/lib/server";
+import { getCatalog, getInfo } from "@/lib/server";
+import { brandOf } from "@/lib/brand";
 import { ProductCard } from "@/components/ProductCard";
 import { SortSelect } from "@/components/SortSelect";
 import { occasionWords, titleCase } from "@/lib/format";
@@ -12,7 +13,8 @@ type Params = { category?: string; size?: string; occasion?: string; sale?: stri
 export async function generateMetadata({ searchParams }: { searchParams: Promise<Params> }): Promise<Metadata> {
   const params = await searchParams;
   const title = params.sale ? "Sale" : params.category ? titleCase(params.category) : params.occasion ? `${occasionWords(params.occasion).title} outfits` : "Shop all";
-  return { title, description: `${title}: western wear from The Hanger, Indore. Free delivery across India.`, alternates: { canonical: params.category ? `/shop?category=${params.category}` : "/shop" } };
+  const { name, line, city } = brandOf(await getInfo());
+  return { title, description: `${title}: ${line.toLowerCase()} from ${[name, city].filter(Boolean).join(", ")}. Free delivery across India.`, alternates: { canonical: params.category ? `/shop?category=${params.category}` : "/shop" } };
 }
 
 export default async function Shop({ searchParams }: { searchParams: Promise<Params> }) {

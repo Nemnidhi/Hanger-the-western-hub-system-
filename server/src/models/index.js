@@ -19,5 +19,5 @@ export { Return, RETURN_REASONS, REFUND_METHODS } from "./Return.js";
 export { PointsEntry, Creator, CreatorPayout } from "./Loyalty.js";
 export { PurchaseOrder, Markdown } from "./Buying.js";
 export { Transfer } from "./Transfer.js";
-export { LoginCode, CustomerSession } from "./Shop.js";
+export { LoginCode, CustomerSession, SavedLook } from "./Shop.js";
 export { InstagramThread, InstagramMessage, InstagramComment } from "./Instagram.js";

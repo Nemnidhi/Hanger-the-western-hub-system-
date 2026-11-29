@@ -348,3 +348,12 @@ tr.clickable:hover td { background: color-mix(in srgb, var(--accent) 6%, transpa
 .eway-panel .problems { margin: 8px 0 12px 18px; color: var(--warn); }
 .challan-sign { display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; margin-top: 36px; color: #111; }
 .table td.bad { color: var(--danger); font-weight: 600; }
+
+/* Customers: looks she saved in the website's fitting room */
+.saved-looks { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; margin-bottom: 18px; }
+.saved-look { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; display: grid; gap: 8px; min-width: 0; }
+.saved-look-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.saved-look ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.saved-look li { display: flex; gap: 8px; align-items: center; font-size: 13px; min-width: 0; }
+.saved-look li img, .saved-look-none { width: 30px; height: 40px; border-radius: 6px; object-fit: cover; flex: none; background: var(--surface-2, rgba(127, 127, 127, 0.15)); }
+.saved-look li .badge { margin-left: 6px; }

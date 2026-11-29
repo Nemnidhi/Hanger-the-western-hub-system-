@@ -8,14 +8,22 @@ const slabSchema = new mongoose.Schema({ uptoPaise: { type: Number, default: nul
 const settingsSchema = new mongoose.Schema(
   {
     tenantId: { type: String, required: true },
-    brandName: { type: String, default: "The Hanger", trim: true, maxlength: 80 },
+    brandName: { type: String, default: "Your Shop", trim: true, maxlength: 80 },
+    // How the shop presents itself on its website: the city, what it sells (one short line, "Western
+    // wear"), two lines about it, and its main colour (hex, no #; blank keeps the wine of the design).
+    brand: {
+      city: { type: String, default: "", trim: true, maxlength: 60 },
+      line: { type: String, default: "Fashion", trim: true, maxlength: 40 },
+      about: { type: String, default: "", trim: true, maxlength: 300 },
+      colour: { type: String, default: "", match: /^$|^[0-9A-Fa-f]{6}$/ },
+    },
     // Printed on every GST invoice.
     legalName: { type: String, default: "", trim: true, maxlength: 120 },
     gstin: { type: String, default: "", trim: true, uppercase: true, match: /^$|^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/ },
     registeredAddress: { type: String, default: "", trim: true, maxlength: 300 },
     // GST state code of the registration (23 = Madhya Pradesh). Decides CGST+SGST versus IGST.
     stateCode: { type: String, default: "23", match: /^\d{2}$/ },
-    orderPrefix: { type: String, default: "HWH", match: /^[A-Z]{2,5}$/ },
+    orderPrefix: { type: String, default: "ORD", match: /^[A-Z]{2,5}$/ },
     // The location whose stock online orders (WhatsApp, website) are taken from and shipped.
     onlineLocationCode: { type: String, default: "", trim: true, uppercase: true },
     gstSlabs: { type: [slabSchema], default: () => DEFAULT_GST_SLABS.map((slab) => ({ ...slab })) },
@@ -74,7 +82,7 @@ const settingsSchema = new mongoose.Schema(
       tiers: {
         type: [{ _id: false, name: String, minSpendPaise: Number, multiplier: Number, perk: String }],
         default: [
-          { name: "Circle", minSpendPaise: 0, multiplier: 1, perk: "1 point for every Rs 100 she keeps" },
+          { name: "Circle", minSpendPaise: 0, multiplier: 1, perk: "1 point for every Rs 100 you keep" },
           { name: "Inner Circle", minSpendPaise: 15_000_00, multiplier: 1.5, perk: "1.5x points, first look at new drops" },
           { name: "Front Row", minSpendPaise: 40_000_00, multiplier: 2, perk: "2x points, private trial hour" },
         ],
@@ -166,7 +174,7 @@ const settingsSchema = new mongoose.Schema(
     studio: {
       backdrop: { type: String, default: "F4ECE6", match: /^[0-9A-Fa-f]{6}$/ },
       voice: { type: String, default: "", maxlength: 600 },
-      hashtags: { type: [String], default: ["TheHangerIndore", "IndoreFashion", "WesternWear"] },
+      hashtags: { type: [String], default: [] },
     },
     // Price tags for the label printer: the brand line at the top, an optional link for the QR code
     // ("{code}" is replaced by the size code), a short line under the QR (the website, say), and the

@@ -7,17 +7,18 @@ import { Footer } from "@/components/Footer";
 import { AddedToast } from "@/components/AddedToast";
 import { AttributionKeeper } from "@/components/Attribution";
 import { getInfo, siteUrl } from "@/lib/server";
+import { brandOf, brandColours } from "@/lib/brand";
 
 const serif = Fraunces({ subsets: ["latin"], variable: "--font-serif", style: ["normal", "italic"], display: "swap" });
 const sans = Manrope({ subsets: ["latin"], variable: "--font-sans", display: "swap" });
 
 export async function generateMetadata(): Promise<Metadata> {
   const info = await getInfo();
-  const brand = info?.brandName || "The Hanger";
+  const { name: brand, line, city, about } = brandOf(info);
   return {
     metadataBase: new URL(siteUrl()),
-    title: { default: `${brand} · Western wear, Indore`, template: `%s · ${brand}` },
-    description: `${brand}: dresses, co-ords, tops, denim and jackets picked in Indore. Free delivery across India, cash on delivery, free size exchange.`,
+    title: { default: `${brand} · ${[line, city].filter(Boolean).join(", ")}`, template: `%s · ${brand}` },
+    description: about || `${brand}: ${line.toLowerCase()}${city ? ` from ${city}` : ""}. Free delivery across India, cash on delivery, free size exchange.`,
     openGraph: { siteName: brand, type: "website", locale: "en_IN" },
     alternates: { canonical: "/" },
   };
@@ -27,8 +28,9 @@ export const viewport: Viewport = { width: "device-width", initialScale: 1, view
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const info = await getInfo();
+  const brand = brandOf(info);
   return (
-    <html lang="en-IN" className={`${serif.variable} ${sans.variable}`}>
+    <html lang="en-IN" className={`${serif.variable} ${sans.variable}`} style={brandColours(brand.colour)}>
       <body>
         <BagProvider>
           <AttributionKeeper />
@@ -36,6 +38,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <div className="ticker-track">
               {[0, 1].map((copy) => (
                 <span key={copy} style={{ display: "inline-flex", gap: 48 }}>
+                  {info?.demo && <span>Demo shop: orders here are not real</span>}
                   <span>{info?.shippingNote || "Free delivery across India"}</span>
                   <span>{info?.returnsNote || "Free size exchange"}</span>
                   <span>Members get points on every piece they keep</span>
@@ -43,7 +46,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               ))}
             </div>
           </div>
-          <Header brand={info?.brandName || "The Hanger"} />
+          <Header brand={brand.name} tagline={[brand.line, brand.city].filter(Boolean).join(" · ")} />
           <main>{children}</main>
           <Footer info={info} />
           <AddedToast />

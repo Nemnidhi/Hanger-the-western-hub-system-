@@ -10,7 +10,8 @@ interface BagValue {
   lines: BagLine[];
   ready: boolean;
   count: number;
-  add: (line: Omit<BagLine, "qty">, qty?: number) => void;
+  /** `quiet` skips the "Added to your bag" toast (the fitting room says so itself for a whole look). */
+  add: (line: Omit<BagLine, "qty">, qty?: number, quiet?: boolean) => void;
   setQty: (skuCode: string, qty: number) => void;
   remove: (skuCode: string) => void;
   clear: () => void;
@@ -51,11 +52,11 @@ export function BagProvider({ children }: { children: ReactNode }) {
     }
   }, [lines, ready]);
 
-  const add = useCallback((line: Omit<BagLine, "qty">, qty = 1) => {
+  const add = useCallback((line: Omit<BagLine, "qty">, qty = 1, quiet = false) => {
     setLines((current) => {
       const found = current.find((row) => row.skuCode === line.skuCode);
       const next = found ? current.map((row) => (row.skuCode === line.skuCode ? { ...row, ...line, qty: Math.min(20, row.qty + qty) } : row)) : [...current, { ...line, qty }];
-      setLastAdded(next.find((row) => row.skuCode === line.skuCode) || null);
+      if (!quiet) setLastAdded(next.find((row) => row.skuCode === line.skuCode) || null);
       return next;
     });
   }, []);

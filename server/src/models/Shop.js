@@ -36,5 +36,24 @@ const customerSessionSchema = new mongoose.Schema(
 );
 customerSessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
+// A look she put together in the website's fitting room and saved: up to four pieces (a dress, or a
+// top and a bottom, and a layer), each with the size she chose. Staff see her saved looks on her record.
+const savedLookSchema = new mongoose.Schema(
+  {
+    ...tenantField,
+    contactId: { type: ObjectId, ref: "Contact", required: true },
+    name: { type: String, default: "My look", maxlength: 60 },
+    pieces: {
+      type: [{ _id: false, styleCode: { type: String, required: true }, size: { type: String, default: "" } }],
+      validate: [(list) => list.length >= 1 && list.length <= 4, "A look has one to four pieces"],
+    },
+    key: { type: String, required: true },
+  },
+  { timestamps: true },
+);
+savedLookSchema.index({ tenantId: 1, contactId: 1, key: 1 }, { unique: true });
+savedLookSchema.index({ tenantId: 1, contactId: 1, createdAt: -1 });
+
 export const LoginCode = mongoose.models.LoginCode || mongoose.model("LoginCode", loginCodeSchema);
+export const SavedLook = mongoose.models.SavedLook || mongoose.model("SavedLook", savedLookSchema);
 export const CustomerSession = mongoose.models.CustomerSession || mongoose.model("CustomerSession", customerSessionSchema);

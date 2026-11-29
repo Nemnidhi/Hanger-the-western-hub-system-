@@ -169,4 +169,4 @@ orderSchema.index({ tenantId: 1, "discount.creatorId": 1, createdAt: -1 });
 
 export const Order = mongoose.models.Order || mongoose.model("Order", orderSchema);
 
-export const orderLabel = (order, prefix = "HWH") => `${prefix}-${order.number}`;
+export const orderLabel = (order, prefix = "ORD") => `${prefix}-${order.number}`;

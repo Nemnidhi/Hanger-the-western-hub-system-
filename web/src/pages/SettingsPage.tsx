@@ -55,6 +55,7 @@ function BusinessForm({ settings, paymentsReady, locations, canWrite, onSaved }:
         method: "PATCH",
         body: {
           brandName: form.brandName.trim(),
+          brand: { city: form.city.trim(), line: form.line.trim() || "Fashion", about: form.about.trim(), colour: form.colour.trim().replace(/^#/, "") },
           legalName: form.legalName.trim(),
           ...(form.gstin.trim() ? { gstin: form.gstin.trim().toUpperCase() } : {}),
           registeredAddress: form.registeredAddress.trim(),
@@ -78,6 +79,22 @@ function BusinessForm({ settings, paymentsReady, locations, canWrite, onSaved }:
           <div className="field">
             <label htmlFor="brand">Brand name</label>
             <input id="brand" className="input" value={form.brandName} onChange={set("brandName")} />
+          </div>
+          <div className="field">
+            <label htmlFor="brand-city">City</label>
+            <input id="brand-city" className="input" maxLength={60} value={form.city} onChange={set("city")} />
+          </div>
+          <div className="field">
+            <label htmlFor="brand-line">What you sell</label>
+            <input id="brand-line" className="input" maxLength={40} value={form.line} onChange={set("line")} placeholder="Western wear" />
+          </div>
+          <div className="field">
+            <label htmlFor="brand-colour">Website colour</label>
+            <input id="brand-colour" className="input" maxLength={7} value={form.colour} onChange={set("colour")} placeholder="7A2E4F (blank: wine)" />
+          </div>
+          <div className="field span-2">
+            <label htmlFor="brand-about">Two lines about the shop (website)</label>
+            <input id="brand-about" className="input" maxLength={300} value={form.about} onChange={set("about")} />
           </div>
           <div className="field span-2">
             <label htmlFor="legal">Legal name (on invoices)</label>
@@ -380,7 +397,7 @@ function BroadcastsForm({ settings, canWrite, onSaved }: { settings: Settings; c
 }
 
 function StudioForm({ settings, canWrite, onSaved }: { settings: Settings; canWrite: boolean; onSaved: () => void }) {
-  const initial = () => ({ backdrop: `#${settings.studio?.backdrop || "F4ECE6"}`, voice: settings.studio?.voice || "", hashtags: (settings.studio?.hashtags || ["TheHangerIndore", "IndoreFashion", "WesternWear"]).map((tag) => `#${tag}`).join(" ") });
+  const initial = () => ({ backdrop: `#${settings.studio?.backdrop || "F4ECE6"}`, voice: settings.studio?.voice || "", hashtags: (settings.studio?.hashtags || []).map((tag) => `#${tag}`).join(" ") });
   const [form, setForm] = useState(initial);
   useEffect(() => setForm(initial()), [settings]); // eslint-disable-line react-hooks/exhaustive-deps
   const { busy, error, run } = useRun();
@@ -496,10 +513,14 @@ function TagsForm({ settings, canWrite, onSaved }: { settings: Settings; canWrit
 function toForm(settings: Settings) {
   return {
     brandName: settings.brandName || "",
+    city: settings.brand?.city || "",
+    line: settings.brand?.line || "Fashion",
+    about: settings.brand?.about || "",
+    colour: settings.brand?.colour || "",
     legalName: settings.legalName || "",
     gstin: settings.gstin || "",
     registeredAddress: settings.registeredAddress || "",
-    orderPrefix: settings.orderPrefix || "HWH",
+    orderPrefix: settings.orderPrefix || "ORD",
     onlineLocationCode: settings.onlineLocationCode || "",
     defaultHsn: settings.defaultHsn || "6204",
     paymentHoldMinutes: String(settings.paymentHoldMinutes || 30),

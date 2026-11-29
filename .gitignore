@@ -9,3 +9,5 @@ dist/
 .next/
 next-env.d.ts
 *.tsbuildinfo
+.next-*/
+hanger.tar.gz

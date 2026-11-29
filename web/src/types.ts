@@ -158,6 +158,7 @@ export interface Invoice {
 
 export interface Settings {
   brandName: string;
+  brand?: { city?: string; line?: string; about?: string; colour?: string };
   legalName: string;
   gstin: string;
   registeredAddress: string;

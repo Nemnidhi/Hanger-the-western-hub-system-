@@ -191,6 +191,21 @@ section.block { padding: 84px 0; }
 .size-head { display: flex; justify-content: space-between; align-items: baseline; margin-top: 22px; font-size: 14px; }
 .notes { display: grid; gap: 10px; margin: 26px 0; padding: 18px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: 14px; }
 .notes div { display: flex; gap: 10px; }
+.fr-promo { display: grid; grid-template-columns: 1.1fr 1fr; gap: 40px; align-items: center; text-decoration: none; background: linear-gradient(120deg, #f6ede3, var(--blush)); border-radius: 32px; padding: 48px; overflow: hidden; }
+.fr-promo h2 { font-size: clamp(32px, 4.2vw, 54px); line-height: 1.02; margin: 10px 0 14px; }
+.fr-promo p { max-width: 440px; margin: 0 0 24px; }
+.fr-promo-cards { position: relative; height: 300px; }
+.fr-promo-cards span { position: absolute; width: 42%; aspect-ratio: 3 / 4; border-radius: 18px; overflow: hidden; background: var(--bg); box-shadow: 0 24px 40px -24px rgba(31, 26, 30, 0.5); transition: transform 0.6s var(--ease); }
+.fr-promo-cards span:nth-child(1) { left: 12%; top: 0; transform: rotate(-4deg); }
+.fr-promo-cards span:nth-child(2) { left: 34%; top: 18%; z-index: 2; }
+.fr-promo-cards span:nth-child(3) { left: 56%; top: 4%; transform: rotate(5deg); z-index: 3; }
+.fr-promo:hover .fr-promo-cards span:nth-child(1) { transform: rotate(-7deg) translateX(-8px); }
+.fr-promo:hover .fr-promo-cards span:nth-child(3) { transform: rotate(8deg) translateX(8px); }
+.fr-promo-cards img { width: 100%; height: 100%; object-fit: cover; }
+.try-on { display: flex; align-items: center; gap: 10px; margin-top: 14px; padding: 14px 18px; border-radius: 16px; background: #f6ede3; border: 1px solid var(--line); font-weight: 600; font-size: 14px; text-decoration: none; transition: border-color 0.2s; }
+.try-on:hover { border-color: var(--ink); }
+.try-on span:first-child { color: var(--gold); }
+.try-on span:last-child { margin-left: auto; }
 .highlights { margin: 14px 0; padding-left: 18px; }
 .chart { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 14px; }
 .chart th, .chart td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; }
@@ -245,6 +260,8 @@ footer.site a { text-decoration: none; }
 footer.site a:hover { text-decoration: underline; }
 
 @media (max-width: 960px) {
+  .fr-promo { grid-template-columns: minmax(0, 1fr); padding: 32px 24px; gap: 24px; }
+  .fr-promo-cards { height: 220px; }
   .hero-grid, .pdp, .two-col, .band { grid-template-columns: 1fr; }
   .rail-stage { height: 400px; }
   .rail-item { width: 170px; }

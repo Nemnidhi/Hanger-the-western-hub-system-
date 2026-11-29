@@ -114,7 +114,7 @@ export default function Checkout() {
                 </div>
                 <div className="field">
                   <label htmlFor="ship-address">House, street, area, city</label>
-                  <textarea id="ship-address" className="input" autoComplete="street-address" value={address.address} onChange={(event) => setAddress({ ...address, address: event.target.value })} placeholder="Flat 12, Shanti Apartment, Vijay Nagar, near C21 mall, Indore" />
+                  <textarea id="ship-address" className="input" autoComplete="street-address" value={address.address} onChange={(event) => setAddress({ ...address, address: event.target.value })} placeholder="Flat 12, Shanti Apartment, Main Road, near City Mall" />
                 </div>
                 <div className="field" style={{ maxWidth: 220 }}>
                   <label htmlFor="ship-pin">Pincode</label>

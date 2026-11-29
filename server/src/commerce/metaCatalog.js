@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { Sku, StockLevel, Style } from "../models/index.js";
+import { getSettings } from "../models/Settings.js";
 import { RetryableError } from "../jobs/queue.js";
 
 // Keeps Meta's commerce catalogue (shown in WhatsApp and Instagram) in step with our own: every size
@@ -9,7 +10,7 @@ import { RetryableError } from "../jobs/queue.js";
 
 const BATCH = 500;
 
-export function metaItem({ sku, style, available, storeUrl }) {
+export function metaItem({ sku, style, available, storeUrl, brand = "Your Shop" }) {
   const item = {
     id: sku.code,
     item_group_id: style.code,
@@ -19,7 +20,7 @@ export function metaItem({ sku, style, available, storeUrl }) {
     inventory: style.status === "live" ? Math.max(0, available) : 0,
     condition: "new",
     price: `${(sku.pricePaise / 100).toFixed(2)} INR`,
-    brand: "The Hanger",
+    brand,
     size: sku.size,
   };
   if (style.attributes?.colour) item.color = style.attributes.colour;
@@ -35,6 +36,7 @@ export function createMetaCatalogHandlers({ config, fetchImpl = fetch, now = () 
   return {
     async "catalog.syncMeta"() {
       if (!config.META_CATALOG_ID) return;
+      const { brandName } = await getSettings(tenantId);
       const url = `${config.META_GRAPH_BASE.replace(/\/$/, "")}/${config.META_GRAPH_VERSION}/${config.META_CATALOG_ID}/items_batch`;
       for (let round = 0; round < 50; round += 1) {
         const skus = await Sku.find({ tenantId, metaDirty: true }).sort({ updatedAt: 1 }).limit(BATCH);
@@ -49,7 +51,7 @@ export function createMetaCatalogHandlers({ config, fetchImpl = fetch, now = () 
         // A draft style never goes to Meta; one that was live and is now archived goes as out of stock.
         const requests = skus
           .filter((sku) => styleById.get(String(sku.styleId))?.status !== "draft")
-          .map((sku) => ({ method: "UPDATE", data: metaItem({ sku, style: styleById.get(String(sku.styleId)), available: availableBySku.get(String(sku._id)) || 0, storeUrl: config.PUBLIC_STORE_URL }) }));
+          .map((sku) => ({ method: "UPDATE", data: metaItem({ sku, style: styleById.get(String(sku.styleId)), available: availableBySku.get(String(sku._id)) || 0, storeUrl: config.PUBLIC_STORE_URL, brand: brandName }) }));
         const startedAt = now();
         if (requests.length) {
           let response;

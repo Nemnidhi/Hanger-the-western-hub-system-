@@ -24,6 +24,7 @@ import {
   shopStyle,
   verifyLoginCode,
 } from "../commerce/shop.js";
+import { deleteLook, fittingPicks, fittingRoom, listLooks, saveLook } from "../commerce/fitting.js";
 
 // The website storefront's API (/api/shop/...). Reading the collection is public; the bag's price is
 // public too (members' prices and points need her signed in); orders and the account need her
@@ -37,7 +38,7 @@ export function createShopRouter({ config, services }) {
   const tenantId = config.TENANT_ID;
   const razorpayReady = Boolean(services?.razorpay);
   const secure = config.NODE_ENV === "production";
-  const standIn = config.SHOP_CODE_STAND_IN && config.NODE_ENV !== "production";
+  const standIn = config.SHOP_CODE_STAND_IN && (config.NODE_ENV !== "production" || config.DEMO_MODE);
 
   const signedIn = async (req) => {
     const found = await customerFor(req, { tenantId });
@@ -45,7 +46,7 @@ export function createShopRouter({ config, services }) {
     return found.contact;
   };
 
-  router.get("/api/shop/info", route(async (req, res) => res.json(await shopInfo({ tenantId, razorpayReady }))));
+  router.get("/api/shop/info", route(async (req, res) => res.json(await shopInfo({ tenantId, razorpayReady, demo: config.DEMO_MODE }))));
 
   router.get("/api/shop/catalog", route(async (req, res) => {
     const query = z.object({ category: z.string().max(40).default(""), size: z.string().max(12).default(""), occasion: z.string().max(40).default(""), sale: z.string().optional(), sort: z.enum(["new", "price_low", "price_high"]).default("new") }).parse(req.query);
@@ -55,6 +56,55 @@ export function createShopRouter({ config, services }) {
   router.get("/api/shop/styles/:code", route(async (req, res) => res.json(await shopStyle({ tenantId, code: req.params.code }))));
 
   router.get("/api/shop/search", route(async (req, res) => res.json(await shopSearch({ tenantId, q: String(req.query.q || "").slice(0, 100) }))));
+
+  // ---- The fitting room ----------------------------------------------------------------------------
+  router.get("/api/shop/fitting", route(async (req, res) => res.json(await fittingRoom({ tenantId }))));
+
+  // Picks for the look on the form. Public; her size and history count when she is signed in.
+  router.post("/api/shop/fitting/picks", route(async (req, res) => {
+    const body = parseBody(z.object({ pieces: z.array(z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{3,40}$/)).min(1).max(4), size: z.string().trim().toUpperCase().max(6).default(""), waist: z.string().trim().regex(/^\d{0,2}$/).default("") }), req);
+    const found = await customerFor(req, { tenantId });
+    res.json(await fittingPicks({ tenantId, pieces: body.pieces, contact: found?.contact || null, letter: body.size, waist: body.waist }));
+  }));
+
+  const lookBody = z.object({
+    name: z.string().trim().max(60).default(""),
+    pieces: z.array(z.object({ styleCode: z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{3,40}$/), size: z.string().trim().toUpperCase().max(12).default("") })).min(1).max(4),
+  });
+
+  router.get("/api/shop/looks", route(async (req, res) => {
+    const contact = await signedIn(req);
+    res.json({ looks: await listLooks({ tenantId, contactId: contact._id }) });
+  }));
+
+  router.post("/api/shop/looks", route(async (req, res) => {
+    const contact = await signedIn(req);
+    const body = parseBody(lookBody, req);
+    const saved = await saveLook({ tenantId, contactId: contact._id, name: body.name, pieces: body.pieces });
+    res.status(saved.already ? 200 : 201).json(saved);
+  }));
+
+  // Looks she saved on this phone before signing in, moved to her account in one go.
+  router.post("/api/shop/looks/import", route(async (req, res) => {
+    const contact = await signedIn(req);
+    const body = parseBody(z.object({ looks: z.array(lookBody).max(8) }), req);
+    let moved = 0;
+    for (const look of body.looks) {
+      try {
+        await saveLook({ tenantId, contactId: contact._id, name: look.name, pieces: look.pieces });
+        moved += 1;
+      } catch (error) {
+        if (error.status !== 404 && error.status !== 409) throw error; // a piece no longer sold, or the list is full
+      }
+    }
+    res.json({ moved, looks: await listLooks({ tenantId, contactId: contact._id }) });
+  }));
+
+  router.delete("/api/shop/looks/:id", route(async (req, res) => {
+    const contact = await signedIn(req);
+    await deleteLook({ tenantId, contactId: contact._id, id: req.params.id });
+    res.json({ ok: true });
+  }));
 
   // ---- Sign-in -------------------------------------------------------------------------------------
   router.post("/api/shop/login/code", route(async (req, res) => {

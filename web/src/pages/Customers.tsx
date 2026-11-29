@@ -32,6 +32,7 @@ interface Profile {
   orders: { _id: string; number: number; channel: string; status: string; createdAt: string; totalPaise: number; lines: Line[]; discount?: { code: string; kind: string; pointsUsed: number } }[];
   returns: { _id: string; number: number; orderNumber: number; at: string; lines: { skuCode: string; qty: number; reason: string }[]; refund: { method: string; amountPaise: number } }[];
   points: { _id: string; kind: string; points: number; note: string; at: string; by: string }[];
+  looks?: { _id: string; name: string; createdAt: string; pieces: { styleCode: string; size: string; name: string; image: string; pricePaise: number; live: boolean }[] }[];
 }
 interface Statement { month: string; orders: number; netSalesPaise: number; commissionPaise: number; tdsPaise: number; payablePaise: number; lines: { orderId: string; number: number; invoice: string; customer: string; netPaise: number }[]; payout: { paidPaise: number; reference: string; paidAt: string } | null }
 interface Creator { _id: string; name: string; code: string; phone: string; instagram: string; upi: string; discountPct: number; commissionPct: number; tdsPct: number; active: boolean; notes: string; statement: Statement }
@@ -245,6 +246,36 @@ function CustomerView({ id, me, onClose, onChanged }: { id: string; me: Me; onCl
               Close
             </button>
           </div>
+
+          {profile.looks && profile.looks.length > 0 && (
+            <>
+              <h3>Looks she saved on the website</h3>
+              <p className="muted small-text">From the fitting room. Offer the whole look on WhatsApp, or keep it aside for her at the store.</p>
+              <div className="saved-looks">
+                {profile.looks.map((look) => (
+                  <div key={look._id} className="saved-look">
+                    <div className="saved-look-head">
+                      <strong>{look.name}</strong>
+                      <span className="muted small-text">
+                        {dateOnly(look.createdAt)} · {rupees(look.pieces.reduce((sum, piece) => sum + piece.pricePaise, 0))}
+                      </span>
+                    </div>
+                    <ul>
+                      {look.pieces.map((piece) => (
+                        <li key={piece.styleCode}>
+                          {piece.image ? <img src={piece.image} alt="" /> : <span className="saved-look-none" />}
+                          <span>
+                            {piece.name} <span className="muted">({piece.styleCode}{piece.size ? `, size ${piece.size}` : ""})</span>
+                            {!piece.live && <span className="badge warn">not live</span>}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
 
           <h3>Orders and bills</h3>
           {profile.orders.length ? (

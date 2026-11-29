@@ -1,24 +1,27 @@
 // Fills a DEVELOPMENT database with a demo boutique: two locations, suppliers, twelve live styles with
-// stock (plain colour swatches as photos), staff logins and orders in every state. It wipes the
+// stock (drawings of the pieces as photos), staff logins and orders in every state. It wipes the
 // database first, so it refuses to run in production or on a database whose name lacks "dev"/"demo".
-//   node src/scripts/seedDemo.js
+//   node src/scripts/seedDemo.js [--name "Shop name"] [--city "City"] [--line "Western wear"] [--colour 7A2E4F]
+// With DEMO_MODE (a demo on a public server) the logins are @demo.local with a fresh password, printed
+// once (or set DEMO_PASSWORD).
 import path from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
-import { deflateSync, crc32 } from "node:zlib";
 import mongoose from "mongoose";
+import { parseArgs } from "node:util";
 import { loadConfig } from "../config.js";
 import { connectDb, withTransaction } from "../db.js";
 import { Contact, Location, Order, Settings, Supplier, Template, User } from "../models/index.js";
 import { createStyle } from "../commerce/catalog.js";
 import { receiveStock } from "../commerce/stock.js";
 import { choosePayment, markPacked, markShipped, placeOnlineOrder, setAddress, storeSale } from "../commerce/orders.js";
-import { hashPassword } from "../security/password.js";
+import { hashPassword, temporaryPassword } from "../security/password.js";
 import { encryptField } from "../security/fieldEncryption.js";
 import { generateTotpSecret } from "../security/totp.js";
+import { garmentSvg } from "./demoArt.js";
 
 const config = loadConfig();
 const dbName = new URL(config.MONGODB_URI.replace(/^mongodb(\+srv)?:/, "http:")).pathname.slice(1);
-if (config.NODE_ENV === "production" || !/dev|demo/i.test(dbName)) {
+if ((config.NODE_ENV === "production" && !config.DEMO_MODE) || !/dev|demo/i.test(dbName)) {
   console.error(`Refusing to wipe "${dbName}": the demo seed only runs on a database named *dev* or *demo*, never in production.`);
   process.exit(1);
 }
@@ -26,44 +29,29 @@ await connectDb(config.MONGODB_URI, { buildIndexes: false });
 await mongoose.connection.db.dropDatabase();
 await Promise.all(Object.values(mongoose.models).map((model) => model.createIndexes()));
 const tenantId = config.TENANT_ID;
-
-/** A plain 300x400 PNG in one colour with a soft vertical fade: a stand-in product photo. */
-function swatch([r, g, b]) {
-  const width = 300;
-  const height = 400;
-  const raw = Buffer.alloc((width * 3 + 1) * height);
-  for (let y = 0; y < height; y += 1) {
-    const shade = 1 - (y / height) * 0.25;
-    const row = y * (width * 3 + 1);
-    for (let x = 0; x < width; x += 1) raw.set([Math.round(r * shade), Math.round(g * shade), Math.round(b * shade)], row + 1 + x * 3);
-  }
-  const chunk = (type, data) => {
-    const length = Buffer.alloc(4);
-    length.writeUInt32BE(data.length);
-    const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
-    const crc = Buffer.alloc(4);
-    crc.writeUInt32BE(crc32(body));
-    return Buffer.concat([length, body, crc]);
-  };
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(width, 0);
-  header.writeUInt32BE(height, 4);
-  header.set([8, 2, 0, 0, 0], 8);
-  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", header), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
-}
+const { values: args } = parseArgs({ options: { name: { type: "string" }, city: { type: "string" }, line: { type: "string" }, colour: { type: "string" } } });
+const brandName = args.name || (config.DEMO_MODE ? "Demo Boutique" : "The Hanger");
+const city = args.city || "Indore";
+const line = args.line || "Western wear";
 
 const uploadDir = path.resolve(config.UPLOAD_DIR);
 await mkdir(uploadDir, { recursive: true });
 const base = (config.PUBLIC_BASE_URL || `http://localhost:${config.PORT}`).replace(/\/$/, "");
-async function photo(name, colour) {
-  await writeFile(path.join(uploadDir, `demo-${name}.png`), swatch(colour));
-  return `${base}/media/demo-${name}.png`;
+// Two pictures a piece: the whole garment and a close-up (our own drawings, until real photos).
+async function photos(code, colour) {
+  return Promise.all(
+    [false, true].map(async (closeUp) => {
+      const file = `demo-${code.toLowerCase()}${closeUp ? "-close" : ""}.svg`;
+      await writeFile(path.join(uploadDir, file), garmentSvg(code, colour, { closeUp }));
+      return `${base}/media/${file}`;
+    }),
+  );
 }
 
-await Settings.create({ tenantId, brandName: "The Hanger", legalName: "The Hanger Western Hub (demo)", gstin: "23ABCDE1234F1Z5", registeredAddress: "MG Road, New Palasia, Indore 452001", stateCode: "23", onlineLocationCode: "ONL", shipping: { pickupLocation: "Hanger online stock room" } });
+await Settings.create({ tenantId, brandName, brand: { city, line, colour: args.colour || "" }, legalName: `${brandName} (demo)`, gstin: "23ABCDE1234F1Z5", registeredAddress: `MG Road, ${city} 452001`, stateCode: "23", orderPrefix: brandName === "The Hanger" ? "HWH" : "ORD", onlineLocationCode: "ONL", shipping: { pickupLocation: "Online stock room" } });
 const [store, online] = await Location.create([
-  { tenantId, code: "ST1", name: "MG Road store", kind: "store", address: "MG Road, New Palasia, Indore", pincode: "452001", invoicePrefix: "ST1" },
-  { tenantId, code: "ONL", name: "Online stock room", kind: "warehouse", address: "New Palasia, Indore", pincode: "452001", invoicePrefix: "IN1" },
+  { tenantId, code: "ST1", name: "Main store", kind: "store", address: `MG Road, ${city}`, pincode: "452001", invoicePrefix: "ST1" },
+  { tenantId, code: "ONL", name: "Online stock room", kind: "warehouse", address: city, pincode: "452001", invoicePrefix: "IN1" },
 ]);
 const [surat, jaipur] = await Supplier.create([
   { tenantId, name: "Surat Textiles (demo)", city: "Surat", notes: "Rayon and georgette; 10-day delivery" },
@@ -90,7 +78,7 @@ for (const item of STYLES) {
   await withTransaction(async (session) => {
     const { style, skus } = await createStyle({
       tenantId,
-      data: { code: item.code, name: item.name, category: item.category, pricePaise: item.price * 100, costPaise: Math.round(item.price * 45), supplierId: item.supplier._id, attributes: { colour: item.colour, occasion: item.occasion || [] }, pairsWith: item.pairsWith || [], sizing: item.sizing || "true", images: [await photo(item.code.toLowerCase(), item.rgb)], description: `${item.name} in ${item.colour}.` },
+      data: { code: item.code, name: item.name, category: item.category, pricePaise: item.price * 100, costPaise: Math.round(item.price * 45), supplierId: item.supplier._id, attributes: { colour: item.colour, occasion: item.occasion || [] }, pairsWith: item.pairsWith || [], sizing: item.sizing || "true", images: await photos(item.code, item.rgb), description: `${item.name} in ${item.colour}.` },
       sizes: item.sizes,
       session,
     });
@@ -106,12 +94,13 @@ for (const item of STYLES) {
 
 // Staff logins. The owner's two-step login is switched on with a known secret (shown below) so the
 // demo can be signed in to; set up a real one in production.
-const password = "Demo-hanger-2026";
+const password = process.env.DEMO_PASSWORD || (config.DEMO_MODE ? temporaryPassword() : "Demo-hanger-2026");
+const domain = config.DEMO_MODE ? "demo.local" : "hanger.local";
 const secret = generateTotpSecret();
 await User.create([
-  { tenantId, name: "Owner (demo)", email: "owner@hanger.local", role: "owner", status: "active", passwordHash: await hashPassword(password), mustChangePassword: false, twoFactor: { enabled: true, secretEnc: encryptField(secret, config.DATA_ENCRYPTION_KEY) } },
-  { tenantId, name: "Riya (store)", email: "staff@hanger.local", role: "staff", status: "active", passwordHash: await hashPassword(password), mustChangePassword: false },
-  { tenantId, name: "Aman (packing)", email: "packer@hanger.local", role: "packer", status: "active", passwordHash: await hashPassword(password), mustChangePassword: false },
+  { tenantId, name: "Owner (demo)", email: `owner@${domain}`, role: "owner", status: "active", passwordHash: await hashPassword(password), mustChangePassword: false, twoFactor: { enabled: true, secretEnc: encryptField(secret, config.DATA_ENCRYPTION_KEY) } },
+  { tenantId, name: "Riya (store)", email: `staff@${domain}`, role: "staff", status: "active", passwordHash: await hashPassword(password), mustChangePassword: false },
+  { tenantId, name: "Aman (packing)", email: `packer@${domain}`, role: "packer", status: "active", passwordHash: await hashPassword(password), mustChangePassword: false },
 ]);
 
 // Orders in every state.
@@ -144,7 +133,7 @@ await withTransaction((session) => storeSale({ tenantId, locationId: store._id, 
 
 // An approved Marketing template for broadcasts (in real use it comes from WhatsApp Manager), and two
 // more customers who agreed to offers.
-const DROP = "Hi {{1}}, new {{2}} just landed at The Hanger. Come try them on, or reply here and we'll send photos in your size.";
+const DROP = "Hi {{1}}, new {{2}} just landed. Come try them on, or reply here and we'll send photos in your size.";
 await Template.create({ tenantId, name: "new_arrivals", language: "en", category: "MARKETING", status: "APPROVED", bodyText: DROP, paramCount: 2, components: [{ type: "BODY", text: DROP }, { type: "BUTTONS", buttons: [{ type: "QUICK_REPLY", text: "Stop promotions" }] }] });
 await Contact.create([
   { tenantId, waId: "919800000111", name: "Tanvi Gupta", fit: { usualSize: "S" }, lastAddress: { pincode: "452001" }, consents: { offers: { given: true, at: at(60 * 24 * 9), source: "whatsapp:button" } } },
@@ -152,7 +141,9 @@ await Contact.create([
 ]);
 
 console.log(`Demo boutique ready in "${dbName}".`);
-console.log(`Sign in: owner@hanger.local / ${password}  (two-step code: node src/scripts/demoCode.js)`);
-console.log(`Also: staff@hanger.local and packer@hanger.local, same password, no two-step code.`);
+// On a server, put this key in an authenticator app once to show the owner's screens.
+if (config.DEMO_MODE) console.log(`Owner two-step key for an authenticator app: ${secret}`);
+console.log(`Sign in: owner@${domain} / ${password}  (two-step code: ${config.DEMO_MODE ? "from the authenticator key above" : "node src/scripts/demoCode.js"})`);
+console.log(`Also: staff@${domain} and packer@${domain}, same password, no two-step code.`);
 await writeFile(path.join(uploadDir, ".demo-totp"), secret);
 await mongoose.disconnect();

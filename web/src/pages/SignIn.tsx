@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import QRCode from "qrcode";
 import { api, ApiError, type Me } from "../api";
+import { useShopName } from "../brand";
 
 function useSubmit() {
   const [busy, setBusy] = useState(false);
@@ -34,6 +35,7 @@ export function SignIn({ me, onSignedIn }: { me: Me | null; onSignedIn: (me: Me 
 }
 
 function PasswordStep({ onDone }: { onDone: (me: Me) => void }) {
+  const shopName = useShopName();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const { busy, error, run } = useSubmit();
@@ -44,7 +46,7 @@ function PasswordStep({ onDone }: { onDone: (me: Me) => void }) {
   return (
     <form onSubmit={submit}>
       <h1>Sign in</h1>
-      <p className="muted">The Hanger, for the store's team.</p>
+      <p className="muted">{shopName ? `${shopName}, for the store's team.` : "For the store's team."}</p>
       {error && <div className="notice error" role="alert">{error}</div>}
       <div className="field">
         <label htmlFor="email">Email</label>

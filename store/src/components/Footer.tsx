@@ -1,8 +1,9 @@
 import Link from "next/link";
 import type { ShopInfo } from "@/lib/types";
+import { brandOf } from "@/lib/brand";
 
 export function Footer({ info }: { info: ShopInfo | null }) {
-  const brand = info?.brandName || "The Hanger";
+  const { name: brand, line, city, about } = brandOf(info);
   const wa = (info?.whatsapp || "").replace(/\D/g, "");
   return (
     <footer className="site">
@@ -10,7 +11,7 @@ export function Footer({ info }: { info: ShopInfo | null }) {
         <div>
           <h3>{brand}</h3>
           <p className="muted" style={{ maxWidth: 420 }}>
-            Western wear picked in Indore, from dresses and co-ords to denim and jackets. Try it on at the store, or order here and on WhatsApp.
+            {about || `${line} picked piece by piece${city ? ` in ${city}` : ""}. Try it on at the store, or order here and on WhatsApp.`}
           </p>
           {info?.address && <p className="small muted">{info.address}</p>}
         </div>

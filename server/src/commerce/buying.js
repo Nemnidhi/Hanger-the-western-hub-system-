@@ -608,7 +608,7 @@ export async function purchaseOrderText({ tenantId, po }) {
   }
   const pieces = po.lines.reduce((sum, line) => sum + line.qty, 0);
   const lines = [...byStyle.values()].map((row) => `- ${row.ref ? `${row.ref} (${row.name})` : row.name} [${row.code}]: ${row.sizes.join(", ")}`);
-  return [`Order #${po.number} from ${settings.brandName || "The Hanger"}`, ...lines, `Total ${plural(pieces, "piece")}.`, po.expectedAt ? `Needed by ${new Date(po.expectedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}.` : "", po.note || ""].filter(Boolean).join("\n");
+  return [`Order #${po.number} from ${settings.brandName}`, ...lines, `Total ${plural(pieces, "piece")}.`, po.expectedAt ? `Needed by ${new Date(po.expectedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}.` : "", po.note || ""].filter(Boolean).join("\n");
 }
 
 /** Pieces arrived against an order: into stock at the order's location, and the order's record updated. */

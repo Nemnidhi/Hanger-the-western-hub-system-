@@ -103,7 +103,7 @@ export function briefHeadline(brief) {
 }
 
 /** The brief as a WhatsApp message (WhatsApp's *bold*). */
-export function briefText(brief, brandName = "The Hanger") {
+export function briefText(brief, brandName = "your shop") {
   const s = brief.sales;
   const out = [`*Good morning. ${brandName}, ${dayWords(brief.date)}*`, ""];
   out.push(`*Yesterday:* ${rs(s.netPaise)} from ${plural(s.bills, "bill")}, ${plural(s.pieces, "piece")}${s.changePct === null ? "" : ` (${s.changePct >= 0 ? "+" : ""}${s.changePct}% on last ${new Date(`${brief.yesterday}T12:00:00+05:30`).toLocaleDateString("en-IN", { weekday: "long", timeZone: "Asia/Kolkata" })})`}.`);
@@ -137,7 +137,7 @@ export function briefText(brief, brandName = "The Hanger") {
 export async function sendBrief({ tenantId, brief, session, now = new Date() }) {
   const settings = await getSettings(tenantId, session);
   const conf = settings.brief || {};
-  const text = briefText(brief, settings.brandName || "The Hanger");
+  const text = briefText(brief, settings.brandName);
   const results = [];
   for (const phone of conf.phones || []) {
     const waId = waIdFromPhone(phone);
@@ -191,7 +191,7 @@ export function createBriefHandlers({ config, now = () => new Date() }) {
       const { withTransaction } = await import("../db.js");
       const tenantId = config.TENANT_ID;
       const settings = await getSettings(tenantId);
-      const text = briefText(await buildBrief({ tenantId, now: now() }), settings.brandName || "The Hanger");
+      const text = briefText(await buildBrief({ tenantId, now: now() }), settings.brandName);
       await withTransaction((session) => queueOutbound({ tenantId, session }, { conversationId, content: { text, purpose: "brief" } }));
     },
   };

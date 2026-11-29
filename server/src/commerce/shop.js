@@ -3,7 +3,7 @@ import mongoose from "mongoose";
 import { Contact, Conversation, CustomerSession, LoginCode, Order, Sku, StockLevel, Style, getSettings, nextNumber, orderLabel } from "../models/index.js";
 import { enqueue } from "../jobs/queue.js";
 import { queueOutbound } from "../whatsapp/outbound.js";
-import { waIdFromPhone } from "./picks.js";
+import { outfitPart, waIdFromPhone } from "./picks.js";
 import { confirmOrder, historyEntry, httpError, onlineLocation, paymentOptions, priceLines, scheduleExpiry, scoreCod } from "./orders.js";
 import { codBand } from "./codRisk.js";
 import { holdStock } from "./stock.js";
@@ -49,6 +49,7 @@ export function publicStyle(style, skus, stock, now = new Date()) {
     slug: style.code.toLowerCase(),
     name: style.name,
     category: style.category,
+    part: outfitPart(style),
     description: style.description || "",
     highlights: style.highlights || [],
     imageAlt: style.imageAlt || style.name,
@@ -158,10 +159,12 @@ export function sizeChartFor(settings, category) {
 }
 
 /** What the website needs to know about the shop. */
-export async function shopInfo({ tenantId, razorpayReady }) {
+export async function shopInfo({ tenantId, razorpayReady, demo = false }) {
   const settings = await getSettings(tenantId);
   return {
     brandName: settings.brandName,
+    brand: { city: settings.brand?.city || "", line: settings.brand?.line || "Fashion", about: settings.brand?.about || "", colour: settings.brand?.colour || "" },
+    demo,
     legalName: settings.legalName,
     address: settings.registeredAddress,
     gstin: settings.gstin,
@@ -441,7 +444,7 @@ const money = (paise) => `${(paise / 100).toFixed(2)} INR`;
 export async function googleFeed({ tenantId, siteUrl }) {
   const { settings, list } = await liveStyles({ tenantId });
   const base = String(siteUrl || "").replace(/\/$/, "");
-  const brand = settings.brandName || "The Hanger";
+  const brand = settings.brandName;
   const items = list.flatMap((style) =>
     style.sizes.map((size) => {
       const fields = [

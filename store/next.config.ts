@@ -20,6 +20,8 @@ const contentSecurityPolicy = [
 ].join("; ");
 
 const nextConfig: NextConfig = {
+  // One checkout, one build folder per business on a server (deploy/vps).
+  distDir: process.env.NEXT_DIST_DIR || ".next",
   poweredByHeader: false,
   async rewrites() {
     return [

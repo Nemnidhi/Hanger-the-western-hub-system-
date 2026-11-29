@@ -4,6 +4,7 @@ import { getCatalog, getInfo } from "@/lib/server";
 import { ProductCard } from "@/components/ProductCard";
 import { HeroLight } from "@/components/HeroLight";
 import { backdrop, occasionWords, rupees } from "@/lib/format";
+import { brandOf } from "@/lib/brand";
 
 export const revalidate = 60;
 
@@ -15,8 +16,9 @@ export default async function Home() {
   const newIn = inStock.slice(0, 8);
   const onSale = inStock.filter((style) => style.listPaise > 0).slice(0, 4);
   const occasions = (catalog?.facets.occasions || []).slice(0, 8);
+  const lookPreview = (["top", "bottom", "layer"] as const).map((part) => inStock.find((style) => style.part === part && style.images[0])).filter((style): style is (typeof inStock)[number] => Boolean(style));
   const tiers = info?.loyalty.tiers || [];
-  const brand = info?.brandName || "The Hanger";
+  const { name: brand, line, city, about } = brandOf(info);
 
   return (
     <>
@@ -34,7 +36,7 @@ export default async function Home() {
                 </span>
               </span>
             </h1>
-            <p className="lead">Western wear picked piece by piece at our Indore store: dresses, co-ords, denim and the jacket that makes the outfit.</p>
+            <p className="lead">{about || `${line} picked piece by piece at our ${city ? `${city} ` : ""}store, ready to wear from head to toe.`}</p>
             <div className="hero-ctas">
               <Link className="btn dark" href="/shop?sort=new">
                 Shop new in <span aria-hidden="true">→</span>
@@ -136,6 +138,33 @@ export default async function Home() {
         </div>
       </section>
 
+      <section className="block" style={{ paddingTop: 0 }}>
+        <div className="wrap">
+          <Link className="fr-promo" href="/fitting-room">
+            <div>
+              <div className="eyebrow">The fitting room</div>
+              <h2>
+                Put the whole look <em>together first.</em>
+              </h2>
+              <p className="muted">A dress, or a top and a bottom, and the jacket that finishes it. See them on the form, pick your sizes, add the look in one tap.</p>
+              <span className="btn dark">
+                Open the fitting room <span aria-hidden="true">→</span>
+              </span>
+            </div>
+            <div className="fr-promo-cards" aria-hidden="true">
+              {lookPreview.map((style) => (
+                <span key={style.code} style={{ "--bg": backdrop(style.code) } as CSSProperties}>
+                  {style.images[0] && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={style.images[0]} alt="" />
+                  )}
+                </span>
+              ))}
+            </div>
+          </Link>
+        </div>
+      </section>
+
       {onSale.length > 0 && (
         <section className="block" style={{ paddingTop: 0 }}>
           <div className="wrap">
@@ -197,7 +226,12 @@ export default async function Home() {
         <div className="wrap center">
           <div className="eyebrow">Come and try it on</div>
           <h2 style={{ fontSize: "clamp(30px, 4vw, 48px)", margin: "10px 0" }}>
-            {brand}, <em>Indore</em>
+            {brand}
+            {city && (
+              <>
+                , <em>{city}</em>
+              </>
+            )}
           </h2>
           {info?.address && <p className="muted">{info.address}</p>}
         </div>

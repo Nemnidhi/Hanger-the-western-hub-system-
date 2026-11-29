@@ -9,10 +9,11 @@ const NAV = [
   { href: "/shop?sort=new", label: "New in" },
   { href: "/shop", label: "Shop all" },
   { href: "/shop?category=dresses", label: "Dresses" },
+  { href: "/fitting-room", label: "Fitting room" },
   { href: "/shop?sale=1", label: "Sale" },
 ];
 
-export function Header({ brand }: { brand: string }) {
+export function Header({ brand, tagline }: { brand: string; tagline: string }) {
   const { count, ready } = useBag();
   const [menu, setMenu] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -51,7 +52,7 @@ export function Header({ brand }: { brand: string }) {
             ) : (
               brand
             )}
-            <small>Western wear · Indore</small>
+            <small>{tagline}</small>
           </div>
         </Link>
         <div className="head-tools">

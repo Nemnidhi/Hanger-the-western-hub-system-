@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, can, type Me } from "./api";
 import { roleLabel } from "./format";
+import { useShopName } from "./brand";
 import { SignIn } from "./pages/SignIn";
 import { Today } from "./pages/Today";
 import { Inbox } from "./pages/Inbox";
@@ -37,6 +38,7 @@ export function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
   const [route, setRoute] = useState(readHash);
+  const shopName = useShopName();
 
   const loadMe = useCallback(async () => {
     try {
@@ -100,7 +102,7 @@ export function App() {
     <div className="shell">
       <nav className="nav" aria-label="Main">
         <div className="brand">
-          The Hanger<span className="muted"> · staff</span>
+          {shopName}<span className="muted"> · staff</span>
         </div>
         {visible.map((link) => (
           <a key={link.id} href={`#${link.id}`} className={current === link.id ? "active" : ""} aria-current={current === link.id ? "page" : undefined}>

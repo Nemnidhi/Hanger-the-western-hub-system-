@@ -9,6 +9,7 @@ import { createSession, clearSessionCookie, setSessionCookie } from "../auth/ses
 import { requireAuth } from "../auth/middleware.js";
 import { permissionsFor, TWO_FACTOR_REQUIRED_ROLES } from "../auth/permissions.js";
 import { audit } from "../audit.js";
+import { getSettings } from "../models/Settings.js";
 import { httpError, parseBody, route } from "./validate.js";
 
 const MAX_FAILURES = 5;
@@ -169,7 +170,7 @@ export function createAuthRouter({ config, logger }) {
       if (req.user.twoFactor?.enabled) throw httpError(409, "Two-step login is already on.", "ALREADY_ENABLED");
       const secret = generateTotpSecret();
       await User.updateOne({ _id: req.user._id }, { $set: { "twoFactor.pendingSecretEnc": encryptField(secret, key) } });
-      res.json({ secret, otpauthUrl: otpauthUrl({ secret, account: req.user.email, issuer: "The Hanger" }) });
+      res.json({ secret, otpauthUrl: otpauthUrl({ secret, account: req.user.email, issuer: (await getSettings(config.TENANT_ID)).brandName }) });
     }),
   );
 
