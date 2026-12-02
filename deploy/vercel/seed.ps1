@@ -10,7 +10,7 @@ $set = @()
 foreach ($entry in Get-Content $file) {
   if ($entry -match '^\s*([A-Z0-9_]+)=(.*)$') { Set-Item "Env:$($Matches[1])" $Matches[2]; $set += $Matches[1] }
 }
-if ($env:MONGODB_URI -match "USER:PASSWORD") { throw "Put the Atlas address in $file first." }
+if ($env:MONGODB_URI -match "USER:PASSWORD|PASSWORD_HERE") { throw "Put the Atlas address in $file first." }
 $env:UPLOAD_DIR = Join-Path $work "uploads"; $set += "UPLOAD_DIR"
 try {
   $seed = @("--name=$Name", "--city=$City", "--line=$Line")
