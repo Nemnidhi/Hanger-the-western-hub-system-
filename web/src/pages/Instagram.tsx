@@ -33,15 +33,17 @@ export function Instagram({ me }: { me: Me }) {
   const [tab, setTab] = useState<"open" | "closed" | "comments">("open");
   const [threads, setThreads] = useState<Thread[]>([]);
   const [connected, setConnected] = useState(true);
+  const [demo, setDemo] = useState(false);
   const [error, setError] = useState("");
   const [selectedId, setSelectedId] = useState(selectedFromHash());
 
   const load = useCallback(async () => {
     if (tab === "comments") return;
     try {
-      const result = await api<{ connected: boolean; threads: Thread[] }>(`/api/instagram/threads?status=${tab}`);
+      const result = await api<{ connected: boolean; demo?: boolean; threads: Thread[] }>(`/api/instagram/threads?status=${tab}`);
       setThreads(result.threads);
       setConnected(result.connected);
+      setDemo(Boolean(result.demo));
       setError("");
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : "Could not load Instagram messages.");
@@ -71,7 +73,8 @@ export function Instagram({ me }: { me: Me }) {
               </button>
             ))}
           </div>
-          {!connected && <div className="notice warn" style={{ margin: 0 }}>Instagram is not connected on the server yet (INSTAGRAM_ACCOUNT_ID and INSTAGRAM_ACCESS_TOKEN).</div>}
+          {!connected && demo && <div className="notice" style={{ margin: 0 }}>Demo shop: sample Instagram messages and comments. Replies are not sent from here until the shop's Instagram account is connected.</div>}
+          {!connected && !demo && <div className="notice warn" style={{ margin: 0 }}>Instagram is not connected on the server yet (INSTAGRAM_ACCOUNT_ID and INSTAGRAM_ACCESS_TOKEN).</div>}
         </div>
         {tab !== "comments" && (
           <div className="chat-items">

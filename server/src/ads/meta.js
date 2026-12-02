@@ -160,6 +160,25 @@ export async function metaInsights({ config, fetchImpl = fetch, since, until }) 
   return rows;
 }
 
+/** Sample Meta figures for a demo shop (DEMO_MODE only): the campaigns the demo's orders came from. */
+function demoInsights(days) {
+  const daily = [
+    { campaignId: "demo-c1", campaignName: "Festive edit", adId: "demo-ad-11", spend: 240, impressions: 2600, clicks: 48, purchases: 0.5 },
+    { campaignId: "demo-c2", campaignName: "New arrivals", adId: "demo-ad-21", spend: 160, impressions: 1900, clicks: 31, purchases: 0.3 },
+    { campaignId: "demo-c3", campaignName: "Click to WhatsApp", adId: "demo-ad-31", spend: 90, impressions: 900, clicks: 22, purchases: 0.15 },
+  ];
+  return daily.map((row) => ({
+    campaignId: row.campaignId,
+    campaignName: row.campaignName,
+    adId: row.adId,
+    spendPaise: row.spend * 100 * days,
+    impressions: row.impressions * days,
+    clicks: row.clicks * days,
+    metaPurchases: Math.round(row.purchases * days),
+    metaValuePaise: Math.round(row.purchases * days) * 2_200_00,
+  }));
+}
+
 /** Where a sale came from, in words for the page. */
 export function sourceOf(order) {
   const attribution = order.attribution || {};
@@ -180,7 +199,10 @@ export async function adsSummary({ tenantId, config, fetchImpl = fetch, days = 7
   const orders = await Order.find({ tenantId, status: mongoose.trusted({ $in: SALE_STATUSES }), confirmedAt: mongoose.trusted({ $gte: since, $lte: until }) }).lean();
 
   let meta = { connected: Boolean(config.META_AD_ACCOUNT_ID && config.META_ADS_TOKEN), error: "", rows: [] };
-  if (meta.connected) {
+  // A sales demo has no ad account: sample spend for the demo's three campaigns, so the page can be shown.
+  const demo = !meta.connected && Boolean(config.DEMO_MODE);
+  if (demo) meta = { connected: true, error: "", rows: demoInsights(days) };
+  else if (meta.connected) {
     try {
       meta.rows = await metaInsights({ config, fetchImpl, since, until });
     } catch (error) {
@@ -227,7 +249,10 @@ export async function adsSummary({ tenantId, config, fetchImpl = fetch, days = 7
     period: { days, since, until },
     connected: meta.connected,
     error: meta.error,
-    pixel: { connected: Boolean(config.META_PIXEL_ID && config.META_ADS_TOKEN), test: Boolean(config.META_TEST_EVENT_CODE), sent, failed: failed.map((order) => ({ number: order.number, error: order.metaEvent.error })) },
+    demo,
+    pixel: demo
+      ? { connected: true, test: false, sent: orders.length, failed: [] }
+      : { connected: Boolean(config.META_PIXEL_ID && config.META_ADS_TOKEN), test: Boolean(config.META_TEST_EVENT_CODE), sent, failed: failed.map((order) => ({ number: order.number, error: order.metaEvent.error })) },
     totals: { orders: orders.length, salesPaise, spendPaise, adSalesPaise, roas: spendPaise ? Math.round((adSalesPaise / spendPaise) * 100) / 100 : null },
     campaigns: campaignRows,
     others: [...others.values()].sort((a, b) => b.salesPaise - a.salesPaise),

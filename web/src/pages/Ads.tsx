@@ -11,6 +11,7 @@ interface Other { source: string; medium: string; campaign: string; orders: numb
 interface Summary {
   period: { days: number; since: string; until: string };
   connected: boolean;
+  demo?: boolean;
   error: string;
   pixel: { connected: boolean; test: boolean; sent: number; failed: { number: number; error: string }[] };
   totals: { orders: number; salesPaise: number; spendPaise: number; adSalesPaise: number; roas: number | null };
@@ -41,6 +42,7 @@ export function Ads() {
       <Notice>{loaded.error}</Notice>
       {data && (
         <>
+          {data.demo && <Notice>Sample ad figures for this demo shop: no Meta ad account is connected. Sales and sources below are the demo's own orders.</Notice>}
           {!data.connected && <Notice tone="warn">Meta's ad account is not connected on the server yet (META_AD_ACCOUNT_ID and META_ADS_TOKEN), so spend is not shown. Your own sales by source are below.</Notice>}
           {data.error && <Notice tone="warn">Meta's numbers could not be read just now: {data.error}</Notice>}
           <div className="stats">

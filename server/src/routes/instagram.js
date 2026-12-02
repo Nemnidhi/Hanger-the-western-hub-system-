@@ -47,7 +47,7 @@ export function createInstagramRouter({ config }) {
       const last = await InstagramMessage.findOne({ threadId: thread._id }).sort({ at: -1 }).lean();
       out.push(view(thread, last));
     }
-    res.json({ connected, threads: out });
+    res.json({ connected, demo: config.DEMO_MODE, threads: out });
   }));
 
   router.get("/api/instagram/threads/:id", ...read, route(async (req, res) => {

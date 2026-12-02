@@ -18,6 +18,7 @@ import { hashPassword, temporaryPassword } from "../security/password.js";
 import { encryptField } from "../security/fieldEncryption.js";
 import { generateTotpSecret } from "../security/totp.js";
 import { garmentSvg } from "./demoArt.js";
+import { addDemoExtras } from "./demoExtras.js";
 
 const config = loadConfig();
 const dbName = new URL(config.MONGODB_URI.replace(/^mongodb(\+srv)?:/, "http:")).pathname.slice(1);
@@ -136,9 +137,12 @@ await withTransaction((session) => storeSale({ tenantId, locationId: store._id, 
 const DROP = "Hi {{1}}, new {{2}} just landed. Come try them on, or reply here and we'll send photos in your size.";
 await Template.create({ tenantId, name: "new_arrivals", language: "en", category: "MARKETING", status: "APPROVED", bodyText: DROP, paramCount: 2, components: [{ type: "BODY", text: DROP }, { type: "BUTTONS", buttons: [{ type: "QUICK_REPLY", text: "Stop promotions" }] }] });
 await Contact.create([
-  { tenantId, waId: "919800000111", name: "Tanvi Gupta", fit: { usualSize: "S" }, lastAddress: { pincode: "452001" }, consents: { offers: { given: true, at: at(60 * 24 * 9), source: "whatsapp:button" } } },
-  { tenantId, waId: "919800000112", name: "Ishita Rao", fit: { usualSize: "L" }, lastAddress: { pincode: "462016" }, consents: { offers: { given: true, at: at(60 * 24 * 3), source: "store:Riya (store)" } } },
+  { tenantId, waId: "919800000111", name: "Tanvi Gupta", profileName: "Tanvi", fit: { usualSize: "S" }, lastAddress: { pincode: "452001" }, consents: { offers: { given: true, at: at(60 * 24 * 9), source: "whatsapp:button" } } },
+  { tenantId, waId: "919800000112", name: "Ishita Rao", profileName: "Ishita", fit: { usualSize: "L" }, lastAddress: { pincode: "462016" }, consents: { offers: { given: true, at: at(60 * 24 * 3), source: "store:Riya (store)" } } },
 ]);
+
+// A month of sales, chats, Instagram, broadcasts, buying and studio work, so no screen is empty.
+await addDemoExtras({ tenantId, store, online, surat, jaipur, city, base });
 
 console.log(`Demo boutique ready in "${dbName}".`);
 // On a server, put this key in an authenticator app once to show the owner's screens.
