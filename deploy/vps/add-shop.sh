@@ -3,9 +3,9 @@
 # web addresses and certificate.
 #
 #   A sales demo:  bash add-shop.sh --slug aara --shop aara.example.com --staff aara-staff.example.com \
-#                    --cert-email you@example.com --demo --name "Aara Studio" --city "Pune" --line "Ethnic wear"
+#                    --demo --name "Aara Studio" --city "Pune" --line "Ethnic wear"
 #   A real shop:   bash add-shop.sh --slug aara --shop shop.aara.in --staff staff.aara.in \
-#                    --cert-email you@example.com --owner-name "Owner" --owner-email owner@aara.in
+#                    --owner-name "Owner" --owner-email owner@aara.in
 #                  then put the shop's own Meta, Razorpay and courier keys in /etc/hanger/aara.env.
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "Run as root."; exit 1; }
@@ -33,7 +33,8 @@ for domain in "$SHOP" "$STAFF"; do
   [[ "$domain" =~ ^[a-z0-9.-]+\.[a-z]{2,}$ ]] || { echo "--shop and --staff: two domain names pointing at this server"; exit 1; }
 done
 [ "$SHOP" != "$STAFF" ] || { echo "The shop and staff addresses must be different."; exit 1; }
-[ -n "$CERT_EMAIL" ] || { echo "--cert-email: for the certificate (running this accepts Let's Encrypt's terms)"; exit 1; }
+# Running this accepts Let's Encrypt's terms. --cert-email is optional: Let's Encrypt no longer sends
+# expiry emails and certbot renews on its own, so without it no address leaves the server.
 [ "$DEMO" = 1 ] || { [ -n "$OWNER_NAME" ] && [ -n "$OWNER_EMAIL" ]; } || { echo "A real shop needs --owner-name and --owner-email"; exit 1; }
 [ -d "$APP/server" ] || { echo "Install the code first: bash update.sh hanger.tar.gz"; exit 1; }
 ENV_FILE="/etc/hanger/$SLUG.env"
@@ -162,7 +163,8 @@ EOF
 ln -sf "/etc/nginx/sites-available/hanger-$SLUG" "/etc/nginx/sites-enabled/hanger-$SLUG"
 nginx -t
 systemctl reload nginx
-certbot --nginx --non-interactive --agree-tos --redirect -m "$CERT_EMAIL" -d "$STAFF" -d "$SHOP"
+if [ -n "$CERT_EMAIL" ]; then CERT_CONTACT=(-m "$CERT_EMAIL"); else CERT_CONTACT=(--register-unsafely-without-email); fi
+certbot --nginx --non-interactive --agree-tos --redirect "${CERT_CONTACT[@]}" -d "$STAFF" -d "$SHOP"
 
 echo
 echo "Ready.  Shop: https://$SHOP   Staff: https://$STAFF"

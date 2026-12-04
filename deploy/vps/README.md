@@ -4,7 +4,8 @@ One server runs many businesses. Each gets its own database (with its own passwo
 settings file and keys, its own three services and its own two web addresses. Nothing is shared
 between them except the code.
 
-**Status: these scripts have not been run on a real server yet.** Treat the first run as a test.
+**Status:** first run on a real server 4 Dec 2026 (The Hanger, thehanger.in): setup, update, add-shop and
+backups all worked as written.
 
 ## The server
 
@@ -28,7 +29,7 @@ On the server, once:
 Then one command per business. A demo, with their own name on it:
 
     bash /opt/hanger/app/deploy/vps/add-shop.sh --slug demo --shop demo.example.com \
-      --staff demo-staff.example.com --cert-email you@example.com --demo \
+      --staff demo-staff.example.com --demo \
       --name "Their Shop" --city "Their City" --line "Western wear"
 
 A real business:
@@ -52,9 +53,31 @@ codes appear on the screen, and the photo studio and stylist use plain stand-ins
 it is a demo and search engines are told to skip it. Anyone with the link can sign in as any phone
 number, so a demo must never hold real customer details.
 
+`--cert-email` is optional. Let's Encrypt no longer sends expiry emails and certbot renews by itself,
+so without it no address leaves the server. Running add-shop accepts Let's Encrypt's terms.
+
+## Backups
+
+Once per server, with the public half of a key made on the PC that keeps the copies:
+
+    ssh-keygen -t ed25519 -N "" -C hanger-backup -f ~/.ssh/hanger_backup      # on the PC
+    bash /opt/hanger/app/deploy/vps/install-backups.sh "$(cat hanger_backup.pub)"   # on the server
+
+Every night at 02:30 IST each shop gets one archive in `/var/backups/hanger` (database, uploaded photos
+and its settings file, which holds the key that unlocks the staff two-step secrets), kept 14 days. The
+backup key can only list and download archives. On the PC, `deploy/pc/pull-backups.ps1` copies new
+archives to `C:\Backups\hanger`, checks each against the server's SHA-256, keeps 60 days and logs to
+`pull.log` (a WARNING line when the newest archive is over two days old); the "Hanger backups"
+scheduled task runs it every 6 hours and at sign-in. The archives hold the shop's keys and customer
+details: keep that folder off cloud sync.
+
+Restore one shop:
+
+    tar -xf thehanger-YYYYMMDD-HHMMSS.tar -C /tmp/r
+    mongorestore --uri="<admin uri>" --archive=/tmp/r/db.archive.gz --gzip --drop
+    tar -xzf /tmp/r/uploads.tar.gz -C /var/lib/hanger/<slug>/uploads     # and settings.env -> /etc/hanger/<slug>.env
+
 ## Not covered yet
 
-- Backups. Before a real business goes live, schedule `mongodump` and the uploads folder to a
-  place off this server, and try a restore.
 - Monitoring and alerts.
 - Removing a shop.
