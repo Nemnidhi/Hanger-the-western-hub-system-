@@ -175,6 +175,13 @@ export async function shopInfo({ tenantId, razorpayReady, demo = false }) {
     returnsNote: settings.shop?.returnsNote || "",
     whatsapp: settings.shop?.whatsappNumber || "",
     instagram: settings.shop?.instagram || "",
+    email: settings.shop?.supportEmail || "",
+    phone: settings.shop?.supportPhone || "",
+    grievanceName: settings.shop?.grievanceName || "",
+    // For the policy pages: how long an unpaid online order holds its pieces, and how long a cash on
+    // delivery order waits for her confirmation.
+    holdMinutes: settings.paymentHoldMinutes || 30,
+    codConfirmHours: settings.cod?.confirmHours || 12,
     sizeCharts: settings.shop?.sizeCharts || [],
     loyalty: { enabled: settings.loyalty?.enabled !== false, pointValuePaise: settings.loyalty?.pointValuePaise || 100, tiers: settings.loyalty?.tiers || [] },
   };

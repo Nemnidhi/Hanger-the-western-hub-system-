@@ -293,3 +293,13 @@ footer.site a:hover { text-decoration: underline; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Contact and policy pages */
+.policy { display: grid; gap: 14px; padding-bottom: 60px; line-height: 1.65; }
+.policy h2 { font-size: 22px; margin-top: 18px; }
+.policy ul { padding-left: 20px; display: grid; gap: 6px; margin: 0; }
+.policy p { margin: 0; }
+.policy dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 18px; margin: 0; }
+.policy dt { color: var(--muted); }
+.policy dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .policy dl { grid-template-columns: 1fr; gap: 2px; } .policy dd { margin-bottom: 10px; } }

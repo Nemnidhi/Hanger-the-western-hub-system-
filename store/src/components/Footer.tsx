@@ -52,13 +52,22 @@ export function Footer({ info }: { info: ShopInfo | null }) {
                 </a>
               </li>
             )}
+            <li>
+              <Link href="/contact">Contact us</Link>
+            </li>
+            <li>
+              <Link href="/shipping">Shipping</Link>
+            </li>
+            <li>
+              <Link href="/refunds">Refunds and cancellation</Link>
+            </li>
             <li className="muted small">{info?.returnsNote}</li>
           </ul>
         </div>
       </div>
       <div className="wrap small muted" style={{ marginTop: 28 }}>
         © {new Date().getFullYear()} {info?.legalName || brand}
-        {info?.gstin ? ` · GSTIN ${info.gstin}` : ""}
+        {info?.gstin ? ` · GSTIN ${info.gstin}` : ""} · <Link href="/terms">Terms</Link> · <Link href="/privacy">Privacy</Link>
       </div>
     </footer>
   );

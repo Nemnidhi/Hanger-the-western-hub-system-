@@ -18,6 +18,7 @@ export function SettingsPage({ me }: { me: Me }) {
       <h1>Settings</h1>
       <Notice>{loaded.error}</Notice>
       {loaded.data && locations.data && <BusinessForm settings={loaded.data.settings} paymentsReady={loaded.data.paymentsReady} locations={locations.data.locations} canWrite={canWrite} onSaved={loaded.reload} />}
+      {loaded.data && <WebsiteForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
       {loaded.data && <ShippingForm settings={loaded.data.settings} courierReady={loaded.data.courierReady} canWrite={canWrite} onSaved={loaded.reload} />}
       {loaded.data && <PicksForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
       {loaded.data && <StudioForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
@@ -252,6 +253,80 @@ function ShippingForm({ settings, courierReady, canWrite, onSaved }: { settings:
       {canWrite && (
         <button className="btn primary" disabled={busy}>
           Save shipping
+        </button>
+      )}
+    </form>
+  );
+}
+
+/** What the website shows customers: how to reach the shop, and the delivery and returns promises
+ *  that the policy pages quote. */
+function WebsiteForm({ settings, canWrite, onSaved }: { settings: Settings; canWrite: boolean; onSaved: () => void }) {
+  const shop = settings.shop || {};
+  const [form, setForm] = useState({
+    supportEmail: shop.supportEmail || "",
+    supportPhone: shop.supportPhone || "",
+    whatsappNumber: shop.whatsappNumber || "",
+    instagram: shop.instagram || "",
+    grievanceName: shop.grievanceName || "",
+    shippingNote: shop.shippingNote || "",
+    returnsNote: shop.returnsNote || "",
+  });
+  const { busy, error, run } = useRun();
+  const [saved, setSaved] = useState("");
+  const set = (key: keyof typeof form) => (event: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [key]: event.target.value });
+  const save = () =>
+    run(async () => {
+      const trimmed = Object.fromEntries(Object.entries(form).map(([key, value]) => [key, value.trim()]));
+      await api("/api/settings", { method: "PATCH", body: { shop: trimmed } });
+      setSaved("Saved. The website shows it within a few minutes.");
+      onSaved();
+    });
+  const missing = [!settings.legalName && "legal name", !settings.registeredAddress && "address", !form.supportEmail.trim() && "email", !form.supportPhone.trim() && "phone"].filter(Boolean);
+  return (
+    <form className="card form-card" onSubmit={(event) => (event.preventDefault(), save())}>
+      <h2>Website and contact</h2>
+      <p className="muted small-text">
+        Shown on the website's Contact, Terms, Privacy, Refunds and Shipping pages. Razorpay checks these pages before it turns on online payment.
+        {missing.length > 0 && ` Still missing: ${missing.join(", ")}.`}
+      </p>
+      <fieldset disabled={!canWrite}>
+        <div className="form-grid">
+          <div className="field">
+            <label htmlFor="support-email">Customer care email</label>
+            <input id="support-email" className="input" type="email" maxLength={120} value={form.supportEmail} onChange={set("supportEmail")} />
+          </div>
+          <div className="field">
+            <label htmlFor="support-phone">Customer care phone</label>
+            <input id="support-phone" className="input" maxLength={16} value={form.supportPhone} onChange={set("supportPhone")} placeholder="+91 98xxxxxxxx" />
+          </div>
+          <div className="field">
+            <label htmlFor="shop-wa">WhatsApp number</label>
+            <input id="shop-wa" className="input" maxLength={20} value={form.whatsappNumber} onChange={set("whatsappNumber")} placeholder="91 98xxxxxxxx" />
+          </div>
+          <div className="field">
+            <label htmlFor="shop-ig">Instagram handle</label>
+            <input id="shop-ig" className="input" maxLength={60} value={form.instagram} onChange={set("instagram")} placeholder="@thehanger" />
+          </div>
+          <div className="field span-2">
+            <label htmlFor="grievance">Grievance officer (name)</label>
+            <input id="grievance" className="input" maxLength={80} value={form.grievanceName} onChange={set("grievanceName")} placeholder="The owner, usually" />
+          </div>
+          <div className="field span-2">
+            <label htmlFor="shipping-note">Delivery promise</label>
+            <input id="shipping-note" className="input" maxLength={300} value={form.shippingNote} onChange={set("shippingNote")} />
+          </div>
+          <div className="field span-2">
+            <label htmlFor="returns-note">Returns and exchange promise</label>
+            <input id="returns-note" className="input" maxLength={300} value={form.returnsNote} onChange={set("returnsNote")} />
+          </div>
+        </div>
+      </fieldset>
+      <Notice>{error}</Notice>
+      <Notice tone="ok">{saved}</Notice>
+      {canWrite && (
+        <button className="btn primary" disabled={busy}>
+          Save website details
         </button>
       )}
     </form>

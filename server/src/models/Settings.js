@@ -106,6 +106,11 @@ const settingsSchema = new mongoose.Schema(
       loginTemplate: { name: { type: String, default: "" }, language: { type: String, default: "en" } },
       whatsappNumber: { type: String, default: "" },
       instagram: { type: String, default: "" },
+      // Shown on the website's contact and policy pages (payment gateways and the e-commerce rules
+      // ask for a reachable email and phone, and a grievance officer by name).
+      supportEmail: { type: String, default: "", trim: true, lowercase: true, maxlength: 120 },
+      supportPhone: { type: String, default: "", trim: true, maxlength: 20 },
+      grievanceName: { type: String, default: "", trim: true, maxlength: 80 },
       shippingNote: { type: String, default: "Free delivery across India in 3 to 7 days. Cash on delivery on most pincodes." },
       returnsNote: { type: String, default: "Free size exchange within 7 days of delivery. Unworn, with tags." },
       sizeCharts: {

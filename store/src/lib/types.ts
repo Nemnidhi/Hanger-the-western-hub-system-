@@ -62,6 +62,11 @@ export interface ShopInfo {
   returnsNote: string;
   whatsapp: string;
   instagram: string;
+  email?: string;
+  phone?: string;
+  grievanceName?: string;
+  holdMinutes?: number;
+  codConfirmHours?: number;
   sizeCharts: SizeChart[];
   loyalty: { enabled: boolean; pointValuePaise: number; tiers: { name: string; minSpendPaise: number; multiplier: number; perk?: string }[] };
 }
