@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, ApiError, can, type Me } from "../api";
+import { api, can, type Me } from "../api";
+import { uploadPhoto } from "../photos";
 import { Notice, useLoad, useRun } from "../ui";
 import type { Style, StudioCopy, StudioJob, StudioKind, StudioReady } from "../types";
 
@@ -10,35 +11,6 @@ import type { Style, StudioCopy, StudioJob, StudioKind, StudioReady } from "../t
 
 const KIND_LABEL: Record<StudioKind, string> = { white: "Clean white", studio: "Brand backdrop", model: "On a model (AI)", ghost: "Ghost mannequin (AI)" };
 const CATEGORIES = ["dresses", "tops", "shirts", "t-shirts", "trousers", "jeans", "skirts", "shorts", "co-ords", "jumpsuits", "jackets", "cardigans", "shrugs", "other"];
-const LONG_SIDE = 2000;
-
-/** Shrinks a phone photo to at most 2000 px on the long side as a JPEG, so uploads are quick and fit Claude's limits. */
-async function shrink(file: File): Promise<Blob> {
-  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) throw new Error("Use a JPEG, PNG or WebP photo.");
-  try {
-    const bitmap = await createImageBitmap(file);
-    const scale = Math.min(1, LONG_SIDE / Math.max(bitmap.width, bitmap.height));
-    if (scale === 1 && file.size < 3 * 1024 * 1024) return file;
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.round(bitmap.width * scale);
-    canvas.height = Math.round(bitmap.height * scale);
-    canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.88));
-    return blob || file;
-  } catch {
-    return file;
-  }
-}
-
-async function uploadPhoto(file: File): Promise<string> {
-  const body = await shrink(file);
-  if (body.size > 8 * 1024 * 1024) throw new Error("That photo is over 8 MB.");
-  const response = await fetch("/api/uploads", { method: "POST", credentials: "same-origin", headers: { "x-hanger-app": "1", "content-type": body.type || file.type }, body });
-  const data = await response.json().catch(() => null);
-  if (!response.ok) throw new ApiError(response.status, data?.error || "ERROR", data?.message || "Upload failed.");
-  return data.url as string;
-}
-
 const ago = (iso: string) => {
   const minutes = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
   if (minutes < 1) return "just now";

@@ -24,7 +24,7 @@ interface CartLine {
 }
 
 export function Counter() {
-  const styles = useLoad<{ styles: Style[] }>("/api/styles?status=live");
+  const styles = useLoad<{ styles: Style[] }>("/api/styles?status=selling");
   const locations = useLoad<{ locations: Location[] }>("/api/locations");
   const stores = useMemo(() => (locations.data?.locations || []).filter((location) => location.kind === "store" && location.active), [locations.data]);
   const [locationId, setLocationId] = useState(() => {
@@ -61,7 +61,7 @@ export function Counter() {
     }
   }, [location]);
 
-  // Every size of every live style, with its stock at this counter.
+  // Every size of every style on sale here (live, or a draft not yet photographed), with its stock at this counter.
   const sizes = useMemo(() => {
     const rows: (CartLine & { barcode: string; styleCode: string; image: string })[] = [];
     for (const style of styles.data?.styles || []) {

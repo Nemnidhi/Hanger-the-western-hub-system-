@@ -67,7 +67,7 @@ export function createStudioRouter({ config, services }) {
           newStyle: z
             .object({
               code: z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9-]{2,23}$/, "a style code like DRS-014"),
-              sizes: z.array(z.string().trim().min(1).max(12)).min(1).max(15),
+              sizes: z.array(z.string().trim().regex(/^[A-Za-z0-9]{1,12}$/, "a size in letters and digits only, like M, XL, 32 or FREE")).min(1).max(15),
               price: z.number().min(1).max(1_000_000),
             })
             .optional(),

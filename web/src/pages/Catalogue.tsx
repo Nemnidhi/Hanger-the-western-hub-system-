@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, ApiError, can, type Me } from "../api";
+import { api, can, type Me } from "../api";
+import { uploadPhoto } from "../photos";
 import { rupees } from "../format";
 import { Dialog, Notice, toPaise, useLoad, useRun } from "../ui";
 import { TagDialog, type TagLine } from "./Tags";
@@ -122,15 +123,6 @@ export function Catalogue({ me }: { me: Me }) {
       {editing && <StyleDialog style={editing === "new" ? null : editing} suppliers={suppliers.data?.suppliers || []} onClose={() => setEditing(null)} onSaved={() => (setEditing(null), styles.reload())} />}
     </div>
   );
-}
-
-async function uploadPhoto(file: File): Promise<string> {
-  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) throw new Error("Use a JPEG, PNG or WebP photo.");
-  if (file.size > 8 * 1024 * 1024) throw new Error("That photo is over 8 MB.");
-  const response = await fetch("/api/uploads", { method: "POST", credentials: "same-origin", headers: { "x-hanger-app": "1", "content-type": file.type }, body: file });
-  const data = await response.json().catch(() => null);
-  if (!response.ok) throw new ApiError(response.status, data?.error || "ERROR", data?.message || "Upload failed.");
-  return data.url as string;
 }
 
 function StyleDialog({ style, suppliers, onClose, onSaved }: { style: Style | null; suppliers: Supplier[]; onClose: () => void; onSaved: () => void }) {

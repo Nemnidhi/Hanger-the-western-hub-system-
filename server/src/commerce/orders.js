@@ -43,8 +43,11 @@ export async function tellCustomer({ tenantId, order, content, settings, session
   return null;
 }
 
-/** Prices a cart from our own catalogue: [{ skuCode, qty }] -> order lines. Only live styles sell. */
-export async function priceLines({ tenantId, items, settings, session }) {
+/**
+ * Prices a cart from our own catalogue: [{ skuCode, qty }] -> order lines. Online, only live styles
+ * sell; at the counter a draft sells too (the piece is in her hands before it is photographed).
+ */
+export async function priceLines({ tenantId, items, settings, session, statuses = ["live"] }) {
   const wanted = new Map();
   for (const item of items) {
     const code = String(item.skuCode || "").toUpperCase();
@@ -58,7 +61,7 @@ export async function priceLines({ tenantId, items, settings, session }) {
   const styleById = new Map(styles.map((style) => [String(style._id), style]));
   const unknown = [...wanted.keys()].filter((code) => {
     const sku = skus.find((row) => row.code === code);
-    return !sku || styleById.get(String(sku.styleId))?.status !== "live";
+    return !sku || !statuses.includes(styleById.get(String(sku.styleId))?.status);
   });
   if (unknown.length) throw httpError(404, `Not in the current collection: ${unknown.join(", ")}`, "UNKNOWN_ITEMS", { unknown });
   return [...wanted.entries()].map(([code, qty]) => {
@@ -379,12 +382,15 @@ export async function markReturned({ tenantId, order, by, reason, session, now =
  * the bill joins her customer record (points, tier); `code` is a creator's or a friend's code and
  * `redeem` the points she pays with.
  */
+/** What the store counter may sell: everything not archived. */
+export const COUNTER_STATUSES = ["live", "draft"];
+
 export async function storeSale({ tenantId, locationId, items, method, customer = {}, code = "", redeem = 0, by, session, now = new Date() }) {
   if (!["store_cash", "store_upi", "store_card"].includes(method)) throw httpError(400, "Payment must be store_cash, store_upi or store_card", "BAD_METHOD");
   const settings = await getSettings(tenantId, session);
   const location = await Location.findOne({ _id: locationId, tenantId, active: true }).session(session);
   if (!location) throw httpError(404, "Location not found", "NO_LOCATION");
-  const lines = await priceLines({ tenantId, items, settings, session });
+  const lines = await priceLines({ tenantId, items, settings, session, statuses: COUNTER_STATUSES });
   const contact = customer.phone ? await contactForPhone({ tenantId, phone: customer.phone, name: customer.name, session }) : null;
   // A member (phone on the bill) pays the quiet markdown price on those styles.
   if (contact) await memberPrices({ tenantId, lines, settings, session, now });

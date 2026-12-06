@@ -9,7 +9,7 @@ import { httpError, parseBody, route } from "./validate.js";
 import { contactForPhone, ensureReferralCode, keptPaise, quoteDiscount, tierFor, yearSpend } from "../commerce/loyalty.js";
 import { creatorStatement } from "../commerce/creators.js";
 import { REASON_LABELS } from "../commerce/returns.js";
-import { priceLines } from "../commerce/orders.js";
+import { COUNTER_STATUSES, priceLines } from "../commerce/orders.js";
 import { memberPrices } from "../commerce/buying.js";
 import { waIdFromPhone } from "../commerce/picks.js";
 
@@ -177,7 +177,7 @@ export function createCustomersRouter({ config }) {
     let gross = body.grossPaise;
     let memberSavingPaise = 0;
     if (contact && body.items?.length) {
-      const lines = await priceLines({ tenantId, items: body.items, settings, session: null });
+      const lines = await priceLines({ tenantId, items: body.items, settings, session: null, statuses: COUNTER_STATUSES });
       memberSavingPaise = await memberPrices({ tenantId, lines, settings, session: null });
       gross = lines.reduce((sum, line) => sum + line.unitPaise * line.qty, 0);
     }

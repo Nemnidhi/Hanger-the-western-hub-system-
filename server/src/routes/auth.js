@@ -27,11 +27,14 @@ function meResponse(user, session) {
   return { user: publicUser(user), next: nextStep(user, session), permissions: permissionsFor(user.role) };
 }
 
+// The count goes up in the database itself, so guesses sent all at once are each counted: reading the
+// count and writing it back would let a burst of parallel guesses count as one.
 async function recordFailure(user, now) {
-  const failures = (user.failedLogins || 0) + 1;
-  const update = failures >= MAX_FAILURES ? { failedLogins: 0, lockedUntil: new Date(now.getTime() + LOCK_MS) } : { failedLogins: failures };
-  await User.updateOne({ _id: user._id }, { $set: update });
-  return failures >= MAX_FAILURES;
+  const counted = await User.findOneAndUpdate({ _id: user._id }, { $inc: { failedLogins: 1 } }, { new: true, projection: { failedLogins: 1 } });
+  const failures = counted?.failedLogins || 0;
+  if (failures < MAX_FAILURES) return false;
+  await User.updateOne({ _id: user._id }, { $set: { failedLogins: 0, lockedUntil: new Date(now.getTime() + LOCK_MS) } });
+  return true;
 }
 
 function lockedMessage(user, now) {

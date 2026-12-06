@@ -18,6 +18,8 @@ import { bookCourier, cancelBooking, courierRates, refreshLabel } from "../shipp
 
 const rupeesToPaise = z.number().positive().max(10_000_000).transform((rupees) => Math.round(rupees * 100));
 const id = z.string().regex(/^[0-9a-f]{24}$/i, "not a valid id");
+// More than this and the screens that search the list in the browser need a search on the server.
+const STYLES_LIMIT = 3000;
 const items = z.array(z.object({ skuCode: z.string().min(3).max(40), qty: z.number().int().min(1).max(500) })).min(1).max(200);
 
 const styleFields = {
@@ -50,6 +52,9 @@ const styleFields = {
   supplierId: id.optional(),
   supplierStyleRef: z.string().max(60).optional(),
 };
+
+// A size goes into the size code and the tag's barcode (DRS-015-XL), so letters and digits only.
+const sizeName = z.string().trim().regex(/^[A-Za-z0-9]{1,12}$/, "a size in letters and digits only, like M, XL, 32 or FREE");
 
 const toStyleData = ({ price, cost, ...rest }) => ({ ...rest, ...(price !== undefined ? { pricePaise: price } : {}), ...(cost !== undefined ? { costPaise: cost } : {}) });
 
@@ -117,7 +122,9 @@ export function createCommerceRouter({ config, services }) {
   router.get("/api/styles", requireAuth(), requirePermission("catalog:read"), route(async (req, res) => {
     const filter = { tenantId };
     if (["draft", "live", "archived"].includes(req.query.status)) filter.status = req.query.status;
-    const styles = await Style.find(filter).sort({ updatedAt: -1 }).limit(500).lean();
+    else if (req.query.status === "selling") filter.status = mongoose.trusted({ $in: orders.COUNTER_STATUSES });
+    // The stock, counter and tag screens search this list, so it carries the whole range, not a page.
+    const styles = await Style.find(filter).sort({ updatedAt: -1 }).limit(STYLES_LIMIT).lean();
     const skus = await Sku.find({ styleId: mongoose.trusted({ $in: styles.map((style) => style._id) }) }).lean();
     const levels = await StockLevel.find({ skuId: mongoose.trusted({ $in: skus.map((sku) => sku._id) }) }).lean();
     res.json({
@@ -141,7 +148,7 @@ export function createCommerceRouter({ config, services }) {
   }));
 
   router.post("/api/styles", requireAuth(), requirePermission("catalog:write"), route(async (req, res) => {
-    const body = parseBody(z.object({ code: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{2,23}$/), sizes: z.array(z.string().min(1).max(12)).min(1).max(15), ...styleFields }), req);
+    const body = parseBody(z.object({ code: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{2,23}$/), sizes: z.array(sizeName).min(1).max(15), ...styleFields }), req);
     const { sizes, ...data } = body;
     const result = await withTransaction((session) => createStyle({ tenantId, data: toStyleData(data), sizes, session }));
     await audit({ req, action: "style.create", meta: { styleId: result.style._id, code: result.style.code } });
@@ -150,7 +157,7 @@ export function createCommerceRouter({ config, services }) {
 
   router.patch("/api/styles/:id", requireAuth(), requirePermission("catalog:write"), route(async (req, res) => {
     const partial = Object.fromEntries(Object.entries(styleFields).map(([key, schema]) => [key, schema.optional()]));
-    const body = parseBody(z.object({ ...partial, status: z.enum(["draft", "live", "archived"]).optional(), addSizes: z.array(z.string().min(1).max(12)).max(15).optional() }), req);
+    const body = parseBody(z.object({ ...partial, status: z.enum(["draft", "live", "archived"]).optional(), addSizes: z.array(sizeName).max(15).optional() }), req);
     const { addSizes: newSizes, ...changes } = body;
     const style = await withTransaction(async (session) => {
       const found = await Style.findOne({ _id: req.params.id, tenantId }).session(session);

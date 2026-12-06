@@ -44,6 +44,14 @@ test("wrong email and wrong password get the same answer; five wrong passwords l
   assert.ok(await AuditLog.exists({ action: "auth.login_failed" }));
 });
 
+test("guesses sent all at once are each counted: ten in parallel lock the account", async () => {
+  await makeUser({ email: "asha@hanger.test" });
+  const api = apiClient(baseUrl);
+  await Promise.all(Array.from({ length: 10 }, () => api("/api/auth/login", { method: "POST", body: { email: "asha@hanger.test", password: "whatever-1" } })));
+  const locked = await api("/api/auth/login", { method: "POST", body: { email: "asha@hanger.test", password: "Temporary-pass-1" } });
+  assert.equal(locked.status, 429, "a burst of wrong guesses must lock the account");
+});
+
 test("a temporary password must be changed before anything else", async () => {
   await makeUser({ email: "ravi@hanger.test" });
   const api = apiClient(baseUrl);

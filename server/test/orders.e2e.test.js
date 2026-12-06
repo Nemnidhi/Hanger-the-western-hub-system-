@@ -305,6 +305,28 @@ test("catalogue API: a style with sizes, stock received, cannot go live without 
   assert.equal(duplicate.status, 409);
 });
 
+test("a draft (not yet photographed) sells at the counter but not online; sizes are letters and digits", async () => {
+  await seed();
+  const api = await ownerApi();
+  const slash = await api("/api/styles", { method: "POST", body: { code: "DRS-020", name: "Tiered maxi", category: "dresses", price: 2199, sizes: ["S/M"] } });
+  assert.equal(slash.status, 400, "a size with a slash would break the size code and the barcode");
+  const created = await api("/api/styles", { method: "POST", body: { code: "DRS-020", name: "Tiered maxi", category: "dresses", price: 2199, sizes: ["M", "free"] } });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  assert.deepEqual(created.data.skus.map((sku) => sku.code), ["DRS-020-M", "DRS-020-FREE"]);
+  assert.equal((await api("/api/stock/receive", { method: "POST", body: { location: "ST1", items: [{ skuCode: "DRS-020-M", qty: 2 }] } })).status, 200);
+
+  const listed = await api("/api/styles?status=selling");
+  assert.ok(listed.data.styles.some((style) => style.code === "DRS-020"), "the counter's list has the draft");
+
+  const sale = await api("/api/store-sales", { method: "POST", body: { location: "ST1", items: [{ skuCode: "DRS-020-M", qty: 1 }], method: "store_cash" } });
+  assert.equal(sale.status, 201, JSON.stringify(sale.data));
+  assert.equal((await stockOf("DRS-020-M", "ST1")).onHand, 1);
+
+  await api(`/api/styles/${created.data.style._id}`, { method: "PATCH", body: { status: "archived" } });
+  const archived = await api("/api/store-sales", { method: "POST", body: { location: "ST1", items: [{ skuCode: "DRS-020-M", qty: 1 }], method: "store_cash" } });
+  assert.equal(archived.status, 404, "an archived style does not sell");
+});
+
 test("staff app API: order search and filters, the day's summary, photo uploads, the invoice address", async () => {
   await seed();
   await cart("919800000009");
