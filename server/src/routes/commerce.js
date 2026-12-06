@@ -551,7 +551,32 @@ export function createCommerceRouter({ config, services }) {
         instagram: z
           .object({
             commentReplies: z.boolean().optional(),
-            rules: z.array(z.object({ keyword: z.string().trim().toLowerCase().min(2).max(30), reply: z.string().trim().min(2).max(900), publicReply: z.string().trim().max(200).default("") })).max(20).optional(),
+            humanAgent: z.boolean().optional(),
+            publicReply: z.string().trim().max(200).optional(),
+            // A keyword, or "*" for any comment (tried after the keywords).
+            rules: z.array(z.object({ keyword: z.string().trim().toLowerCase().max(30).refine((value) => value === "*" || value.length >= 2, "a keyword of 2 letters or more, or * for any comment"), reply: z.string().trim().min(2).max(900), publicReply: z.string().trim().max(200).default("") })).max(20).optional(),
+          })
+          .optional(),
+        replies: z
+          .object({
+            whatsapp: z.boolean().optional(),
+            instagram: z.boolean().optional(),
+            welcome: z.string().trim().min(2).max(500).optional(),
+            storeHours: z.string().trim().max(120).optional(),
+            pauseMinutes: z.number().int().min(0).max(1440).optional(),
+            handoffHours: z.number().int().min(1).max(168).optional(),
+            dailyLimit: z.number().int().min(1).max(100).optional(),
+            rules: z
+              .array(
+                z.object({
+                  keywords: z.array(z.string().trim().toLowerCase().min(2).max(40)).min(1).max(10),
+                  reply: z.string().trim().max(900).default(""),
+                  codes: z.array(z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9-]{2,23}$/, "a style code like DRS-015")).max(5).default([]),
+                  handoff: z.boolean().default(false),
+                }).refine((rule) => rule.reply || rule.handoff || rule.codes.length, "a rule needs a reply, pieces, or hand over to staff"),
+              )
+              .max(40)
+              .optional(),
           })
           .optional(),
       }),

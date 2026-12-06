@@ -1,5 +1,9 @@
 import express from "express";
-import { InstagramComment, InstagramMessage, InstagramThread, WebhookEvent, getSettings } from "../models/index.js";
+import mongoose from "mongoose";
+import { InstagramComment, InstagramMessage, InstagramThread, MediaTag, ReplyLog, WebhookEvent, getSettings } from "../models/index.js";
+import { cardFor, loadPieces } from "../replies/engine.js";
+import { detectIntent } from "../replies/intents.js";
+import { waIdFromPhone } from "../commerce/picks.js";
 import { enqueue, RetryableError } from "../jobs/queue.js";
 import { isDuplicateKeyError, withTransaction } from "../db.js";
 import { isValidMetaSignature } from "../whatsapp/signature.js";
@@ -82,12 +86,39 @@ export function createInstagramClient({ config, fetchImpl = fetch }) {
     }
     const data = await response.json().catch(() => ({}));
     if (response.ok) return data;
-    const message = `Instagram refused (HTTP ${response.status}${data?.error?.code ? `, code ${data.error.code}` : ""}): ${data?.error?.message || "no details"}`;
+    const outsideWindow = data?.error?.code === 10 || data?.error?.error_subcode === 2534022;
+    const message = outsideWindow
+      ? "Instagram refused: outside the reply window (code 10). Replies are allowed within 24 hours of her last message, or up to 7 days with Human Agent once Meta approves it."
+      : `Instagram refused (HTTP ${response.status}${data?.error?.code ? `, code ${data.error.code}` : ""}): ${data?.error?.message || "no details"}`;
     if (response.status === 429 || response.status >= 500) throw new RetryableError(message);
     throw Object.assign(new Error(message), { permanent: true });
   }
+  const send = (recipientId, message, { tag = "" } = {}) =>
+    call(`${config.INSTAGRAM_ACCOUNT_ID}/messages`, { method: "POST", body: { recipient: { id: recipientId }, ...(tag ? { messaging_type: "MESSAGE_TAG", tag } : {}), message } });
   return {
-    sendText: (recipientId, text) => call(`${config.INSTAGRAM_ACCOUNT_ID}/messages`, { method: "POST", body: { recipient: { id: recipientId }, message: { text } } }),
+    sendText: (recipientId, text, options) => send(recipientId, { text }, options),
+    /** Text with tap-to-answer buttons; the tap comes back as a message with quick_reply.payload. */
+    sendQuickReplies: (recipientId, text, replies) => send(recipientId, { text, quick_replies: replies.slice(0, 13).map((reply) => ({ content_type: "text", title: reply.title.slice(0, 20), payload: reply.payload })) }),
+    /** Product cards (photo, name, price and sizes, Buy now / Order on WhatsApp), swiped sideways. */
+    sendCards: (recipientId, cards) =>
+      send(recipientId, {
+        attachment: {
+          type: "template",
+          payload: {
+            template_type: "generic",
+            elements: cards.slice(0, 10).map((card) => ({
+              title: card.title.slice(0, 80),
+              subtitle: card.subtitle.slice(0, 80),
+              ...(card.image ? { image_url: card.image } : {}),
+              ...(card.buyUrl ? { default_action: { type: "web_url", url: card.buyUrl } } : {}),
+              buttons: [card.buyUrl && { type: "web_url", url: card.buyUrl, title: "Buy now" }, card.waUrl && { type: "web_url", url: card.waUrl, title: "Order on WhatsApp" }].filter(Boolean),
+            })),
+          },
+        },
+      }),
+    sendImage: (recipientId, url) => send(recipientId, { attachment: { type: "image", payload: { url } } }),
+    /** The account's recent posts and reels, for tagging the pieces in them. */
+    media: () => call(`${config.INSTAGRAM_ACCOUNT_ID}/media?fields=id,caption,media_type,media_url,thumbnail_url,permalink,timestamp&limit=30`),
     privateReply: (commentId, text) => call(`${config.INSTAGRAM_ACCOUNT_ID}/messages`, { method: "POST", body: { recipient: { comment_id: commentId }, message: { text } } }),
     publicReply: (commentId, text) => call(`${encodeURIComponent(commentId)}/replies`, { method: "POST", body: { message: text } }),
     profile: (igsid) => call(`${encodeURIComponent(igsid)}?fields=name,username`),
@@ -97,12 +128,14 @@ export function createInstagramClient({ config, fetchImpl = fetch }) {
 /** The keyword rule a comment matches: the whole word, any case ("price?" matches "price"). */
 export function matchRule(text, rules) {
   const words = String(text || "").toLowerCase();
-  return (rules || []).find((rule) => rule.keyword && new RegExp(`(^|[^\\p{L}\\p{N}])${rule.keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}\\p{N}])`, "u").test(words)) || null;
+  const specific = (rules || []).find((rule) => rule.keyword && rule.keyword !== "*" && new RegExp(`(^|[^\\p{L}\\p{N}])${rule.keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}\\p{N}])`, "u").test(words));
+  // A "*" rule answers any comment, after the keyword rules.
+  return specific || (words.trim() ? (rules || []).find((rule) => rule.keyword === "*") : null) || null;
 }
 
 /** Saves a reply from staff (or a private reply to a comment) with its sending job. */
-export async function queueInstagramMessage({ tenantId, thread, text, kind = "dm", commentId = "", sentBy = "", session }) {
-  const [message] = await InstagramMessage.create([{ tenantId, threadId: thread._id, direction: "out", kind, text, commentId, status: "queued", sentBy, at: new Date() }], { session });
+export async function queueInstagramMessage({ tenantId, thread, text, kind = "dm", commentId = "", sentBy = "", cards = [], images = [], quickReplies = [], tag = "", replyTo = null, session }) {
+  const [message] = await InstagramMessage.create([{ tenantId, threadId: thread._id, direction: "out", kind, text, commentId, cards, images, quickReplies, tag, replyTo, status: "queued", sentBy, at: new Date() }], { session });
   await InstagramThread.updateOne({ _id: thread._id }, { $set: { lastMessageAt: message.at } }, { session });
   await enqueue("instagram.send", { messageId: String(message._id) }, { session, dedupeKey: `igsend:${message._id}` });
   return message;
@@ -117,15 +150,43 @@ export function createInstagramHandlers({ config, fetchImpl = fetch, now = () =>
     const echo = Boolean(item.message.is_echo) || String(item.sender?.id) === ours;
     const igsid = String(echo ? item.recipient?.id : item.sender?.id);
     if (!igsid) return;
+    const mid = String(item.message.mid);
+    // The echo of a part our own reply sent (cards, photos): already ours, not a reply from staff.
+    if (echo && (await InstagramMessage.exists({ tenantId, partMids: mid }))) return;
     const at = item.timestamp ? new Date(Number(item.timestamp)) : now();
-    const attachments = (Array.isArray(item.message.attachments) ? item.message.attachments : []).map((attachment) => ({ type: String(attachment.type || "file"), url: String(attachment.payload?.url || "") }));
+    const attachments = (Array.isArray(item.message.attachments) ? item.message.attachments : []).map((attachment) => ({
+      type: String(attachment.type || "file"),
+      url: String(attachment.payload?.url || ""),
+      // A shared reel or post: Instagram's id for it, to find the pieces tagged in it.
+      mediaId: String(attachment.payload?.reel_video_id || attachment.payload?.ig_post_media_id || attachment.payload?.media_id || ""),
+      title: String(attachment.payload?.title || "").slice(0, 200),
+    }));
     const kind = item.message.reply_to?.story ? "story_reply" : attachments.some((attachment) => attachment.type === "story_mention") ? "story_mention" : "dm";
     try {
       await withTransaction(async (session) => {
         const update = echo ? { $max: { lastMessageAt: at } } : { $max: { lastInboundAt: at, lastMessageAt: at }, $inc: { unread: 1 }, $set: { status: "open" } };
         const thread = await InstagramThread.findOneAndUpdate({ tenantId, igsid }, update, { upsert: true, new: true, session });
-        await InstagramMessage.create([{ tenantId, threadId: thread._id, direction: echo ? "out" : "in", mid: String(item.message.mid), kind, text: String(item.message.text || "").slice(0, 4000), attachments, status: echo ? "sent" : "received", sentBy: echo ? "Instagram app" : "", at }], { session });
+        const [saved] = await InstagramMessage.create(
+          [
+            {
+              tenantId,
+              threadId: thread._id,
+              direction: echo ? "out" : "in",
+              mid,
+              kind,
+              text: String(item.message.text || "").slice(0, 4000),
+              attachments,
+              payload: String(item.message.quick_reply?.payload || "").slice(0, 200),
+              replyToMediaId: String(item.message.reply_to?.story?.id || item.message.reply_to?.post?.id || ""),
+              status: echo ? "sent" : "received",
+              sentBy: echo ? "Instagram app" : "",
+              at,
+            },
+          ],
+          { session },
+        );
         if (!thread.profileAt) await enqueue("instagram.profile", { threadId: String(thread._id) }, { session, dedupeKey: `igprofile:${thread._id}` });
+        if (!echo && (await getSettings(tenantId, session)).replies?.instagram) await enqueue("replies.instagram", { messageId: String(saved._id) }, { session, dedupeKey: `reply-ig:${saved._id}` });
       });
     } catch (error) {
       // Our own reply comes back as an echo with the id we already saved: nothing to add.
@@ -133,22 +194,44 @@ export function createInstagramHandlers({ config, fetchImpl = fetch, now = () =>
     }
   }
 
+  // Comments that ask about a piece ("price", "pp", "details", "available in M?").
+  const BUYING = new Set(["price", "availability", "photo", "colours", "fabric", "size_chart", "delivery", "how_to_buy", "greeting"]);
+
   async function storeComment(value) {
     const settings = await getSettings(tenantId);
     const fromId = String(value.from?.id || "");
     if (fromId && fromId === String(value.accountId || config.INSTAGRAM_ACCOUNT_ID)) return;
-    const rule = settings.instagram?.commentReplies ? matchRule(value.text, settings.instagram.rules) : null;
+    const mediaId = String(value.media?.id || "");
+    const parentId = String(value.parent_id || "");
+    const text = String(value.text || "");
+    let keyword = "";
+    // Guard rails: never inside a reply thread under another comment; once per person per post in 24 hours.
+    if (settings.instagram?.commentReplies && !parentId && fromId) {
+      const rule = matchRule(text, settings.instagram.rules);
+      const tag = mediaId ? await MediaTag.findOne({ tenantId, mediaId }).lean() : null;
+      const intent = detectIntent(text).intent;
+      keyword = rule?.keyword || (tag?.codes?.length && BUYING.has(intent) ? `auto:${intent}` : "");
+      const since = new Date(now().getTime() - DAY_MS);
+      if (keyword && (await InstagramComment.exists({ tenantId, fromId, mediaId, "privateReply.status": mongoose.trusted({ $ne: "" }), at: mongoose.trusted({ $gte: since }) }))) keyword = "";
+    }
     try {
       await withTransaction(async (session) => {
         const [comment] = await InstagramComment.create(
-          [{ tenantId, commentId: String(value.id), mediaId: String(value.media?.id || ""), fromId, username: String(value.from?.username || ""), text: String(value.text || "").slice(0, 2000), at: now(), keyword: rule?.keyword || "" }],
+          [{ tenantId, commentId: String(value.id), mediaId, parentId, fromId, username: String(value.from?.username || ""), text: text.slice(0, 2000), at: now(), keyword }],
           { session },
         );
-        if (rule && client) await enqueue("instagram.commentReply", { commentId: String(comment._id) }, { session, dedupeKey: `igcomment:${comment._id}` });
+        if (keyword && client) await enqueue("instagram.commentReply", { commentId: String(comment._id) }, { session, dedupeKey: `igcomment:${comment._id}` });
       });
     } catch (error) {
       if (!isDuplicateKeyError(error)) throw error;
     }
+  }
+
+  /** Saves Instagram's id for a part we sent, and drops the echo row if the echo got here first. */
+  async function recordPart(message, mid, first) {
+    if (!mid) return InstagramMessage.updateOne({ _id: message._id }, { $inc: { sentParts: 1 } });
+    await InstagramMessage.deleteMany({ tenantId, mid, _id: mongoose.trusted({ $ne: message._id }), direction: "out", sentBy: "Instagram app" });
+    return InstagramMessage.updateOne({ _id: message._id }, { $inc: { sentParts: 1 }, $push: { partMids: mid }, ...(first ? { $set: { mid } } : {}) });
   }
 
   return {
@@ -170,9 +253,21 @@ export function createInstagramHandlers({ config, fetchImpl = fetch, now = () =>
       const thread = await InstagramThread.findById(message.threadId);
       const markComment = (status, error = "") =>
         message.kind === "comment_reply" ? InstagramComment.updateOne({ tenantId, commentId: message.commentId }, { $set: { privateReply: { status, at: now(), error } } }) : null;
+      // The parts, in order: the text (with its buttons when there are no cards), the cards, the photos,
+      // and the buttons after the cards. A retry starts at the first part not yet sent.
+      const parts = [];
+      const buttonsAfter = message.quickReplies.length && message.cards.length;
+      if (message.kind === "comment_reply") parts.push(() => client.privateReply(message.commentId, message.text));
+      else if (message.text) parts.push(() => (message.quickReplies.length && !buttonsAfter ? client.sendQuickReplies(thread.igsid, message.text, message.quickReplies) : client.sendText(thread.igsid, message.text, { tag: message.tag })));
+      if (message.cards.length) parts.push(() => client.sendCards(thread.igsid, message.cards));
+      for (const url of message.images) parts.push(() => client.sendImage(thread.igsid, url));
+      if (buttonsAfter) parts.push(() => client.sendQuickReplies(thread.igsid, "Anything else?", message.quickReplies));
       try {
-        const result = message.kind === "comment_reply" ? await client.privateReply(message.commentId, message.text) : await client.sendText(thread.igsid, message.text);
-        await InstagramMessage.updateOne({ _id: message._id }, { $set: { status: "sent", error: "", ...(result?.message_id ? { mid: String(result.message_id) } : {}) } });
+        for (let index = message.sentParts || 0; index < parts.length; index += 1) {
+          const result = await parts[index]();
+          await recordPart(message, result?.message_id ? String(result.message_id) : "", index === 0);
+        }
+        await InstagramMessage.updateOne({ _id: message._id }, { $set: { status: "sent", error: "" } });
         await markComment("sent");
       } catch (error) {
         if (error instanceof RetryableError) throw error;
@@ -181,23 +276,46 @@ export function createInstagramHandlers({ config, fetchImpl = fetch, now = () =>
       }
     },
 
-    /** A comment with a keyword: one private reply in her DMs (and the short public reply, if set). */
+    /**
+     * A comment with a keyword (or any comment for a "*" rule, or a question on a post tagged with
+     * pieces): one private reply in her DMs with the pieces, and the short public reply.
+     */
     async "instagram.commentReply"({ commentId }) {
       const comment = await InstagramComment.findById(commentId);
       if (!comment || comment.privateReply?.status || !client) return;
       const settings = await getSettings(tenantId);
-      const rule = (settings.instagram?.rules || []).find((entry) => entry.keyword === comment.keyword);
-      if (!rule) return;
+      const auto = comment.keyword.startsWith("auto:");
+      const rule = auto ? null : (settings.instagram?.rules || []).find((entry) => entry.keyword === comment.keyword);
+      if (!rule && !auto) return;
+      const tag = comment.mediaId ? await MediaTag.findOne({ tenantId, mediaId: comment.mediaId }).lean() : null;
+      const pieces = tag?.codes?.length ? (await loadPieces({ tenantId, settings, codes: tag.codes })).slice(0, 4) : [];
+      const waNumber = waIdFromPhone(settings.shop?.whatsappNumber || "") || "";
+      const lines = pieces
+        .map((piece) => {
+          const card = cardFor(piece, { storeUrl: config.PUBLIC_STORE_URL, waNumber });
+          return `• ${piece.name}: ${card.subtitle}${card.buyUrl ? `\n  ${card.buyUrl}` : ""}`;
+        })
+        .join("\n");
       const link = config.PUBLIC_STORE_URL ? `${config.PUBLIC_STORE_URL}/shop` : settings.shop?.instagram || "";
-      const text = rule.reply.replaceAll("{link}", link).replaceAll("{name}", comment.username ? `@${comment.username}` : "").trim();
+      const name = comment.username ? `@${comment.username}` : "";
+      let text = rule
+        ? rule.reply.replaceAll("{link}", link).replaceAll("{name}", name).replaceAll("{pieces}", lines).trim()
+        : `Hi ${name}! Here are the details:\n${lines}\n\nReply here with your size and I'll check it for you.`.replace("Hi !", "Hi!");
+      if (rule && lines && !rule.reply.includes("{pieces}")) text = `${text}\n\n${lines}`;
+      const publicReply = rule ? rule.publicReply : settings.instagram?.publicReply || "";
       await withTransaction(async (session) => {
-        const thread = await InstagramThread.findOneAndUpdate({ tenantId, igsid: comment.fromId }, { $setOnInsert: { username: comment.username, status: "open" } }, { upsert: true, new: true, session });
-        await queueInstagramMessage({ tenantId, thread, text, kind: "comment_reply", commentId: comment.commentId, sentBy: `comment rule "${rule.keyword}"`, session });
+        const thread = await InstagramThread.findOneAndUpdate(
+          { tenantId, igsid: comment.fromId },
+          { $setOnInsert: { username: comment.username, status: "open" }, ...(pieces.length ? { $set: { contextCodes: pieces.map((piece) => piece.code), contextAt: now() } } : {}) },
+          { upsert: true, new: true, session },
+        );
+        await queueInstagramMessage({ tenantId, thread, text: text.slice(0, 1000), kind: "comment_reply", commentId: comment.commentId, sentBy: rule ? `comment rule "${rule.keyword}"` : "assistant (comment)", session });
         await InstagramComment.updateOne({ _id: comment._id }, { $set: { privateReply: { status: "queued", at: now(), error: "" } } }, { session });
+        await ReplyLog.create([{ tenantId, channel: "comment", layer: rule ? "flow" : "context", intent: auto ? comment.keyword.slice(5) : "rule", ref: String(comment._id), at: now() }], { session });
       });
-      if (rule.publicReply) {
+      if (publicReply) {
         try {
-          await client.publicReply(comment.commentId, rule.publicReply);
+          await client.publicReply(comment.commentId, publicReply);
           await InstagramComment.updateOne({ _id: comment._id }, { $set: { publicReply: { status: "sent", at: now(), error: "" } } });
         } catch (error) {
           await InstagramComment.updateOne({ _id: comment._id }, { $set: { publicReply: { status: "failed", at: now(), error: String(error.message).slice(0, 300) } } });

@@ -212,7 +212,32 @@ const settingsSchema = new mongoose.Schema(
     },
     // Instagram: automatic private replies to comments that contain a keyword ("PRICE", "LINK"), with an
     // optional short public reply under the comment.
+    // The automatic replies (docs/MESSAGING_AUTOMATION.md): off per channel until the owner turns them
+    // on. They answer the common questions from the shop's own data (price, sizes in stock, photos,
+    // delivery, returns, the store, order status) and hand anything else to staff. welcome: the reply
+    // to "hi" (with the menu buttons); storeHours: the store's opening hours in words; rules: the
+    // owner's own answers to her own keywords, tried before anything else (optionally with pieces, or
+    // handing over to staff). Quiet for pauseMinutes after a staff reply, handoffHours after handing
+    // over, and at most dailyLimit replies a chat in 24 hours.
+    replies: {
+      whatsapp: { type: Boolean, default: false },
+      instagram: { type: Boolean, default: false },
+      welcome: { type: String, default: "Hi! Welcome to {brand}. Ask me the price, sizes in stock, delivery or anything about a piece, or tap a button below.", maxlength: 500 },
+      storeHours: { type: String, default: "", maxlength: 120 },
+      pauseMinutes: { type: Number, default: 120, min: 0, max: 1440 },
+      handoffHours: { type: Number, default: 24, min: 1, max: 168 },
+      dailyLimit: { type: Number, default: 20, min: 1, max: 100 },
+      rules: {
+        type: [{ _id: false, keywords: [String], reply: String, codes: [String], handoff: Boolean }],
+        default: [],
+      },
+    },
     instagram: {
+      // Staff replies up to 7 days after her last message (Meta's Human Agent tag). Only after Meta
+      // approves the Human Agent permission for the app; until then Meta refuses such replies.
+      humanAgent: { type: Boolean, default: false },
+      // Under a comment answered because its post is tagged with pieces (no keyword rule matched).
+      publicReply: { type: String, default: "Sent you the details in DM!", maxlength: 200 },
       commentReplies: { type: Boolean, default: false },
       rules: {
         type: [{ _id: false, keyword: String, reply: String, publicReply: String }],

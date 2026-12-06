@@ -18,6 +18,11 @@ const conversationSchema = new mongoose.Schema(
     stylistOffUntil: { type: Date, default: null },
     // Why the stylist handed over, for the inbox ("wants to exchange the dress for an M").
     stylistNote: { type: String, default: "" },
+    // The automatic replies: the pieces this chat is about (from a reel, an ad or a code she sent) and
+    // when the assistant last introduced itself here.
+    contextCodes: { type: [String], default: [] },
+    contextAt: { type: Date, default: null },
+    assistantIntroAt: { type: Date, default: null },
   },
   { timestamps: true },
 );

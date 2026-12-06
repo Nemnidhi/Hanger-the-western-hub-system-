@@ -100,8 +100,12 @@ export function createChatHandlers({ config, razorpay, now = () => new Date() })
             if (order) outcome = await handleStep(message, contact, order, session);
           }
           if (outcome?.reply) await reply(conversation._id, outcome.reply, session);
-          // A question in her own words, with no order step waiting on it: the stylist answers (when on).
-          else if (!outcome && !order && message.type === "text" && String(message.text || "").trim() && settings.stylist?.enabled) {
+          // A question in her own words (or a tap on the assistant's menu), with no order step waiting on
+          // it: the automatic replies answer when on (and pass what they cannot place to the stylist);
+          // else the stylist answers (when on).
+          else if (!outcome && !order && settings.replies?.whatsapp && ((message.type === "text" && String(message.text || "").trim()) || (message.type === "interactive" && String(message.data?.id || "").startsWith("ar:")))) {
+            await enqueue("replies.whatsapp", { messageId: String(message._id) }, { session, dedupeKey: `reply-wa:${message._id}` });
+          } else if (!outcome && !order && message.type === "text" && String(message.text || "").trim() && settings.stylist?.enabled) {
             await enqueue("stylist.reply", { messageId: String(message._id) }, { session, dedupeKey: `stylist:${message._id}` });
           }
           // Her order just went through in the chat: the moment to ask, once, about offers.

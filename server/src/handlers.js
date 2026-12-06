@@ -13,6 +13,7 @@ import { createBriefHandlers } from "./commerce/brief.js";
 import { createStylistHandlers } from "./commerce/stylist.js";
 import { createAdsHandlers } from "./ads/meta.js";
 import { createInstagramHandlers } from "./instagram/instagram.js";
+import { createReplyHandlers } from "./replies/handlers.js";
 import { Order } from "./models/index.js";
 import { withTransaction } from "./db.js";
 import { expireHold } from "./commerce/orders.js";
@@ -36,6 +37,7 @@ export function createHandlers({ config, now = () => new Date(), services = crea
     ...createStylistHandlers({ config, now }),
     ...createAdsHandlers({ config, fetchImpl, now }),
     ...createInstagramHandlers({ config, fetchImpl, now }),
+    ...createReplyHandlers({ config, now }),
     // A held cart that was not paid / confirmed / given an address in time gives its stock back.
     async "order.holdExpiry"({ orderId }) {
       await withTransaction(async (session) => {

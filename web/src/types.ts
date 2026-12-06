@@ -176,7 +176,8 @@ export interface Settings {
   eway?: { thresholdPaise: number; defaultDistanceKm: number };
   stylist?: { enabled: boolean; dailyLimit: number; pauseMinutes: number; handoffHours: number; notes: string };
   ads?: { sendPurchases: boolean; channels: string[] };
-  instagram?: { commentReplies: boolean; rules: { keyword: string; reply: string; publicReply: string }[] };
+  instagram?: { commentReplies: boolean; humanAgent?: boolean; publicReply?: string; rules: { keyword: string; reply: string; publicReply: string }[] };
+  replies?: { whatsapp: boolean; instagram: boolean; welcome: string; storeHours: string; pauseMinutes: number; handoffHours: number; dailyLimit: number; rules: ReplyRule[] };
   brief?: { enabled: boolean; hour: number; minute: number; phones: string[]; template: { name: string; language: string } };
   buying?: { coverDays: number; leadDays: number; minMarkupPct: number; trialDays: number; calendar: { name: string; date: string; yearly: boolean; buyWeeksBefore: number; categories: string[]; note: string }[] };
   loyalty?: { enabled: boolean; rupeesPerPoint: number; pointValuePaise: number; maxRedeemPct: number; minRedeemPoints: number; referrerPoints: number; referralDiscountPct: number; tiers: { name: string; minSpendPaise: number; multiplier: number; perk: string }[] };
@@ -339,4 +340,12 @@ export interface StudioJob {
 export interface StudioReady {
   images: string | null;
   copy: string | null;
+}
+
+/** The owner's own answer to her own keywords (Settings > Automatic replies). */
+export interface ReplyRule {
+  keywords: string[];
+  reply: string;
+  codes: string[];
+  handoff: boolean;
 }

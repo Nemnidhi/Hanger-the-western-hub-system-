@@ -28,6 +28,7 @@ export function SettingsPage({ me }: { me: Me }) {
       {loaded.data && <BriefForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
       {loaded.data && <BuyingForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
       {loaded.data && <EwayForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
+      {loaded.data && <RepliesForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
       {loaded.data && <StylistForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
       {loaded.data && <InstagramForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
       {loaded.data && <AdsForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
@@ -818,6 +819,119 @@ function EwayForm({ settings, canWrite, onSaved }: { settings: Settings; canWrit
   );
 }
 
+const REPLY_DEFAULTS = { whatsapp: false, instagram: false, welcome: "Hi! Welcome to {brand}. Ask me the price, sizes in stock, delivery or anything about a piece, or tap a button below.", storeHours: "", pauseMinutes: 120, handoffHours: 24, dailyLimit: 20, rules: [] };
+const splitWords = (value: string) => value.split(",").map((word) => word.trim().toLowerCase()).filter(Boolean);
+
+function RepliesForm({ settings, canWrite, onSaved }: { settings: Settings; canWrite: boolean; onSaved: () => void }) {
+  const start = { ...REPLY_DEFAULTS, ...(settings.replies || {}) };
+  const [form, setForm] = useState({ whatsapp: start.whatsapp, instagram: start.instagram, welcome: start.welcome, storeHours: start.storeHours, pauseMinutes: String(start.pauseMinutes), handoffHours: String(start.handoffHours), dailyLimit: String(start.dailyLimit) });
+  const [rules, setRules] = useState(start.rules.map((rule) => ({ keywords: rule.keywords.join(", "), reply: rule.reply, codes: rule.codes.join(", "), handoff: rule.handoff })));
+  const { busy, error, run } = useRun();
+  const [saved, setSaved] = useState("");
+  const change = (index: number, patch: Partial<(typeof rules)[number]>) => setRules(rules.map((rule, i) => (i === index ? { ...rule, ...patch } : rule)));
+  const save = () =>
+    run(async () => {
+      setSaved("");
+      await api("/api/settings", {
+        method: "PATCH",
+        body: {
+          replies: {
+            whatsapp: form.whatsapp,
+            instagram: form.instagram,
+            welcome: form.welcome.trim(),
+            storeHours: form.storeHours.trim(),
+            pauseMinutes: Number(form.pauseMinutes) || 0,
+            handoffHours: Number(form.handoffHours) || 24,
+            dailyLimit: Number(form.dailyLimit) || 20,
+            rules: rules
+              .filter((rule) => splitWords(rule.keywords).length)
+              .map((rule) => ({ keywords: splitWords(rule.keywords), reply: rule.reply.trim(), codes: rule.codes.split(",").map((code) => code.trim().toUpperCase()).filter(Boolean), handoff: rule.handoff })),
+          },
+        },
+      });
+      setSaved("Saved.");
+      onSaved();
+    });
+  return (
+    <form className="card form-card" onSubmit={(event) => (event.preventDefault(), save())}>
+      <h2>Automatic replies</h2>
+      <p className="muted small-text">
+        Answers the everyday questions on its own, from your own stock and settings: price, sizes in stock, more photos, colours, fabric, the size chart, delivery and cash on delivery, returns,
+        the store address, where is my order, and new arrivals. Pieces go as cards with Buy now and Order on WhatsApp. It knows the piece when she writes about a reel or post you tagged
+        (Instagram, Posts), a code like DRS-015, or a link from the website. Complaints, returns, payments, cancellations, wholesale and "human" go to you, and it stays quiet in that chat.
+        It also stays quiet after a staff reply. What it does not understand waits for you in the inbox (on WhatsApp, the stylist answers it when the stylist is on).
+      </p>
+      <fieldset disabled={!canWrite}>
+        <label className="check">
+          <input type="checkbox" checked={form.whatsapp} onChange={(event) => setForm({ ...form, whatsapp: event.target.checked })} /> Answer on WhatsApp
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={form.instagram} onChange={(event) => setForm({ ...form, instagram: event.target.checked })} /> Answer Instagram messages
+        </label>
+        <div className="field">
+          <label htmlFor="rp-welcome">Reply to "hi" (sent with the buttons New arrivals, Track my order, Talk to the team)</label>
+          <textarea id="rp-welcome" className="input" rows={2} maxLength={500} value={form.welcome} onChange={(event) => setForm({ ...form, welcome: event.target.value })} />
+          <p className="muted small-text">{"{brand}"} becomes the shop's name.</p>
+        </div>
+        <div className="form-grid">
+          <div className="field">
+            <label htmlFor="rp-hours">Store hours</label>
+            <input id="rp-hours" className="input" maxLength={120} value={form.storeHours} onChange={(event) => setForm({ ...form, storeHours: event.target.value })} placeholder="11 am to 9 pm, every day" />
+          </div>
+          <div className="field">
+            <label htmlFor="rp-limit">Replies a chat in 24 hours (at most)</label>
+            <input id="rp-limit" className="input" inputMode="numeric" value={form.dailyLimit} onChange={(event) => setForm({ ...form, dailyLimit: event.target.value })} />
+          </div>
+          <div className="field">
+            <label htmlFor="rp-pause">Quiet after a staff reply (minutes)</label>
+            <input id="rp-pause" className="input" inputMode="numeric" value={form.pauseMinutes} onChange={(event) => setForm({ ...form, pauseMinutes: event.target.value })} />
+          </div>
+          <div className="field">
+            <label htmlFor="rp-hand">Quiet after handing over (hours)</label>
+            <input id="rp-hand" className="input" inputMode="numeric" value={form.handoffHours} onChange={(event) => setForm({ ...form, handoffHours: event.target.value })} />
+          </div>
+        </div>
+        <h3>Your own answers</h3>
+        <p className="muted small-text">Tried first. When a message has one of the words, this answer goes instead. Add style codes to send those pieces as cards, or tick "Hand over" to pass such chats to staff.</p>
+        {rules.map((rule, index) => (
+          <div key={index} className="form-grid">
+            <div className="field">
+              <label htmlFor={`rr-k-${index}`}>Words (comma between)</label>
+              <input id={`rr-k-${index}`} className="input" value={rule.keywords} onChange={(event) => change(index, { keywords: event.target.value })} placeholder="sale, offer, discount" />
+            </div>
+            <div className="field" style={{ gridColumn: "span 2" }}>
+              <label htmlFor={`rr-r-${index}`}>Answer</label>
+              <input id={`rr-r-${index}`} className="input" maxLength={900} value={rule.reply} onChange={(event) => change(index, { reply: event.target.value })} placeholder="Our winter sale: 20% off on jackets till Sunday!" />
+            </div>
+            <div className="field">
+              <label htmlFor={`rr-c-${index}`}>Pieces (codes)</label>
+              <input id={`rr-c-${index}`} className="input" value={rule.codes} onChange={(event) => change(index, { codes: event.target.value })} placeholder="JKT-004, JKT-007" />
+            </div>
+            <div className="field end">
+              <label className="check">
+                <input type="checkbox" checked={rule.handoff} onChange={(event) => change(index, { handoff: event.target.checked })} /> Hand over
+              </label>
+              <button type="button" className="btn small" onClick={() => setRules(rules.filter((_, i) => i !== index))}>
+                Remove
+              </button>
+            </div>
+          </div>
+        ))}
+        <div className="row-actions">
+          <button type="button" className="btn small" onClick={() => setRules([...rules, { keywords: "", reply: "", codes: "", handoff: false }])}>
+            Add an answer
+          </button>
+          <button className="btn" disabled={busy}>
+            Save
+          </button>
+        </div>
+      </fieldset>
+      <Notice>{error}</Notice>
+      <Notice tone="ok">{saved}</Notice>
+    </form>
+  );
+}
+
 function StylistForm({ settings, canWrite, onSaved }: { settings: Settings; canWrite: boolean; onSaved: () => void }) {
   const start = settings.stylist || { enabled: false, dailyLimit: 15, pauseMinutes: 120, handoffHours: 24, notes: "" };
   const [form, setForm] = useState({ enabled: start.enabled, dailyLimit: String(start.dailyLimit), pauseMinutes: String(start.pauseMinutes), handoffHours: String(start.handoffHours), notes: start.notes });
@@ -872,23 +986,38 @@ function StylistForm({ settings, canWrite, onSaved }: { settings: Settings; canW
 function InstagramForm({ settings, canWrite, onSaved }: { settings: Settings; canWrite: boolean; onSaved: () => void }) {
   const start = settings.instagram || { commentReplies: false, rules: [] };
   const [enabled, setEnabled] = useState(start.commentReplies);
+  const [humanAgent, setHumanAgent] = useState(Boolean(start.humanAgent));
+  const [autoPublic, setAutoPublic] = useState(start.publicReply ?? "Sent you the details in DM!");
   const [rules, setRules] = useState(start.rules.length ? start.rules : [{ keyword: "price", reply: "Hi! Here are the details and the sizes in stock: {link}", publicReply: "Sent you a DM!" }]);
   const { busy, error, run } = useRun();
   const [saved, setSaved] = useState("");
   const change = (index: number, key: "keyword" | "reply" | "publicReply", value: string) => setRules(rules.map((rule, i) => (i === index ? { ...rule, [key]: value } : rule)));
   const save = () =>
     run(async () => {
-      await api("/api/settings", { method: "PATCH", body: { instagram: { commentReplies: enabled, rules: rules.filter((rule) => rule.keyword.trim() && rule.reply.trim()) } } });
+      await api("/api/settings", { method: "PATCH", body: { instagram: { commentReplies: enabled, humanAgent, publicReply: autoPublic.trim(), rules: rules.filter((rule) => rule.keyword.trim() && rule.reply.trim()) } } });
       setSaved("Saved.");
       onSaved();
     });
   return (
     <form className="card form-card" onSubmit={(event) => (event.preventDefault(), save())}>
       <h2>Instagram comments</h2>
-      <p className="muted small-text">A comment with one of these words gets one private reply in her messages (Instagram allows one, within 7 days), and the short public reply under the comment if you write one. {"{link}"} becomes the website's shop page.</p>
+      <p className="muted small-text">
+        A comment with one of these words gets one private reply in her messages (Instagram allows one, within 7 days), and the short public reply under the comment if you write one. {"{link}"}{" "}
+        becomes the website's shop page, {"{pieces}"} the pieces tagged in that post (Instagram, Posts) with price, sizes and link. The word * answers any comment. On a tagged post, a
+        comment asking the price, size or details is answered with its pieces even without a word here. Never twice to the same person on the same post in 24 hours, and never inside a reply
+        thread.
+      </p>
       <fieldset disabled={!canWrite}>
         <label className="check">
           <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} /> Reply to comments with these words on their own
+        </label>
+        <div className="field">
+          <label htmlFor="ig-auto-public">Public reply under a question on a tagged post</label>
+          <input id="ig-auto-public" className="input" maxLength={200} value={autoPublic} onChange={(event) => setAutoPublic(event.target.value)} />
+        </div>
+        <label className="check">
+          <input type="checkbox" checked={humanAgent} onChange={(event) => setHumanAgent(event.target.checked)} /> Staff may reply up to 7 days after her last message (Human Agent: tick only after Meta
+          approves it for the app)
         </label>
         {rules.map((rule, index) => (
           <div key={index} className="form-grid">

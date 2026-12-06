@@ -21,3 +21,4 @@ export { PurchaseOrder, Markdown } from "./Buying.js";
 export { Transfer } from "./Transfer.js";
 export { LoginCode, CustomerSession, SavedLook } from "./Shop.js";
 export { InstagramThread, InstagramMessage, InstagramComment } from "./Instagram.js";
+export { MediaTag, ReplyLog } from "./Replies.js";
