@@ -1,6 +1,7 @@
 import express from "express";
 import mongoose from "mongoose";
-import { InstagramComment, InstagramMessage, InstagramThread, Job, MediaTag, ReplyLog, WebhookEvent, getSettings } from "../models/index.js";
+import { InstagramComment, InstagramMessage, InstagramPost, InstagramThread, Job, MediaTag, ReplyLog, WebhookEvent, getSettings } from "../models/index.js";
+import { instagramPhoto } from "./photos.js";
 import { cardFor, loadPieces } from "../replies/engine.js";
 import { detectIntent } from "../replies/intents.js";
 import { waIdFromPhone } from "../commerce/picks.js";
@@ -81,7 +82,7 @@ const PAGE_TTL_MS = 60 * 60 * 1000;
  * up a customer's name only with the Page's own key: the Page linked to our Instagram account is found
  * once an hour. With an Instagram-login key there is no Page and our own key is used.
  */
-export function createInstagramClient({ config, fetchImpl = fetch }) {
+export function createInstagramClient({ config, fetchImpl = fetch, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
   if (!config.INSTAGRAM_ACCOUNT_ID || !config.INSTAGRAM_ACCESS_TOKEN) return null;
   const root = `${config.INSTAGRAM_GRAPH_BASE.replace(/\/$/, "")}/${config.META_GRAPH_VERSION}`;
   let page = { at: 0, id: "", token: "" };
@@ -148,6 +149,32 @@ export function createInstagramClient({ config, fetchImpl = fetch }) {
     privateReply: (commentId, text) => call(`${config.INSTAGRAM_ACCOUNT_ID}/messages`, { method: "POST", body: { recipient: { comment_id: commentId }, message: { text } } }),
     publicReply: (commentId, text) => call(`${encodeURIComponent(commentId)}/replies`, { method: "POST", body: { message: text } }),
     profile: (igsid) => call(`${encodeURIComponent(igsid)}?fields=name,username`, { asPage: true }),
+
+    /**
+     * Publishes photos (public JPEG links) as one post on the account, a carousel when there are
+     * several, and returns { id, permalink }. Meta fetches the photos first; we wait until it is ready.
+     */
+    async publish({ imageUrls, caption }) {
+      const account = config.INSTAGRAM_ACCOUNT_ID;
+      let creationId;
+      if (imageUrls.length === 1) {
+        creationId = (await call(`${account}/media`, { method: "POST", body: { image_url: imageUrls[0], caption } })).id;
+      } else {
+        const children = [];
+        for (const url of imageUrls.slice(0, 10)) children.push((await call(`${account}/media`, { method: "POST", body: { image_url: url, is_carousel_item: true } })).id);
+        creationId = (await call(`${account}/media`, { method: "POST", body: { media_type: "CAROUSEL", children: children.join(","), caption } })).id;
+      }
+      for (let attempt = 1; ; attempt += 1) {
+        const { status_code: status = "FINISHED" } = await call(`${creationId}?fields=status_code`);
+        if (status === "FINISHED") break;
+        if (status === "ERROR" || status === "EXPIRED") throw Object.assign(new Error(`Instagram could not take the photos (${status}). Check they open in a browser, then post again.`), { permanent: true });
+        if (attempt >= 20) throw new RetryableError("Instagram is still preparing the photos; trying again shortly");
+        await wait(3000);
+      }
+      const { id } = await call(`${account}/media_publish`, { method: "POST", body: { creation_id: creationId } });
+      const { permalink = "" } = await call(`${id}?fields=permalink`).catch(() => ({}));
+      return { id: String(id), permalink };
+    },
   };
 }
 
@@ -349,6 +376,30 @@ export function createInstagramHandlers({ config, fetchImpl = fetch, now = () =>
         } catch (error) {
           await InstagramComment.updateOne({ _id: comment._id }, { $set: { publicReply: { status: "failed", at: now(), error: String(error.message).slice(0, 300) } } });
         }
+      }
+    },
+
+    async "instagram.publish"({ postId }) {
+      const post = await InstagramPost.findOne({ _id: postId, tenantId });
+      if (!post || post.status !== "queued") return;
+      try {
+        if (!client) throw Object.assign(new Error("Instagram is not connected on the server"), { permanent: true });
+        const settings = await getSettings(tenantId);
+        const imageUrls = [];
+        for (const url of post.images) imageUrls.push(await instagramPhoto(config, url, { backdrop: settings.studio?.backdrop }));
+        const published = await client.publish({ imageUrls, caption: post.caption });
+        await withTransaction(async (session) => {
+          await InstagramPost.updateOne({ _id: post._id }, { $set: { status: "posted", mediaId: published.id, permalink: published.permalink, postedAt: now(), error: "" } }, { session });
+          // Tagged with the piece: a comment or DM about this post is answered with it.
+          await MediaTag.updateOne(
+            { tenantId, mediaId: published.id },
+            { $set: { mediaType: post.images.length > 1 ? "CAROUSEL_ALBUM" : "IMAGE", permalink: published.permalink, caption: post.caption.slice(0, 300), thumbnail: post.images[0] || "", postedAt: now(), codes: [post.code], taggedBy: `posted from the staff app${post.by ? ` by ${post.by}` : ""}` }, $setOnInsert: { tenantId, mediaId: published.id } },
+            { upsert: true, session },
+          );
+        });
+      } catch (error) {
+        if (error instanceof RetryableError) throw error;
+        await InstagramPost.updateOne({ _id: post._id }, { $set: { status: "failed", error: String(error.message || error).slice(0, 300) } });
       }
     },
 

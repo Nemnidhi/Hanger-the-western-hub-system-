@@ -20,5 +20,5 @@ export { PointsEntry, Creator, CreatorPayout } from "./Loyalty.js";
 export { PurchaseOrder, Markdown } from "./Buying.js";
 export { Transfer } from "./Transfer.js";
 export { LoginCode, CustomerSession, SavedLook } from "./Shop.js";
-export { InstagramThread, InstagramMessage, InstagramComment } from "./Instagram.js";
+export { InstagramThread, InstagramMessage, InstagramComment, InstagramPost } from "./Instagram.js";
 export { MediaTag, ReplyLog } from "./Replies.js";

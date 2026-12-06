@@ -327,7 +327,7 @@ export interface StudioJob {
   sources: string[];
   notes: string;
   styleId: string | null;
-  outputs: { kind: StudioKind; status: PartStatus; url: string; generated: boolean; error: string }[];
+  outputs: { kind: StudioKind; key?: string; label?: string; source?: number; status: PartStatus; url: string; generated: boolean; error: string }[];
   copyStatus: PartStatus;
   copyError: string;
   copy: StudioCopy | null;

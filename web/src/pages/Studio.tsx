@@ -10,6 +10,7 @@ import type { Style, StudioCopy, StudioJob, StudioKind, StudioReady } from "../t
 // apply it to a style.
 
 const KIND_LABEL: Record<StudioKind, string> = { white: "Clean white", studio: "Brand backdrop", model: "On a model (AI)", ghost: "Ghost mannequin (AI)" };
+const DEFAULT_EXTRAS = { model: true, modelCount: 4, ghost: false };
 const CATEGORIES = ["dresses", "tops", "shirts", "t-shirts", "trousers", "jeans", "skirts", "shorts", "co-ords", "jumpsuits", "jackets", "cardigans", "shrugs", "other"];
 const ago = (iso: string) => {
   const minutes = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
@@ -91,7 +92,7 @@ function NewPiece({ styles, onStarted }: { styles: Style[]; onStarted: (job: Stu
   const [photos, setPhotos] = useState<string[]>([]);
   const [notes, setNotes] = useState("");
   const [styleId, setStyleId] = useState("");
-  const [extras, setExtras] = useState({ model: false, ghost: false });
+  const [extras, setExtras] = useState(DEFAULT_EXTRAS);
   const [uploading, setUploading] = useState(false);
   const { busy, error, run, setError } = useRun();
   const input = useRef<HTMLInputElement>(null);
@@ -118,7 +119,7 @@ function NewPiece({ styles, onStarted }: { styles: Style[]; onStarted: (job: Stu
       setPhotos([]);
       setNotes("");
       setStyleId("");
-      setExtras({ model: false, ghost: false });
+      setExtras(DEFAULT_EXTRAS);
       onStarted(job);
     });
 
@@ -126,9 +127,10 @@ function NewPiece({ styles, onStarted }: { styles: Style[]; onStarted: (job: Stu
     <section className="card">
       <h2>New piece</h2>
       <div className="shots">
-        {photos.map((url) => (
+        {photos.map((url, index) => (
           <figure key={url}>
             <img src={url} alt="" />
+            <figcaption className="muted small-text">{index === 0 ? "Front" : index === 1 ? "Back" : `Detail ${index - 1}`}</figcaption>
             <button className="btn small" onClick={() => setPhotos((list) => list.filter((item) => item !== url))} aria-label="Remove photo">
               ×
             </button>
@@ -137,11 +139,11 @@ function NewPiece({ styles, onStarted }: { styles: Style[]; onStarted: (job: Stu
         {photos.length < 4 && (
           <label className="shot-add">
             <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" multiple onChange={(event) => add(event.target.files)} />
-            <span>{uploading ? "Uploading…" : photos.length ? "+ another angle" : "+ Take or add a photo"}</span>
+            <span>{uploading ? "Uploading…" : photos.length === 0 ? "+ Front photo" : photos.length === 1 ? "+ Back photo" : "+ A detail"}</span>
           </label>
         )}
       </div>
-      <p className="muted small-text">The first photo is the main one. Plain light, the whole piece in frame; a hanger or a flat surface is fine.</p>
+      <p className="muted small-text">Two photos: the front, then the back. Plain light, the whole piece in frame; a hanger or a flat surface is fine. You get a clean white photo of each, the brand backdrop, and the model shots below.</p>
       <div className="field">
         <label htmlFor="studio-notes">Notes for the write-up</label>
         <textarea id="studio-notes" className="input" rows={2} value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Fabric, lining, stretch, price, anything the photo can't show" maxLength={600} />
@@ -157,9 +159,19 @@ function NewPiece({ styles, onStarted }: { styles: Style[]; onStarted: (job: Stu
           ))}
         </select>
       </div>
-      <label className="check">
-        <input type="checkbox" checked={extras.model} onChange={(event) => setExtras({ ...extras, model: event.target.checked })} /> Also on a model (AI)
-      </label>
+      <div className="row wrap">
+        <label className="check">
+          <input type="checkbox" checked={extras.model} onChange={(event) => setExtras({ ...extras, model: event.target.checked })} /> On a model (AI):
+        </label>
+        <select className="input auto" value={extras.modelCount} disabled={!extras.model} onChange={(event) => setExtras({ ...extras, modelCount: Number(event.target.value) })} aria-label="How many model photos">
+          {[1, 2, 3, 4, 5, 6].map((count) => (
+            <option key={count} value={count}>
+              {count} photo{count > 1 ? "s" : ""}
+            </option>
+          ))}
+        </select>
+      </div>
+      {extras.model && extras.modelCount > 1 && <p className="muted small-text">Each in a different pose; with a back photo, the last one shows the back.</p>}
       <label className="check">
         <input type="checkbox" checked={extras.ghost} onChange={(event) => setExtras({ ...extras, ghost: event.target.checked })} /> Also as a ghost mannequin (AI)
       </label>
@@ -230,14 +242,22 @@ function JobView({ job, styles, canWrite, canEditStyles, onChanged }: { job: Stu
     }
   }, [job.copy, seenCopy, linked]);
 
-  // Pick the clean white and brand photos by default once they are made.
-  const madeUrls = useMemo(() => job.outputs.filter((output) => output.status === "done" && !output.generated).map((output) => output.url), [job.outputs]);
+  // Every photo is picked as it is made (model shots first, they lead on the website and Instagram)
+  // until staff change the picks themselves.
+  const [touched, setTouched] = useState(false);
+  const madeUrls = useMemo(
+    () => [...job.outputs].filter((output) => output.status === "done").sort((a, b) => Number(b.kind === "model") - Number(a.kind === "model")).map((output) => output.url),
+    [job.outputs],
+  );
   useEffect(() => {
-    setPicked((list) => (list.length ? list : madeUrls));
-  }, [madeUrls]);
+    if (!touched) setPicked(madeUrls);
+  }, [madeUrls, touched]);
 
   const set = (key: keyof Draft) => (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => setDraft({ ...draft, [key]: event.target.value });
-  const toggle = (url: string) => setPicked((list) => (list.includes(url) ? list.filter((item) => item !== url) : [...list, url]));
+  const toggle = (url: string) => {
+    setTouched(true);
+    setPicked((list) => (list.includes(url) ? list.filter((item) => item !== url) : [...list, url]));
+  };
   const toCheck = job.copy?.toCheck || [];
   const canRetry = job.outputs.some((output) => output.status === "failed" || output.status === "skipped") || job.copyStatus === "failed" || job.copyStatus === "skipped";
   const tags = draft.hashtags.split(/[\s,]+/).map((tag) => tag.replace(/^#/, "").trim()).filter(Boolean);
@@ -278,7 +298,7 @@ function JobView({ job, styles, canWrite, canEditStyles, onChanged }: { job: Stu
 
   const photos = [
     ...job.sources.map((url, index) => ({ key: url, url, label: index === 0 ? "Your photo" : `Your photo ${index + 1}`, status: "done" as const, generated: false, error: "" })),
-    ...job.outputs.map((output) => ({ key: output.kind, url: output.url, label: KIND_LABEL[output.kind], status: output.status, generated: output.generated, error: output.error })),
+    ...job.outputs.map((output) => ({ key: output.key || output.kind, url: output.url, label: output.label || KIND_LABEL[output.kind], status: output.status, generated: output.generated, error: output.error })),
   ];
 
   return (

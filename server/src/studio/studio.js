@@ -5,7 +5,7 @@ import { getSettings, Sku, Style, StudioJob } from "../models/index.js";
 import { enqueue, RetryableError } from "../jobs/queue.js";
 import { withTransaction } from "../db.js";
 import { createStyle, updateStyle } from "../commerce/catalog.js";
-import { GENERATED_KINDS } from "./photoroom.js";
+import { GENERATED_KINDS, MODEL_POSES } from "./photoroom.js";
 
 // The photo studio's work: a studio job per piece, one queue job per photo kind and one for the
 // write-up (so a slow AI model shot never holds up the clean photo), and "apply" to put the chosen
@@ -50,6 +50,28 @@ export function studioReadiness(services) {
   };
 }
 
+const keyOf = (output) => output.key || output.kind;
+
+/**
+ * The photos a job makes. The first upload is the front, the second (if any) the back: a clean white
+ * photo of each, the brand backdrop from the front, then the AI shots asked for. Several model shots
+ * are made from the front, and the last one from the back when there is a back photo.
+ */
+export function studioPlan({ sources = 1, extras = {} }) {
+  const back = sources > 1;
+  const plan = [{ kind: "white", key: "white", source: 0, label: back ? "Clean white, front" : "Clean white" }];
+  if (back) plan.push({ kind: "white", key: "white-back", source: 1, label: "Clean white, back" });
+  plan.push({ kind: "studio", key: "studio", source: 0, label: "Brand backdrop" });
+  const models = extras.model ? Math.min(6, Math.max(1, Number(extras.modelCount) || 1)) : 0;
+  for (let index = 1; index <= models; index += 1) {
+    const fromBack = back && models > 1 && index === models;
+    const pose = fromBack ? "back" : MODEL_POSES[(index - 1) % MODEL_POSES.length];
+    plan.push({ kind: "model", key: models === 1 ? "model" : `model-${index}`, source: fromBack ? 1 : 0, pose, label: models === 1 ? "On a model (AI)" : `On a model (AI) ${index}${fromBack ? ", back" : ""}` });
+  }
+  if (extras.ghost) plan.push({ kind: "ghost", key: "ghost", source: 0, label: "Ghost mannequin (AI)" });
+  return plan;
+}
+
 /** Starts a studio job: the photos staff uploaded, their notes, and which extra AI shots they want. */
 export async function startStudioJob({ tenantId, config, services, sources, notes = "", extras = {}, styleId = null, by = "" }) {
   for (const url of sources) {
@@ -57,20 +79,20 @@ export async function startStudioJob({ tenantId, config, services, sources, note
     if (!media || !(await stat(media.file).catch(() => null))) throw fail(400, "Upload the photos here first (they must be the shop's own uploads).", "BAD_SOURCE");
   }
   if (styleId && !(await Style.exists({ _id: styleId, tenantId }))) throw fail(404, "Style not found", "NOT_FOUND");
-  const kinds = ["white", "studio", ...(extras.model ? ["model"] : []), ...(extras.ghost ? ["ghost"] : [])];
+  const plan = studioPlan({ sources: sources.length, extras });
   const imagesReady = Boolean(services.studioImages);
   const copyReady = Boolean(services.copywriter);
   return withTransaction(async (session) => {
     const [job] = await StudioJob.create(
       [{
         tenantId, sources, notes, styleId, createdBy: by,
-        outputs: kinds.map((kind) => ({ kind, generated: GENERATED_KINDS.has(kind), status: imagesReady ? "queued" : "skipped", error: imagesReady ? "" : "Photo service not connected" })),
+        outputs: plan.map((shot) => ({ ...shot, generated: GENERATED_KINDS.has(shot.kind), status: imagesReady ? "queued" : "skipped", error: imagesReady ? "" : "Photo service not connected" })),
         copyStatus: copyReady ? "queued" : "skipped",
         copyError: copyReady ? "" : "Write-ups not connected",
       }],
       { session },
     );
-    if (imagesReady) for (const kind of kinds) await enqueue("studio.image", { jobId: String(job._id), kind }, { maxAttempts: MAX_ATTEMPTS, session });
+    if (imagesReady) for (const shot of plan) await enqueue("studio.image", { jobId: String(job._id), kind: shot.kind, key: shot.key }, { maxAttempts: MAX_ATTEMPTS, session });
     if (copyReady) await enqueue("studio.copy", { jobId: String(job._id) }, { maxAttempts: MAX_ATTEMPTS, session });
     return job;
   });
@@ -78,26 +100,27 @@ export async function startStudioJob({ tenantId, config, services, sources, note
 
 /** Queues again the parts that failed (or were skipped because a service was not connected then). */
 export async function retryStudioJob({ tenantId, services, job }) {
-  const kinds = job.outputs.filter((output) => output.status === "failed" || (output.status === "skipped" && services.studioImages)).map((output) => output.kind);
+  const again = job.outputs.filter((output) => output.status === "failed" || (output.status === "skipped" && services.studioImages));
+  const keys = again.map(keyOf);
   const copyAgain = job.copyStatus === "failed" || (job.copyStatus === "skipped" && services.copywriter);
-  if (!kinds.length && !copyAgain) throw fail(409, "Nothing to try again", "NOTHING_TO_RETRY");
+  if (!keys.length && !copyAgain) throw fail(409, "Nothing to try again", "NOTHING_TO_RETRY");
   return withTransaction(async (session) => {
     const fresh = await StudioJob.findOne({ _id: job._id, tenantId }).session(session);
-    for (const output of fresh.outputs) if (kinds.includes(output.kind)) Object.assign(output, { status: "queued", error: "" });
+    for (const output of fresh.outputs) if (keys.includes(keyOf(output))) Object.assign(output, { status: "queued", error: "" });
     if (copyAgain) Object.assign(fresh, { copyStatus: "queued", copyError: "" });
     await fresh.save({ session });
-    for (const kind of kinds) await enqueue("studio.image", { jobId: String(fresh._id), kind }, { maxAttempts: MAX_ATTEMPTS, session });
+    for (const output of again) await enqueue("studio.image", { jobId: String(fresh._id), kind: output.kind, key: keyOf(output) }, { maxAttempts: MAX_ATTEMPTS, session });
     if (copyAgain) await enqueue("studio.copy", { jobId: String(fresh._id) }, { maxAttempts: MAX_ATTEMPTS, session });
     return fresh;
   });
 }
 
 /** Records a failed part: a permanent failure at once, a retryable one only on its last attempt. */
-async function recordFailure({ tenantId, jobId, kind, error, attempt }) {
+async function recordFailure({ tenantId, jobId, index = -1, error, attempt }) {
   const last = !(error instanceof RetryableError) || attempt >= MAX_ATTEMPTS;
   if (!last) return;
   const message = String(error.message || error).slice(0, 300);
-  if (kind) await StudioJob.updateOne({ _id: jobId, tenantId, "outputs.kind": kind }, { $set: { "outputs.$.status": "failed", "outputs.$.error": message } });
+  if (index >= 0) await StudioJob.updateOne({ _id: jobId, tenantId }, { $set: { [`outputs.${index}.status`]: "failed", [`outputs.${index}.error`]: message } });
   else await StudioJob.updateOne({ _id: jobId, tenantId }, { $set: { copyStatus: "failed", copyError: message } });
 }
 
@@ -105,22 +128,23 @@ export function createStudioHandlers({ config, services }) {
   const tenantId = config.TENANT_ID;
   const { studioImages, copywriter } = services;
   return {
-    async "studio.image"({ jobId, kind }, { job: queued } = {}) {
+    async "studio.image"({ jobId, kind, key = kind }, { job: queued } = {}) {
       const job = await StudioJob.findOne({ _id: jobId, tenantId });
-      const output = job?.outputs.find((row) => row.kind === kind);
+      const index = job ? job.outputs.findIndex((row) => keyOf(row) === key) : -1;
+      const output = index >= 0 ? job.outputs[index] : null;
       if (!output || output.status === "done" || !studioImages) return;
       try {
         const settings = await getSettings(tenantId);
-        const source = await readSource(config, job.sources[0]);
-        const made = await studioImages.render({ image: source, kind, backdrop: settings.studio?.backdrop });
+        const source = await readSource(config, job.sources[output.source] || job.sources[0]);
+        const made = await studioImages.render({ image: source, kind: output.kind, backdrop: settings.studio?.backdrop, pose: output.pose || "standing" });
         const ext = made.mediaType === "image/jpeg" ? "jpg" : made.mediaType === "image/webp" ? "webp" : "png";
-        const name = `studio-${jobId}-${kind}.${ext}`;
+        const name = `studio-${jobId}-${key}.${ext}`;
         const dir = path.resolve(config.UPLOAD_DIR);
         await mkdir(dir, { recursive: true });
         await writeFile(path.join(dir, name), made.buffer);
-        await StudioJob.updateOne({ _id: jobId, tenantId, "outputs.kind": kind }, { $set: { "outputs.$.status": "done", "outputs.$.url": `${mediaBase(config)}/media/${name}`, "outputs.$.error": "" } });
+        await StudioJob.updateOne({ _id: jobId, tenantId }, { $set: { [`outputs.${index}.status`]: "done", [`outputs.${index}.url`]: `${mediaBase(config)}/media/${name}`, [`outputs.${index}.error`]: "" } });
       } catch (error) {
-        await recordFailure({ tenantId, jobId, kind, error, attempt: queued?.attempts ?? MAX_ATTEMPTS });
+        await recordFailure({ tenantId, jobId, index, error, attempt: queued?.attempts ?? MAX_ATTEMPTS });
         if (error instanceof RetryableError) throw error;
       }
     },
@@ -144,7 +168,7 @@ export function createStudioHandlers({ config, services }) {
         });
         await StudioJob.updateOne({ _id: jobId, tenantId }, { $set: { copy, copyStatus: "done", copyError: "" } });
       } catch (error) {
-        await recordFailure({ tenantId, jobId, kind: null, error, attempt: queued?.attempts ?? MAX_ATTEMPTS });
+        await recordFailure({ tenantId, jobId, error, attempt: queued?.attempts ?? MAX_ATTEMPTS });
         if (error instanceof RetryableError) throw error;
       }
     },

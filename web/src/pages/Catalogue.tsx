@@ -385,6 +385,78 @@ function StyleDialog({ style, suppliers, onClose, onSaved }: { style: Style | nu
           )}
         </div>
       </form>
+      {style && <InstagramPanel style={style} />}
     </Dialog>
+  );
+}
+
+type InstagramPostView = { id: string; status: "queued" | "posted" | "failed"; images: string[]; permalink: string; error: string; by: string; createdAt: string; postedAt: string | null };
+
+/** Posts the style on the shop's Instagram: its photos as one post with the caption and shop link. */
+function InstagramPanel({ style }: { style: Style }) {
+  const info = useLoad<{ connected: boolean; caption: string; posts: InstagramPostView[] }>(`/api/styles/${style._id}/instagram-posts`);
+  const { busy, error, run } = useRun();
+  const [picked, setPicked] = useState<string[]>(style.images.slice(0, 10));
+  const [caption, setCaption] = useState<string | null>(null);
+  const posts = info.data?.posts || [];
+  const waiting = posts.some((post) => post.status === "queued");
+  const { reload } = info;
+  // Follow a post while Instagram is taking it.
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = window.setInterval(reload, 4000);
+    return () => window.clearInterval(timer);
+  }, [waiting, reload]);
+  const text = caption ?? info.data?.caption ?? "";
+  const toggle = (url: string) => setPicked((list) => (list.includes(url) ? list.filter((item) => item !== url) : list.length < 10 ? [...list, url] : list));
+  const ordered = style.images.filter((url) => picked.includes(url));
+  const post = () =>
+    run(async () => {
+      await api(`/api/styles/${style._id}/instagram-posts`, { method: "POST", body: { images: ordered, caption: text } });
+      reload();
+    });
+
+  return (
+    <section className="ig-post">
+      <h3>Post on Instagram</h3>
+      {info.data && !info.data.connected && <Notice tone="warn">Instagram is not connected on the server.</Notice>}
+      {style.status !== "live" && <p className="muted small-text">Put the style live first, so the shop link in the post works.</p>}
+      <p className="muted small-text">Tap photos to leave them out (up to 10, in this order). Each is posted as a 4:5 photo with the whole piece in frame. The post is tagged with {style.code}, so comments and DMs about it are answered with this piece.</p>
+      <div className="shots">
+        {style.images.map((url) => (
+          <figure key={url} className={picked.includes(url) ? "" : "off"} onClick={() => toggle(url)} role="checkbox" aria-checked={picked.includes(url)} tabIndex={0} onKeyDown={(event) => (event.key === " " || event.key === "Enter") && (event.preventDefault(), toggle(url))}>
+            <img src={url} alt="" />
+            {picked.includes(url) && <figcaption>{ordered.indexOf(url) + 1}</figcaption>}
+          </figure>
+        ))}
+      </div>
+      <div className="field">
+        <label htmlFor={`ig-caption-${style._id}`}>Caption</label>
+        <textarea id={`ig-caption-${style._id}`} className="input" rows={8} maxLength={2200} value={text} onChange={(event) => setCaption(event.target.value)} />
+        <span className="muted small-text">{text.length} / 2,200. Links in a caption can't be tapped on Instagram, so it points to the link in bio and the code.</span>
+      </div>
+      <Notice>{error}</Notice>
+      <button type="button" className="btn primary" disabled={busy || waiting || !info.data?.connected || style.status !== "live" || !ordered.length || !text.trim()} onClick={post}>
+        {waiting ? "Posting…" : `Post ${ordered.length} photo${ordered.length === 1 ? "" : "s"} on Instagram`}
+      </button>
+      {posts.length > 0 && (
+        <ul className="ig-posts">
+          {posts.map((item) => (
+            <li key={item.id}>
+              {item.status === "posted" ? (
+                <>
+                  Posted {item.postedAt ? new Date(item.postedAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : ""}
+                  {item.by ? ` by ${item.by}` : ""} · {item.permalink ? <a href={item.permalink} target="_blank" rel="noreferrer">Open on Instagram</a> : "link not available yet"}
+                </>
+              ) : item.status === "queued" ? (
+                <>Posting {item.images.length} photo{item.images.length === 1 ? "" : "s"}…</>
+              ) : (
+                <span className="ig-failed">Not posted: {item.error}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

@@ -1,7 +1,8 @@
 import express from "express";
 import mongoose from "mongoose";
 import { z } from "zod";
-import { Contact, InstagramComment, InstagramMessage, InstagramThread, MediaTag, Order, Style, getSettings } from "../models/index.js";
+import { Contact, InstagramComment, InstagramMessage, InstagramPost, InstagramThread, MediaTag, Order, Sku, Style, getSettings } from "../models/index.js";
+import { enqueue } from "../jobs/queue.js";
 import { requireAuth, requirePermission } from "../auth/middleware.js";
 import { withTransaction } from "../db.js";
 import { audit } from "../audit.js";
@@ -150,6 +151,55 @@ export function createInstagramRouter({ config, fetchImpl = fetch }) {
     const listed = new Set(posts.map((post) => post.mediaId));
     for (const tag of tags) if (!listed.has(tag.mediaId)) posts.push({ mediaId: tag.mediaId, mediaType: tag.mediaType, permalink: tag.permalink, caption: tag.caption, thumbnail: tag.thumbnail, postedAt: tag.postedAt, codes: tag.codes });
     res.json({ connected, error, posts });
+  }));
+
+  // ---- Posting a style on Instagram ------------------------------------------------------------
+  const rupees = (paise) => `₹${(paise / 100).toLocaleString("en-IN")}`;
+
+  /** The caption offered for a style: the studio's caption, price and sizes, how to buy, hashtags. */
+  async function captionFor(style) {
+    const settings = await getSettings(tenantId);
+    const sizes = (await Sku.find({ tenantId, styleId: style._id }).lean()).map((sku) => sku.size);
+    const link = config.PUBLIC_STORE_URL ? `${config.PUBLIC_STORE_URL.replace(/\/$/, "")}/p/${style.code.toLowerCase()}` : "";
+    const tags = (style.social?.hashtags || []).map((tag) => `#${String(tag).replace(/^#/, "")}`).join(" ");
+    return [
+      style.social?.instagramCaption || style.name,
+      "",
+      `${style.name} · ${rupees(style.pricePaise)}${sizes.length ? ` · Sizes ${sizes.join(", ")}` : ""}`,
+      link ? `Shop: ${link} (link in bio)` : "",
+      `Comment or DM "${style.code}" for sizes and price${settings.brandName ? ` at ${settings.brandName}` : ""}.`,
+      tags ? `\n${tags}` : "",
+    ].filter((line, index) => line || index === 1).join("\n").slice(0, 2200);
+  }
+
+  async function styleFor(req) {
+    if (!mongoose.isValidObjectId(req.params.id)) throw httpError(404, "Style not found", "NOT_FOUND");
+    const style = await Style.findOne({ _id: req.params.id, tenantId }).lean();
+    if (!style) throw httpError(404, "Style not found", "NOT_FOUND");
+    return style;
+  }
+
+  router.get("/api/styles/:id/instagram-posts", requireAuth(), requirePermission("catalog:read"), route(async (req, res) => {
+    const style = await styleFor(req);
+    const posts = await InstagramPost.find({ tenantId, styleId: style._id }).sort({ createdAt: -1 }).limit(10).lean();
+    res.json({ connected, caption: await captionFor(style), posts: posts.map((post) => ({ id: String(post._id), status: post.status, images: post.images, permalink: post.permalink, error: post.error, by: post.by, createdAt: post.createdAt, postedAt: post.postedAt })) });
+  }));
+
+  router.post("/api/styles/:id/instagram-posts", ...manage, route(async (req, res) => {
+    if (!connected) throw httpError(409, "Instagram is not connected on the server.", "NOT_CONNECTED");
+    const style = await styleFor(req);
+    const body = parseBody(z.object({ images: z.array(z.string().max(500)).min(1).max(10), caption: z.string().trim().min(1).max(2200) }), req);
+    if (style.status !== "live") throw httpError(409, "Put the style live first, so the shop link in the post works.", "NOT_LIVE");
+    const images = [...new Set(body.images)];
+    if (images.some((url) => !style.images.includes(url))) throw httpError(400, "Choose photos of this style.", "BAD_IMAGES");
+    if (await InstagramPost.exists({ tenantId, styleId: style._id, status: "queued" })) throw httpError(409, "A post of this style is already on its way.", "BUSY");
+    const post = await withTransaction(async (session) => {
+      const [created] = await InstagramPost.create([{ tenantId, styleId: style._id, code: style.code, images, caption: body.caption, by: req.user?.name || "" }], { session });
+      await enqueue("instagram.publish", { postId: String(created._id) }, { session, dedupeKey: `igpost:${created._id}` });
+      return created;
+    });
+    await audit({ req, action: "instagram.post", meta: { styleId: style._id, code: style.code, photos: images.length } });
+    res.status(201).json({ post: { id: String(post._id), status: post.status } });
   }));
 
   router.put("/api/instagram/posts/:mediaId", ...manage, route(async (req, res) => {

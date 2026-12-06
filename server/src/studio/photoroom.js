@@ -10,16 +10,22 @@ import { RetryableError } from "../jobs/queue.js";
 export const KIND_LABEL = { white: "Clean white", studio: "Brand backdrop", model: "On a model (AI)", ghost: "Ghost mannequin (AI)" };
 export const GENERATED_KINDS = new Set(["model", "ghost"]);
 
-export function editFields(kind, { backdrop = "F4ECE6" } = {}) {
+// Every photo comes back as JPEG: Instagram publishes only JPEG, and it is smaller for the website.
+const JPEG = { "export.format": "jpeg" };
+
+/** Model poses Photoroom offers (virtualModel.pose); a job with several model shots uses them in turn. */
+export const MODEL_POSES = ["standing", "34turn", "walkingforward", "handinpocket", "overtheshoulder", "powerstance"];
+
+export function editFields(kind, { backdrop = "F4ECE6", pose = "standing" } = {}) {
   switch (kind) {
     case "white":
-      return { removeBackground: "true", "background.color": "FFFFFF", padding: "0.08", "shadow.mode": "ai.soft", outputSize: "1200x1500" };
+      return { removeBackground: "true", "background.color": "FFFFFF", padding: "0.08", "shadow.mode": "ai.soft", outputSize: "1200x1500", ...JPEG };
     case "studio":
-      return { removeBackground: "true", "background.color": backdrop.toUpperCase(), padding: "0.1", "shadow.mode": "ai.soft", outputSize: "1080x1350" };
+      return { removeBackground: "true", "background.color": backdrop.toUpperCase(), padding: "0.1", "shadow.mode": "ai.soft", outputSize: "1080x1350", ...JPEG };
     case "model":
-      return { removeBackground: "false", referenceBox: "originalImage", "virtualModel.mode": "ai.auto", "virtualModel.scene.preset.name": "studio", "virtualModel.pose": "standing", "virtualModel.size": "PORTRAIT_HD_3_2" };
+      return { removeBackground: "false", referenceBox: "originalImage", "virtualModel.mode": "ai.auto", "virtualModel.scene.preset.name": "studio", "virtualModel.pose": pose, "virtualModel.size": "PORTRAIT_HD_3_2", ...JPEG };
     case "ghost":
-      return { "ghostMannequin.mode": "ai.auto", "ghostMannequin.size": "PORTRAIT_HD_4_3" };
+      return { "ghostMannequin.mode": "ai.auto", "ghostMannequin.size": "PORTRAIT_HD_4_3", ...JPEG };
     default:
       throw new Error(`Unknown studio photo kind "${kind}"`);
   }
@@ -35,10 +41,10 @@ export function createPhotoroomClient({ base, apiKey, fetchImpl = fetch }) {
   return {
     name: "photoroom",
     /** Returns { buffer, mediaType } for `kind`, made from `image` ({ buffer, mediaType, name }). */
-    async render({ image, kind, backdrop }) {
+    async render({ image, kind, backdrop, pose }) {
       const form = new FormData();
       form.append("imageFile", new Blob([image.buffer], { type: image.mediaType }), image.name || "photo.jpg");
-      for (const [key, value] of Object.entries(editFields(kind, { backdrop }))) form.append(key, value);
+      for (const [key, value] of Object.entries(editFields(kind, { backdrop, pose }))) form.append(key, value);
       let response;
       try {
         response = await fetchImpl(url, { method: "POST", headers: { "x-api-key": apiKey }, body: form });

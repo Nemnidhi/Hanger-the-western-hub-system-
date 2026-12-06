@@ -1,6 +1,8 @@
 import mongoose from "mongoose";
 import { tenantField } from "./tenant.js";
 
+const { ObjectId } = mongoose.Schema.Types;
+
 // Instagram direct messages and comments on the brand's professional account. Kept apart from the
 // WhatsApp chats: Instagram knows a person by an Instagram-scoped id, not a phone number. Staff can
 // link a thread to a customer by her phone, so her orders show beside it.
@@ -95,6 +97,28 @@ commentSchema.index({ tenantId: 1, commentId: 1 }, { unique: true });
 commentSchema.index({ tenantId: 1, at: -1 });
 commentSchema.index({ tenantId: 1, fromId: 1, mediaId: 1, at: -1 });
 
+// A post the staff app put on the shop's Instagram: a style's photos as one post (a carousel when there
+// are several) with its caption. The post is then tagged with the style, so comments and DMs about it
+// are answered with that piece.
+const postSchema = new mongoose.Schema(
+  {
+    ...tenantField,
+    styleId: { type: ObjectId, ref: "Style", required: true },
+    code: { type: String, required: true },
+    images: { type: [String], default: [] },
+    caption: { type: String, default: "", maxlength: 2200 },
+    status: { type: String, enum: ["queued", "posted", "failed"], default: "queued" },
+    mediaId: { type: String, default: "" },
+    permalink: { type: String, default: "" },
+    error: { type: String, default: "" },
+    by: { type: String, default: "" },
+    postedAt: { type: Date, default: null },
+  },
+  { timestamps: true },
+);
+postSchema.index({ tenantId: 1, styleId: 1, createdAt: -1 });
+
+export const InstagramPost = mongoose.models.InstagramPost || mongoose.model("InstagramPost", postSchema);
 export const InstagramThread = mongoose.models.InstagramThread || mongoose.model("InstagramThread", threadSchema);
 export const InstagramMessage = mongoose.models.InstagramMessage || mongoose.model("InstagramMessage", messageSchema);
 export const InstagramComment = mongoose.models.InstagramComment || mongoose.model("InstagramComment", commentSchema);

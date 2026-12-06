@@ -14,7 +14,10 @@ import { receiveStock } from "../src/commerce/stock.js";
 import { detectIntent } from "../src/replies/intents.js";
 import { quietBecause } from "../src/replies/handlers.js";
 import { createInstagramClient } from "../src/instagram/instagram.js";
-import { Conversation, InstagramComment, InstagramMessage, InstagramThread, Location, Message, ReplyLog, Settings, User } from "../src/models/index.js";
+import { Conversation, InstagramComment, InstagramMessage, InstagramPost, InstagramThread, Location, MediaTag, Message, ReplyLog, Settings, Style, User } from "../src/models/index.js";
+import { mkdir, writeFile } from "node:fs/promises";
+import pathModule from "node:path";
+import sharp from "sharp";
 import { apiClient, clearCollections, connectTestDb, inboundTextPayload, listen, sign, startFakeMeta, testConfig } from "./helpers.js";
 
 // The automatic replies (docs/MESSAGING_AUTOMATION.md, phase 1): the intent router, the engine's
@@ -381,4 +384,45 @@ test("Settings: the reply rules are checked, and an owner rule answers first", a
   assert.match(answer.text, /Diwali sale/);
   assert.deepEqual(answer.data.products.sections[0].productRetailerIds, ["DRS-002-S"]);
   assert.equal((await ReplyLog.findOne({})).layer, "flow");
+});
+
+test("Instagram post: a live style's photos are posted, the post is tagged with the piece, a comment on it is answered", async () => {
+  await seed();
+  const style = await Style.findOne({ code: "DRS-001" });
+  // One of the shop's own uploads (a tall PNG, as the AI model shots are).
+  await mkdir(config.UPLOAD_DIR, { recursive: true });
+  await writeFile(pathModule.join(config.UPLOAD_DIR, "drs-001-model.png"), await sharp({ create: { width: 200, height: 300, channels: 3, background: "#c84a5a" } }).png().toBuffer());
+  const photo = "http://localhost/media/drs-001-model.png";
+  await Style.updateOne({ _id: style._id }, { $set: { images: [photo, ...style.images] } });
+
+  const info = await staff(`/api/styles/${style._id}/instagram-posts`);
+  assert.equal(info.status, 200);
+  assert.ok(info.data.connected);
+  assert.match(info.data.caption, /DRS-001/);
+  assert.match(info.data.caption, /Sizes S, M, L/);
+
+  assert.equal((await staff(`/api/styles/${style._id}/instagram-posts`, { method: "POST", body: { images: ["https://img.test/elsewhere.jpg"], caption: "x" } })).status, 400, "only this style's photos");
+  meta.respondNext(200, { id: "container-1" });
+  meta.respondNext(200, { id: "17900000000555" });
+  meta.onGet("/v24.0/container-1", (req, res) => (res.writeHead(200, { "content-type": "application/json" }), res.end(JSON.stringify({ status_code: "FINISHED" }))));
+  meta.onGet("/v24.0/17900000000555", (req, res) => (res.writeHead(200, { "content-type": "application/json" }), res.end(JSON.stringify({ permalink: "https://instagram.test/p/new" }))));
+  const posted = await staff(`/api/styles/${style._id}/instagram-posts`, { method: "POST", body: { images: [photo], caption: "New in: linen midi" } });
+  assert.equal(posted.status, 201);
+  await drain(handlers, { now });
+
+  const create = meta.requests.find((request) => request.url === `/v24.0/${IG}/media`);
+  assert.match(create.body.image_url, /\/media\/ig-[0-9a-f]{20}\.jpg$/, "a 4:5 JPEG copy, not the PNG");
+  assert.equal(create.body.caption, "New in: linen midi");
+  assert.equal(meta.requests.find((request) => request.url === `/v24.0/${IG}/media_publish`).body.creation_id, "container-1");
+  const post = await InstagramPost.findById(posted.data.post.id).lean();
+  assert.equal(post.status, "posted");
+  assert.equal(post.permalink, "https://instagram.test/p/new");
+  const tag = await MediaTag.findOne({ mediaId: "17900000000555" }).lean();
+  assert.deepEqual(tag.codes, ["DRS-001"]);
+
+  // A buying comment on the new post: a private reply about that piece.
+  await instagramIn({ object: "instagram", entry: [{ id: IG, time: clock, changes: [{ field: "comments", value: { id: "c-new-1", text: "price?", from: { id: "igsid-900", username: "riya" }, media: { id: "17900000000555" } } }] }] });
+  const privateReply = meta.requests.find((request) => request.body?.recipient?.comment_id === "c-new-1");
+  assert.ok(privateReply, "answered in DM");
+  assert.match(JSON.stringify(privateReply.body), /Linen midi dress|DRS-001/);
 });

@@ -45,7 +45,8 @@ export function createStudioRouter({ config, services }) {
         images: z.array(z.string().max(500)).min(1).max(4),
         notes: z.string().trim().max(600).default(""),
         styleId: id.optional(),
-        extras: z.object({ model: z.boolean().default(false), ghost: z.boolean().default(false) }).default({ model: false, ghost: false }),
+        // images: the front first, then the back. modelCount: how many AI model shots (1-6).
+        extras: z.object({ model: z.boolean().default(false), modelCount: z.number().int().min(1).max(6).default(1), ghost: z.boolean().default(false) }).default({ model: false, modelCount: 1, ghost: false }),
       }),
       req,
     );

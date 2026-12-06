@@ -3,14 +3,22 @@ import { tenantField } from "./tenant.js";
 
 const { ObjectId } = mongoose.Schema.Types;
 
-// The photo studio: staff upload a plain photo of a piece; the system makes the shop's photos from it
-// (clean white, brand backdrop, and on request an AI model or ghost-mannequin shot) and writes the
+// The photo studio: staff upload plain photos of a piece (front, and back if they have it); the system
+// makes the shop's photos from them (clean white front and back, brand backdrop, and on request several
+// AI model shots and a ghost-mannequin shot) and writes the
 // website description and Instagram caption. Staff check it, pick, edit and apply it to a style.
 export const STUDIO_KINDS = ["white", "studio", "model", "ghost"];
 
 const outputSchema = new mongoose.Schema(
   {
     kind: { type: String, enum: STUDIO_KINDS, required: true },
+    // Which photo this one is, when a job makes several of a kind ("white-back", "model-3"); "" = the kind.
+    key: { type: String, default: "" },
+    // Which uploaded photo it is made from: 0 = the front, 1 = the back.
+    source: { type: Number, default: 0 },
+    label: { type: String, default: "" },
+    // The model's pose for an AI model shot (Photoroom's virtualModel.pose).
+    pose: { type: String, default: "" },
     status: { type: String, enum: ["queued", "done", "failed", "skipped"], default: "queued" },
     url: { type: String, default: "" },
     // AI-generated (a model or mannequin that was not in the photo): staff check the piece matches.
