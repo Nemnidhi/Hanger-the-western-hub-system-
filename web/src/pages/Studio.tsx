@@ -51,8 +51,8 @@ export function Studio({ me }: { me: Me }) {
       </div>
       <Notice>{list.error}</Notice>
       {ready && !ready.images && !ready.cutout && !ready.gemini && <Notice tone="warn">Photos are not connected: the photo services (Photoroom, Gemini) need their API keys on the server. Write-ups still work.</Notice>}
-      {ready && !ready.copy && <Notice tone="warn">Write-ups are not connected: Claude needs the brand's Anthropic API key on the server. Photos still work.</Notice>}
-      {(ready?.images === "stand-in" || ready?.copy === "stand-in") && <Notice tone="warn">Demo mode: a stand-in returns the photo unchanged and a template write-up. Connect Photoroom and Claude for the real thing.</Notice>}
+      {ready && !ready.copy && <Notice tone="warn">Write-ups are not connected: they need the Gemini (Google) or Claude (Anthropic) API key on the server. Photos still work.</Notice>}
+      {(ready?.images === "stand-in" || ready?.copy === "stand-in") && <Notice tone="warn">Demo mode: a stand-in returns the photo unchanged and a template write-up. Connect Photoroom and Gemini for the real thing.</Notice>}
 
       <div className="studio-grid">
         <div className="studio-side">
@@ -421,7 +421,7 @@ function JobView({ job, styles, canWrite, canEditStyles, onChanged, usdInr }: { 
           <span className="muted small-text">{job.copyStatus === "queued" ? "Writing…" : job.copy ? `Written by ${job.copy.writtenBy}. Edit anything.` : ""}</span>
         </div>
         {job.copyStatus === "failed" && <Notice>{job.copyError}</Notice>}
-        {job.copyStatus === "skipped" && <Notice tone="warn">{job.copyError}. Fill it in by hand, or connect Claude and try again.</Notice>}
+        {job.copyStatus === "skipped" && <Notice tone="warn">{job.copyError}. Fill it in by hand, or connect Gemini or Claude and try again.</Notice>}
         {toCheck.length > 0 && (
           <div className="notice warn" role="status">
             <strong>Check before it goes out:</strong>

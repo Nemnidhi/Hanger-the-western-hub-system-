@@ -17,7 +17,7 @@ export function createServices(config, { fetchImpl } = {}) {
     courier: shiprocketFromConfig(config, fetchImpl),
     // Photo studio: Photoroom for photos, Claude for write-ups; the stand-in only in development.
     studioImages: photoroomFromConfig(config, fetchImpl) || (config.STUDIO_STAND_IN ? createStandInImages() : null),
-    copywriter: copywriterFromConfig(config) || (config.STUDIO_STAND_IN ? createStandInCopywriter() : null),
+    copywriter: copywriterFromConfig(config, fetchImpl) || (config.STUDIO_STAND_IN ? createStandInCopywriter() : null),
     // The cheaper routes: Photoroom's cut-out for the white and backdrop photos, Gemini for model photos.
     studioCutout: cutoutFromConfig(config, fetchImpl),
     studioGemini: geminiFromConfig(config, fetchImpl),

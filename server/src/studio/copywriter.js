@@ -5,7 +5,7 @@ import { RetryableError } from "../jobs/queue.js";
 
 // The write-up for a piece, from its photos: name, attributes for the catalogue and outfit picks,
 // the website description, selling points, the Instagram caption and hashtags, and alt text.
-// Written by Claude on the brand's own Anthropic account. Only what the photo shows is stated as
+// Written by Claude (Anthropic key) or Gemini (Google key) on the brand's own account. Only what the photo shows is stated as
 // fact; anything else (fabric, lining, stretch) goes to "toCheck" for staff to confirm.
 
 export const CATEGORIES = ["dresses", "tops", "shirts", "t-shirts", "trousers", "jeans", "skirts", "shorts", "co-ords", "jumpsuits", "jackets", "cardigans", "shrugs", "other"];
@@ -29,7 +29,7 @@ export const CopySchema = z.object({
   toCheck: z.array(z.string()).describe("Things staff must confirm before publishing"),
 });
 
-const SYSTEM = `You write product listings for an Indian clothing shop that sells on its own website, Instagram and WhatsApp. Staff send you plain photos of one piece of clothing (on a hanger, flat, or on a person) with a few notes.
+export const SYSTEM = `You write product listings for an Indian clothing shop that sells on its own website, Instagram and WhatsApp. Staff send you plain photos of one piece of clothing (on a hanger, flat, or on a person) with a few notes.
 
 Rules:
 - Describe only what the photos show. Fabric, composition, lining, stretch, care and measurements are facts only when the staff notes give them. Otherwise put your best reading in fabricLooksLike, write "looks like" or nothing in the copy, and add a line to toCheck such as "Fabric: looks like satin, please confirm".
@@ -55,9 +55,98 @@ export function asJobError(error) {
   return error;
 }
 
-export function copywriterFromConfig(config) {
-  if (!config.ANTHROPIC_API_KEY) return null;
-  return createClaudeCopywriter({ client: new Anthropic({ apiKey: config.ANTHROPIC_API_KEY }), model: config.STUDIO_COPY_MODEL });
+/** What the writer is told about the shop and the piece, one fact a line. */
+export function copyFacts(context) {
+  return [
+    `Brand: ${context.brandName || "the boutique"}${context.city ? `, ${context.city}` : ""}.`,
+    context.line ? `What the shop sells: ${context.line}.` : "",
+    context.voice ? `The owner's notes on the brand's voice: ${context.voice}` : "",
+    context.hashtags?.length ? `The brand's own hashtags (always include): ${context.hashtags.join(", ")}` : "",
+    context.styleName ? `Catalogue name so far: ${context.styleName}` : "",
+    context.price ? `Price: ${context.price}` : "",
+    context.sizes?.length ? `Sizes: ${context.sizes.join(", ")}` : "",
+    context.notes ? `Staff notes: ${context.notes}` : "Staff notes: none.",
+  ].filter(Boolean);
+}
+
+/**
+ * Who writes the listings. STUDIO_COPY_BY "claude" or "gemini" picks one; "auto" takes Claude when
+ * its key is set, else Gemini on the same Google key as the model photos (a fraction of the price).
+ */
+export function copywriterFromConfig(config, fetchImpl = fetch) {
+  const by = config.STUDIO_COPY_BY || "auto";
+  if (config.ANTHROPIC_API_KEY && by !== "gemini") {
+    return createClaudeCopywriter({ client: new Anthropic({ apiKey: config.ANTHROPIC_API_KEY }), model: config.STUDIO_COPY_MODEL });
+  }
+  if (config.GEMINI_API_KEY && by !== "claude") {
+    return createGeminiCopywriter({ apiKey: config.GEMINI_API_KEY, base: config.GEMINI_API_BASE, model: config.GEMINI_COPY_MODEL, fetchImpl });
+  }
+  return null;
+}
+
+// The listing's shape for Gemini's structured output (the same schema Claude fills).
+const COPY_JSON_SCHEMA = (() => {
+  const { $schema, ...schema } = z.toJSONSchema(CopySchema);
+  return schema;
+})();
+
+export function createGeminiCopywriter({ apiKey, base = "https://generativelanguage.googleapis.com", model = "gemini-3.8-flash", fetchImpl = fetch }) {
+  const url = `${base.replace(/\/$/, "")}/v1beta/models/${model}:generateContent`;
+  return {
+    name: "gemini",
+    async write({ images, context }) {
+      const body = {
+        systemInstruction: { parts: [{ text: SYSTEM }] },
+        contents: [
+          {
+            role: "user",
+            parts: [
+              ...images.map((image) => ({ inline_data: { mime_type: image.mediaType, data: image.base64 } })),
+              { text: `${copyFacts(context).join("\n")}\n\nWrite the listing for this piece.` },
+            ],
+          },
+        ],
+        generationConfig: { responseMimeType: "application/json", responseJsonSchema: COPY_JSON_SCHEMA, maxOutputTokens: 16000 },
+      };
+      let response;
+      try {
+        response = await fetchImpl(url, {
+          method: "POST",
+          headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(120_000),
+        });
+      } catch (error) {
+        throw new RetryableError(`Gemini could not be reached (${error.message})`);
+      }
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const detail = data?.error?.message || `HTTP ${response.status}`;
+        if (response.status === 402) throw Object.assign(new Error(`Google needs credit on the Gemini project before it writes (${detail})`), { permanent: true });
+        if (response.status === 429 || response.status >= 500) throw new RetryableError(`Gemini is busy (${detail}); trying again shortly`);
+        if (response.status === 401 || response.status === 403) throw Object.assign(new Error("Google refused the Gemini API key. Check GEMINI_API_KEY on the server."), { permanent: true });
+        throw Object.assign(new Error(`Gemini could not write this listing: ${detail}`), { permanent: true });
+      }
+      const candidate = data.candidates?.[0];
+      if (!candidate || ["SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "RECITATION"].includes(candidate.finishReason) || data.promptFeedback?.blockReason) {
+        throw Object.assign(new Error("Gemini declined to describe this photo. Try a plainer photo of the piece."), { permanent: true });
+      }
+      const text = (candidate.content?.parts || []).filter((part) => !part.thought && typeof part.text === "string").map((part) => part.text).join("");
+      let parsed;
+      try {
+        parsed = CopySchema.safeParse(JSON.parse(text));
+      } catch {
+        parsed = { success: false };
+      }
+      if (candidate.finishReason === "MAX_TOKENS" || !parsed.success) throw new RetryableError("The write-up came back incomplete; trying again");
+      const usage = data.usageMetadata || {};
+      return {
+        ...parsed.data,
+        writtenBy: data.modelVersion || model,
+        usage: { input: usage.promptTokenCount || 0, output: (usage.candidatesTokenCount || 0) + (usage.thoughtsTokenCount || 0), model },
+      };
+    },
+  };
 }
 
 export function createClaudeCopywriter({ client, model = "claude-opus-5-5" }) {
@@ -68,16 +157,7 @@ export function createClaudeCopywriter({ client, model = "claude-opus-5-5" }) {
      * Returns the CopySchema object.
      */
     async write({ images, context }) {
-      const facts = [
-        `Brand: ${context.brandName || "the boutique"}${context.city ? `, ${context.city}` : ""}.`,
-        context.line ? `What the shop sells: ${context.line}.` : "",
-        context.voice ? `The owner's notes on the brand's voice: ${context.voice}` : "",
-        context.hashtags?.length ? `The brand's own hashtags (always include): ${context.hashtags.join(", ")}` : "",
-        context.styleName ? `Catalogue name so far: ${context.styleName}` : "",
-        context.price ? `Price: ${context.price}` : "",
-        context.sizes?.length ? `Sizes: ${context.sizes.join(", ")}` : "",
-        context.notes ? `Staff notes: ${context.notes}` : "Staff notes: none.",
-      ].filter(Boolean);
+      const facts = copyFacts(context);
       let response;
       try {
         response = await client.beta.messages.parse({
@@ -107,7 +187,7 @@ export function createClaudeCopywriter({ client, model = "claude-opus-5-5" }) {
       if (response.stop_reason === "max_tokens" || !response.parsed_output) {
         throw new RetryableError("The write-up came back incomplete; trying again");
       }
-      return { ...response.parsed_output, writtenBy: response.model, usage: { input: response.usage?.input_tokens || 0, output: response.usage?.output_tokens || 0 } };
+      return { ...response.parsed_output, writtenBy: response.model, usage: { input: response.usage?.input_tokens || 0, output: response.usage?.output_tokens || 0, model } };
     },
   };
 }

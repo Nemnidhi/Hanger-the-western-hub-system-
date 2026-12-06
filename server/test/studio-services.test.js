@@ -64,3 +64,45 @@ test("Photoroom cut-out: the basic Remove Background call, and the white and bac
   const centre = (540 + 675 * 1080) * 3;
   assert.ok(backdrop.data[centre + 1] > 100 && backdrop.data[centre] < 40, "the piece in the middle");
 });
+
+test("Gemini write-up: the photos and the shop's facts go in, a checked listing comes out; Claude only when chosen", async () => {
+  const { createGeminiCopywriter, copywriterFromConfig } = await import("../src/studio/copywriter.js");
+  const listing = {
+    name: "Satin slip dress", category: "dresses", outfitPart: "dress", colour: "dusty rose", pattern: "solid", fabricLooksLike: "satin-finish",
+    neckline: "cowl", sleeve: "strappy", fit: "relaxed", occasion: ["date"], websiteDescription: "A slip dress.", highlights: ["Cowl neck"],
+    instagramCaption: "New in", hashtags: ["thehanger"], altText: "A rose slip dress on a hanger", toCheck: ["Fabric: looks like satin, please confirm"],
+  };
+  let sent;
+  const writer = createGeminiCopywriter({
+    apiKey: "test-gemini-key-0123456789",
+    base: "https://gemini.test",
+    model: "gemini-3.8-flash",
+    fetchImpl: async (url, options) => {
+      sent = { url, headers: options.headers, body: JSON.parse(options.body) };
+      return { ok: true, status: 200, json: async () => ({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: "thinking", thought: true }, { text: JSON.stringify(listing) }] } }], usageMetadata: { promptTokenCount: 2000, candidatesTokenCount: 600, thoughtsTokenCount: 400 }, modelVersion: "gemini-3.8-flash" }) };
+    },
+  });
+  const result = await writer.write({ images: [{ mediaType: "image/jpeg", base64: "AAAA" }], context: { brandName: "The Hanger", city: "Indore", notes: "rayon", hashtags: ["thehanger"] } });
+  assert.equal(sent.url, "https://gemini.test/v1beta/models/gemini-3.8-flash:generateContent");
+  assert.equal(sent.headers["x-goog-api-key"], "test-gemini-key-0123456789");
+  assert.deepEqual(sent.body.contents[0].parts[0], { inline_data: { mime_type: "image/jpeg", data: "AAAA" } });
+  assert.match(sent.body.contents[0].parts[1].text, /Brand: The Hanger, Indore\.[\s\S]*Staff notes: rayon/);
+  assert.equal(sent.body.generationConfig.responseMimeType, "application/json");
+  assert.deepEqual(sent.body.generationConfig.responseJsonSchema.properties.category.enum.slice(0, 2), ["dresses", "tops"]);
+  assert.equal(sent.body.generationConfig.responseJsonSchema.$schema, undefined);
+  assert.equal(result.name, "Satin slip dress");
+  assert.deepEqual(result.usage, { input: 2000, output: 1000, model: "gemini-3.8-flash" });
+
+  // A listing that does not fit the schema is retried; no credit on the project is a clear, final error.
+  const bad = createGeminiCopywriter({ apiKey: "k".repeat(20), fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ candidates: [{ finishReason: "STOP", content: { parts: [{ text: '{"name":"x"}' }] } }] }) }) });
+  await assert.rejects(() => bad.write({ images: [], context: {} }), (error) => error.constructor.name === "RetryableError");
+  const broke = createGeminiCopywriter({ apiKey: "k".repeat(20), fetchImpl: async () => ({ ok: false, status: 402, json: async () => ({ error: { message: "Your prepayment credits are depleted." } }) }) });
+  await assert.rejects(() => broke.write({ images: [], context: {} }), /needs credit/);
+
+  // Who writes: Gemini when only its key is set or when chosen; Claude when its key is set on "auto".
+  const keys = { GEMINI_API_KEY: "g".repeat(30), GEMINI_API_BASE: "https://gemini.test", GEMINI_COPY_MODEL: "gemini-3.8-flash", STUDIO_COPY_MODEL: "claude-sonnet-5-5" };
+  assert.equal(copywriterFromConfig({ ...keys, STUDIO_COPY_BY: "auto" }).name, "gemini");
+  assert.equal(copywriterFromConfig({ ...keys, ANTHROPIC_API_KEY: "a".repeat(30), STUDIO_COPY_BY: "auto" }).name, "claude");
+  assert.equal(copywriterFromConfig({ ...keys, ANTHROPIC_API_KEY: "a".repeat(30), STUDIO_COPY_BY: "gemini" }).name, "gemini");
+  assert.equal(copywriterFromConfig({ ...keys, STUDIO_COPY_BY: "claude" }), null);
+});

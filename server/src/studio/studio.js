@@ -65,13 +65,23 @@ export function priceUsd(route, config, services) {
   return 0;
 }
 
-// Claude's price per million tokens (input, output) for the write-up's cost.
-const COPY_PRICES = { "claude-opus-5-5": [4, 20], "claude-sonnet-5-5": [2, 10], "claude-haiku-5-5": [0.1, 0.5] };
-const COPY_ESTIMATE_USD = 0.03;
+// The write-up's price per million tokens (input, output), by model.
+// US dollars per million tokens, input and output. Gemini 3.8 Flash is on an offer price until
+// 31 Dec 2026 (then $1.50 / $7.50); an unknown Gemini model is costed at that later price.
+const COPY_PRICES = {
+  "claude-opus-5-5": [4, 20],
+  "claude-sonnet-5-5": [2, 10],
+  "claude-haiku-5-5": [0.1, 0.5],
+  "gemini-3.8-flash": [0.75, 3.75],
+  "gemini-3.5-flash-lite": [0.3, 2.5],
+  gemini: [1.5, 7.5],
+};
+const COPY_ESTIMATES_USD = { claude: 0.03, gemini: 0.01 };
+const copyEstimateUsd = (copywriter) => (copywriter && copywriter.name !== "stand-in" ? COPY_ESTIMATES_USD[copywriter.name] ?? 0.03 : 0);
 
 export function copyCostUsd(usage, model) {
   if (!usage) return 0;
-  const [input, output] = COPY_PRICES[model] || COPY_PRICES["claude-opus-5-5"];
+  const [input, output] = COPY_PRICES[model] || (String(model).startsWith("gemini") ? COPY_PRICES.gemini : COPY_PRICES["claude-opus-5-5"]);
   return ((usage.input || 0) * input + (usage.output || 0) * output) / 1e6;
 }
 
@@ -85,7 +95,7 @@ export function estimateUsd(plan, { config, services, copy = true }) {
     else total += priceUsd(route, config, services);
   }
   total += cutSources.size * priceUsd("cutout", config, services);
-  if (copy && services.copywriter?.name !== "stand-in" && services.copywriter) total += COPY_ESTIMATE_USD;
+  if (copy) total += copyEstimateUsd(services.copywriter);
   return total;
 }
 
@@ -120,7 +130,7 @@ export async function studioStatus({ tenantId, config, services }) {
       cutout: inr(config.STUDIO_PRICE_CUTOUT_USD, config),
       gemini: services.studioGemini ? inr(config.STUDIO_PRICE_GEMINI_USD, config) : null,
       photoroom: services.studioImages?.name === "photoroom" ? inr(config.STUDIO_PRICE_PHOTOROOM_EDIT_USD, config) : services.studioImages ? 0 : null,
-      copy: services.copywriter && services.copywriter.name !== "stand-in" ? inr(COPY_ESTIMATE_USD, config) : 0,
+      copy: inr(copyEstimateUsd(services.copywriter), config),
     },
     spentThisMonth: inr(await studioSpendUsd({ tenantId }), config),
     monthlyLimit: settings.studio?.monthlyLimit || 0,
@@ -297,7 +307,7 @@ export function createStudioHandlers({ config, services }) {
           images,
           context: { brandName: settings.brandName, city: settings.brand?.city || "", line: settings.brand?.line || "", voice: settings.studio?.voice, hashtags: settings.studio?.hashtags || [], notes: job.notes, styleName: style?.name || "", price: style ? rupees(style.pricePaise) : "", sizes },
         });
-        await StudioJob.updateOne({ _id: jobId, tenantId }, { $set: { copy, copyStatus: "done", copyError: "", copyCostUsd: copyCostUsd(usage, config.STUDIO_COPY_MODEL) } });
+        await StudioJob.updateOne({ _id: jobId, tenantId }, { $set: { copy, copyStatus: "done", copyError: "", copyCostUsd: copyCostUsd(usage, usage?.model || config.STUDIO_COPY_MODEL) } });
       } catch (error) {
         await recordFailure({ tenantId, jobId, error, attempt: queued?.attempts ?? MAX_ATTEMPTS });
         if (error instanceof RetryableError) throw error;

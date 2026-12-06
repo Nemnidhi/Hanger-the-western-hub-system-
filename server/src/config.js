@@ -67,6 +67,9 @@ const schema = z.object({
   GEMINI_API_BASE: z.url().default("https://generativelanguage.googleapis.com"),
   GEMINI_IMAGE_MODEL: z.string().default("gemini-nano-banana-2.1"),
   GEMINI_IMAGE_SIZE: z.enum(["1K", "2K", "4K"]).default("2K"),
+  // The write-ups on the same Google key (about Rs 1 a piece). "auto": Claude when its key is set, else Gemini.
+  GEMINI_COPY_MODEL: z.string().default("gemini-3.8-flash"),
+  STUDIO_COPY_BY: z.enum(["auto", "claude", "gemini"]).default("auto"),
   // What the studio's outside services charge, in US dollars, for the cost shown per piece and the
   // monthly limit. Change them when the providers change their prices.
   STUDIO_PRICE_CUTOUT_USD: z.coerce.number().min(0).default(0.02),
