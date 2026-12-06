@@ -271,14 +271,17 @@ function WebsiteForm({ settings, canWrite, onSaved }: { settings: Settings; canW
     grievanceName: shop.grievanceName || "",
     shippingNote: shop.shippingNote || "",
     returnsNote: shop.returnsNote || "",
+    loginTemplate: shop.loginTemplate?.name || "",
+    loginLanguage: shop.loginTemplate?.language || "en",
   });
   const { busy, error, run } = useRun();
   const [saved, setSaved] = useState("");
   const set = (key: keyof typeof form) => (event: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [key]: event.target.value });
   const save = () =>
     run(async () => {
-      const trimmed = Object.fromEntries(Object.entries(form).map(([key, value]) => [key, value.trim()]));
-      await api("/api/settings", { method: "PATCH", body: { shop: trimmed } });
+      const { loginTemplate, loginLanguage, ...rest } = form;
+      const trimmed = Object.fromEntries(Object.entries(rest).map(([key, value]) => [key, value.trim()]));
+      await api("/api/settings", { method: "PATCH", body: { shop: { ...trimmed, loginTemplate: { name: loginTemplate.trim(), language: loginLanguage.trim() || "en" } } } });
       setSaved("Saved. The website shows it within a few minutes.");
       onSaved();
     });
@@ -320,6 +323,17 @@ function WebsiteForm({ settings, canWrite, onSaved }: { settings: Settings; canW
             <label htmlFor="returns-note">Returns and exchange promise</label>
             <input id="returns-note" className="input" maxLength={300} value={form.returnsNote} onChange={set("returnsNote")} />
           </div>
+          <div className="field">
+            <label htmlFor="login-template">Sign-in code template (approved by Meta)</label>
+            <input id="login-template" className="input" maxLength={80} value={form.loginTemplate} onChange={set("loginTemplate")} placeholder="hanger_login" />
+          </div>
+          <div className="field">
+            <label htmlFor="login-lang">Its language code</label>
+            <input id="login-lang" className="input" maxLength={10} value={form.loginLanguage} onChange={set("loginLanguage")} placeholder="en" />
+          </div>
+          <p className="muted small-text span-2">
+            Customers sign in to the website with a code sent on WhatsApp. Without this template, a code reaches only people who messaged the shop in the last 24 hours.
+          </p>
         </div>
       </fieldset>
       <Notice>{error}</Notice>
