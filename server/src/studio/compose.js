@@ -4,11 +4,19 @@ import sharp from "sharp";
 // the piece centred on the colour with a margin and a soft shadow under it, as a 4:5 JPEG. Free once
 // the cut-out is paid for, so one cut-out gives both photos.
 
-const SIZES = { white: [1200, 1500, 0.08], studio: [1080, 1350, 0.1] };
+// The smallest photo for each kind and its margin; a larger cut-out gets a larger photo (up to
+// 2000 x 2500) so the piece is shown at its full sharpness and never blown up.
+const SIZES = { white: [1200, 0.08], studio: [1080, 0.1] };
+const MAX_WIDTH = 2000;
 
 /** A 4:5 JPEG of the cut-out on `colour` (hex, no #). kind: "white" or "studio". */
 export async function composeOnColour(cutout, { kind = "white", colour = "FFFFFF" } = {}) {
-  const [width, height, margin] = SIZES[kind] || SIZES.white;
+  const [minWidth, margin] = SIZES[kind] || SIZES.white;
+  const native = await sharp(cutout).metadata();
+  const inner = 1 - 2 * margin;
+  const fits = Math.max((native.width || 0) / inner, (native.height || 0) / (1.25 * inner));
+  const width = Math.round(Math.min(MAX_WIDTH, Math.max(minWidth, fits)) / 4) * 4;
+  const height = width * 1.25;
   const hex = `#${/^[0-9a-f]{6}$/i.test(colour) ? colour : "FFFFFF"}`;
   const boxWidth = Math.round(width * (1 - 2 * margin));
   const boxHeight = Math.round(height * (1 - 2 * margin));

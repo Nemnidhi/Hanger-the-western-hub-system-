@@ -53,6 +53,7 @@ async function readSource(config, url) {
 export function routeFor(output, services) {
   if ((output.kind === "white" || output.kind === "studio") && services.studioCutout) return "cutout";
   if (output.kind === "model" && output.engine !== "photoroom" && services.studioGemini) return "gemini";
+  if (output.kind === "product") return services.studioGemini ? "gemini" : null;
   if (output.kind === "model" && output.engine === "gemini" && !services.studioImages) return null;
   return services.studioImages ? "edit" : null;
 }
@@ -65,8 +66,7 @@ export function priceUsd(route, config, services) {
   return 0;
 }
 
-// The write-up's price per million tokens (input, output), by model.
-// US dollars per million tokens, input and output. Gemini 3.8 Flash is on an offer price until
+// The write-up's price in US dollars per million tokens, input and output. Gemini 3.8 Flash is on an offer price until
 // 31 Dec 2026 (then $1.50 / $7.50); an unknown Gemini model is costed at that later price.
 const COPY_PRICES = {
   "claude-opus-5-5": [4, 20],
@@ -165,6 +165,13 @@ export function studioPlan({ sources = 1, extras = {} }) {
     }
   }
   if (extras.ghost) plan.push({ kind: "ghost", key: "ghost", source: 0, engine: "photoroom", label: "Ghost mannequin (AI)" });
+  // Product photos with no model, by Gemini: a co-ord set's top and bottom each on their own, and a
+  // close-up of the design and the fabric.
+  if (extras.separates) {
+    plan.push({ kind: "product", key: "product-top", source: 0, part: "top", engine: "gemini", label: "The top alone" });
+    plan.push({ kind: "product", key: "product-bottom", source: 0, part: "bottom", engine: "gemini", label: "The bottom alone" });
+  }
+  if (extras.detail) plan.push({ kind: "product", key: "product-detail", source: 0, part: "detail", engine: "gemini", label: "Close-up: design and fabric" });
   return plan;
 }
 
@@ -274,7 +281,9 @@ export function createStudioHandlers({ config, services }) {
         } else if (route === "gemini") {
           const images = [await readSource(config, job.sources[0])];
           if (job.sources[1]) images.push(await readSource(config, job.sources[1]));
-          made = await studioGemini.model({ images, pose: output.pose || "standing", notes: job.notes, look: settings.studio?.modelLook || "" });
+          made = output.kind === "product"
+            ? await studioGemini.product({ images, part: output.part || "top", notes: job.notes })
+            : await studioGemini.model({ images, pose: output.pose || "standing", notes: job.notes, look: settings.studio?.modelLook || "" });
         } else {
           made = await studioImages.render({ image: source, kind: output.kind, backdrop: settings.studio?.backdrop, pose: output.pose || "standing" });
         }

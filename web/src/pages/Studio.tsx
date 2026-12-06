@@ -9,8 +9,8 @@ import type { Style, StudioCopy, StudioJob, StudioKind, StudioReady } from "../t
 // mannequin) and writes the website description and Instagram caption. Staff check, pick, edit and
 // apply it to a style.
 
-const KIND_LABEL: Record<StudioKind, string> = { white: "Clean white", studio: "Brand backdrop", model: "On a model (AI)", ghost: "Ghost mannequin (AI)" };
-const DEFAULT_EXTRAS = { model: true, modelCount: 2, ghost: false };
+const KIND_LABEL: Record<StudioKind, string> = { white: "Clean white", studio: "Brand backdrop", model: "On a model (AI)", ghost: "Ghost mannequin (AI)", product: "Product photo (AI)" };
+const DEFAULT_EXTRAS = { model: true, modelCount: 2, ghost: false, separates: false, detail: false };
 const CATEGORIES = ["dresses", "tops", "shirts", "t-shirts", "trousers", "jeans", "skirts", "shorts", "co-ords", "jumpsuits", "jackets", "cardigans", "shrugs", "other"];
 const ago = (iso: string) => {
   const minutes = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
@@ -131,7 +131,8 @@ function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: Studio
   const chosenEngine: Engine = engine || ready?.modelEngine || (ready?.gemini ? "gemini" : "photoroom");
   const shots = extras.model ? extras.modelCount : 0;
   const suggested = suggestShots(ready, { price: Number(price) || 0, pieces: Number(pieces) || 0, photos: photos.length, engine: chosenEngine });
-  const estimate = studioEstimate(ready, { photos: photos.length || 1, shots, engine: chosenEngine });
+  const productShots = (extras.separates ? 2 : 0) + (extras.detail ? 1 : 0);
+  const estimate = studioEstimate(ready, { photos: photos.length || 1, shots, engine: chosenEngine }) + productShots * (ready?.prices?.gemini ?? 0);
   const limit = ready?.monthlyLimit || 0;
   const spent = ready?.spentThisMonth || 0;
   const pickStyle = (id: string) => {
@@ -165,7 +166,7 @@ function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: Studio
 
   const start = () =>
     run(async () => {
-      const body = { images: photos, notes: notes.trim(), extras: { model: shots > 0 || chosenEngine === "compare", modelCount: shots, modelEngine: chosenEngine, ghost: extras.ghost }, ...(styleId ? { styleId } : {}) };
+      const body = { images: photos, notes: notes.trim(), extras: { model: shots > 0 || chosenEngine === "compare", modelCount: shots, modelEngine: chosenEngine, ghost: extras.ghost, separates: extras.separates, detail: extras.detail }, ...(styleId ? { styleId } : {}) };
       const { job } = await api<{ job: StudioJob }>("/api/studio/jobs", { method: "POST", body });
       setPhotos([]);
       setNotes("");
@@ -251,6 +252,16 @@ function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: Studio
       <label className="check">
         <input type="checkbox" checked={extras.ghost} onChange={(event) => setExtras({ ...extras, ghost: event.target.checked })} /> Also as a ghost mannequin (AI)
       </label>
+      {ready?.prices?.gemini != null && (
+        <>
+          <label className="check">
+            <input type="checkbox" checked={extras.separates} onChange={(event) => setExtras({ ...extras, separates: event.target.checked })} /> Co-ord set: the top and the bottom each on its own, no model ({rs(2 * ready.prices.gemini)})
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={extras.detail} onChange={(event) => setExtras({ ...extras, detail: event.target.checked })} /> Close-up of the design and fabric ({rs(ready.prices.gemini)})
+          </label>
+        </>
+      )}
       <Notice>{error}</Notice>
       <button className="btn primary" onClick={start} disabled={busy || uploading || !photos.length}>
         Make photos and write-up
@@ -403,6 +414,11 @@ function JobView({ job, styles, canWrite, canEditStyles, onChanged, usdInr }: { 
                   <strong>{photo.label}</strong>
                   {photo.generated && photo.status === "done" && <span className="badge warn">AI: check it matches the real piece</span>}
                   {photo.error && photo.status !== "done" && <span className="muted small-text">{photo.error}</span>}
+                  {photo.status === "done" && photo.url && (
+                    <a className="small-text" href={photo.url} download={`${(job.copy?.name || "piece").replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-${String(photo.key).replace(/[^a-z0-9-]+/gi, "").slice(-24) || "photo"}.${photo.url.split(".").pop()}`}>
+                      Download full size
+                    </a>
+                  )}
                   {photo.status === "done" && photo.url && canWrite && (
                     <label className="check">
                       <input type="checkbox" checked={order >= 0} onChange={() => toggle(photo.url)} /> Use

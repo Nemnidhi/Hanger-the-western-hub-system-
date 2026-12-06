@@ -48,7 +48,7 @@ export function createStudioRouter({ config, services }) {
         // images: the front first, then the back. modelCount: how many AI model shots (0-6); modelEngine:
         // who makes them ("compare": one Gemini and one Photoroom shot, to choose between them).
         extras: z
-          .object({ model: z.boolean().default(false), modelCount: z.number().int().min(0).max(6).default(1), modelEngine: z.enum(["gemini", "photoroom", "compare"]).optional(), ghost: z.boolean().default(false) })
+          .object({ model: z.boolean().default(false), modelCount: z.number().int().min(0).max(6).default(1), modelEngine: z.enum(["gemini", "photoroom", "compare"]).optional(), ghost: z.boolean().default(false), separates: z.boolean().default(false), detail: z.boolean().default(false) })
           .default({ model: false, modelCount: 1, ghost: false }),
       }),
       req,

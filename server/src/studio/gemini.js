@@ -26,6 +26,33 @@ export function modelPrompt({ pose = "standing", hasBack = false, notes = "", lo
   ].filter(Boolean).join("\n");
 }
 
+const PART_WORDS = {
+  top: "only the TOP (the upper garment: jacket, shirt, top or kurta). Leave out the bottom completely",
+  bottom: "only the BOTTOM (the lower garment: trousers, skirt, shorts or palazzo). Leave out the top completely",
+};
+
+/** The prompt for a product photo with no model: one part of a set on its own, or a close-up. */
+export function productPrompt({ part = "top", hasBack = false, notes = "" }) {
+  const reference = `The reference photo${hasBack ? "s show" : " shows"} clothing from a women's fashion boutique${hasBack ? " (first photo: the front, second: the back)" : ""}, photographed by the shop on a hanger or laid flat.`;
+  const keep = "Keep everything exactly as in the reference: the same colour and shade, print or pattern, fabric texture and knit, buttons, braid, embroidery, trims, pockets, collar, zip and proportions. Do not add, remove or restyle any detail.";
+  const lines = part === "detail"
+    ? [
+        reference,
+        "Create a sharp, photorealistic close-up product photo of the most distinctive design detail of this garment (for example its buttons, braid, embroidery, print or trim), with the fabric's texture and weave clearly visible.",
+        keep,
+        "Fill the frame with the detail, soft even studio light that shows the true colour, shallow depth of field. No model, no hands, no mannequin. No text, no logos, no watermark.",
+      ]
+    : [
+        reference,
+        `Create a clean e-commerce product photo of ${PART_WORDS[part] || PART_WORDS.top}.`,
+        "Show it front-on, neatly shaped as if on an invisible mannequin (ghost mannequin), the whole garment in frame and centred, smoothed of creases, on a plain pure white background with a soft natural shadow.",
+        keep,
+        "No model, no hanger, no clips, no hands, no visible mannequin, nothing else from the reference photo. Accurate colour under soft even studio light. No text, no logos, no watermark.",
+      ];
+  if (notes) lines.push(`Notes from the shop about the piece: ${notes}`);
+  return lines.join("\n");
+}
+
 /** The first image in Gemini's answer, wherever it sits (output_image, or a step's content block). */
 function findImage(node) {
   if (!node || typeof node !== "object") return null;
@@ -44,34 +71,43 @@ export function geminiFromConfig(config, fetchImpl = fetch) {
   return {
     name: "gemini",
     /** Returns { buffer, mediaType } for one model photo from `images` ([front, back?]). */
-    async model({ images, pose, notes = "", look = "" }) {
-      const input = [{ type: "text", text: modelPrompt({ pose, hasBack: images.length > 1, notes, look }) }];
-      for (const image of images.slice(0, 2)) {
-        // A smaller copy is plenty for the model to see the piece, and keeps the request light.
-        const data = await sharp(image.buffer).rotate().resize(1536, 1536, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 88 }).toBuffer();
-        input.push({ type: "image", mime_type: "image/jpeg", data: data.toString("base64") });
-      }
-      let response;
-      try {
-        response = await fetchImpl(url, {
-          method: "POST",
-          headers: { "x-goog-api-key": config.GEMINI_API_KEY, "Content-Type": "application/json", "Api-Revision": "2026-05-20" },
-          body: JSON.stringify({ model: config.GEMINI_IMAGE_MODEL, input, response_format: { type: "image", aspect_ratio: "4:5", image_size: config.GEMINI_IMAGE_SIZE, mime_type: "image/jpeg" } }),
-          signal: AbortSignal.timeout(120_000),
-        });
-      } catch (error) {
-        throw new RetryableError(`Gemini could not be reached (${error.message})`);
-      }
-      const data = await response.json().catch(() => ({}));
-      if (response.ok) {
-        const image = findImage(data);
-        if (image) return { buffer: Buffer.from(image.data, "base64"), mediaType: image.mime_type || image.mimeType || "image/jpeg" };
-        throw Object.assign(new Error("Gemini sent no photo back (it may have declined this one). Try again, or use another photo of the piece."), { permanent: true });
-      }
-      const detail = data?.error?.message || `HTTP ${response.status}`;
-      if (response.status === 429 || response.status >= 500) throw new RetryableError(`Gemini is busy (${detail}); trying again shortly`);
-      if (response.status === 401 || response.status === 403) throw Object.assign(new Error("Google refused the Gemini API key. Check GEMINI_API_KEY on the server."), { permanent: true });
-      throw Object.assign(new Error(`Gemini could not make this photo: ${detail}`), { permanent: true });
+    model({ images, pose, notes = "", look = "" }) {
+      return generate(modelPrompt({ pose, hasBack: images.length > 1, notes, look }), images);
+    },
+    /** A product photo with no model: part "top" / "bottom" of a set on its own, or "detail" (a close-up). */
+    product({ images, part = "top", notes = "" }) {
+      return generate(productPrompt({ part, hasBack: images.length > 1, notes }), images);
     },
   };
+
+  async function generate(prompt, images) {
+    const input = [{ type: "text", text: prompt }];
+    for (const image of images.slice(0, 2)) {
+      // A smaller copy is plenty for the model to see the piece, and keeps the request light.
+      const data = await sharp(image.buffer).rotate().resize(1536, 1536, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 88 }).toBuffer();
+      input.push({ type: "image", mime_type: "image/jpeg", data: data.toString("base64") });
+    }
+    let response;
+    try {
+      response = await fetchImpl(url, {
+        method: "POST",
+        headers: { "x-goog-api-key": config.GEMINI_API_KEY, "Content-Type": "application/json", "Api-Revision": "2026-05-20" },
+        body: JSON.stringify({ model: config.GEMINI_IMAGE_MODEL, input, response_format: { type: "image", aspect_ratio: "4:5", image_size: config.GEMINI_IMAGE_SIZE, mime_type: "image/jpeg" } }),
+        signal: AbortSignal.timeout(120_000),
+      });
+    } catch (error) {
+      throw new RetryableError(`Gemini could not be reached (${error.message})`);
+    }
+    const data = await response.json().catch(() => ({}));
+    if (response.ok) {
+      const image = findImage(data);
+      if (image) return { buffer: Buffer.from(image.data, "base64"), mediaType: image.mime_type || image.mimeType || "image/jpeg" };
+      throw Object.assign(new Error("Gemini sent no photo back (it may have declined this one). Try again, or use another photo of the piece."), { permanent: true });
+    }
+    const detail = data?.error?.message || `HTTP ${response.status}`;
+    if (response.status === 429 || response.status >= 500) throw new RetryableError(`Gemini is busy (${detail}); trying again shortly`);
+    if (response.status === 402) throw Object.assign(new Error(`Google needs credit on the Gemini project (${detail})`), { permanent: true });
+    if (response.status === 401 || response.status === 403) throw Object.assign(new Error("Google refused the Gemini API key. Check GEMINI_API_KEY on the server."), { permanent: true });
+    throw Object.assign(new Error(`Gemini could not make this photo: ${detail}`), { permanent: true });
+  }
 }

@@ -7,7 +7,7 @@ const { ObjectId } = mongoose.Schema.Types;
 // makes the shop's photos from them (clean white front and back, brand backdrop, and on request several
 // AI model shots and a ghost-mannequin shot) and writes the
 // website description and Instagram caption. Staff check it, pick, edit and apply it to a style.
-export const STUDIO_KINDS = ["white", "studio", "model", "ghost"];
+export const STUDIO_KINDS = ["white", "studio", "model", "ghost", "product"];
 
 const outputSchema = new mongoose.Schema(
   {
@@ -19,6 +19,8 @@ const outputSchema = new mongoose.Schema(
     label: { type: String, default: "" },
     // The model's pose for an AI model shot (Photoroom's virtualModel.pose).
     pose: { type: String, default: "" },
+    // For a product photo (no model): "top", "bottom" or "detail" (a close-up of the design and fabric).
+    part: { type: String, default: "" },
     // Who makes an AI model shot: "gemini" or "photoroom" ("" = the photo's usual route).
     engine: { type: String, default: "" },
     // What making this photo cost, in US dollars (0 when its cut-out was already paid for).

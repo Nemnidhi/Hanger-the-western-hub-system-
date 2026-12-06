@@ -298,7 +298,7 @@ export const GST_STATES: Record<string, string> = {
   "36": "Telangana", "37": "Andhra Pradesh", "38": "Ladakh",
 };
 
-export type StudioKind = "white" | "studio" | "model" | "ghost";
+export type StudioKind = "white" | "studio" | "model" | "ghost" | "product";
 export type PartStatus = "queued" | "done" | "failed" | "skipped";
 
 export interface StudioCopy {

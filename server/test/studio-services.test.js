@@ -61,6 +61,11 @@ test("Photoroom cut-out: the basic Remove Background call, and the white and bac
   const backdrop = await sharp(await composeOnColour(cut.buffer, { kind: "studio", colour: "F4ECE6" })).raw().toBuffer({ resolveWithObject: true });
   assert.deepEqual([backdrop.info.width, backdrop.info.height], [1080, 1350]);
   assert.ok([...backdrop.data.subarray(0, 3)].every((value, index) => Math.abs(value - [0xf4, 0xec, 0xe6][index]) <= 3), "the brand colour around the piece (JPEG rounds a shade)");
+  // A large cut-out (a full-size phone photo) gets a large photo, at the piece's own sharpness, up to 2000 x 2500.
+  const big = await sharp({ create: { width: 1200, height: 2000, channels: 4, background: { r: 10, g: 120, b: 60, alpha: 1 } } }).png().toBuffer();
+  assert.deepEqual((({ width, height }) => [width, height])(await sharp(await composeOnColour(big, { kind: "white" })).metadata()), [1904, 2380]);
+  const huge = await sharp({ create: { width: 3000, height: 4000, channels: 4, background: { r: 10, g: 120, b: 60, alpha: 1 } } }).png().toBuffer();
+  assert.deepEqual((({ width, height }) => [width, height])(await sharp(await composeOnColour(huge, { kind: "studio" })).metadata()), [2000, 2500]);
   const centre = (540 + 675 * 1080) * 3;
   assert.ok(backdrop.data[centre + 1] > 100 && backdrop.data[centre] < 40, "the piece in the middle");
 });
@@ -105,4 +110,32 @@ test("Gemini write-up: the photos and the shop's facts go in, a checked listing 
   assert.equal(copywriterFromConfig({ ...keys, ANTHROPIC_API_KEY: "a".repeat(30), STUDIO_COPY_BY: "auto" }).name, "claude");
   assert.equal(copywriterFromConfig({ ...keys, ANTHROPIC_API_KEY: "a".repeat(30), STUDIO_COPY_BY: "gemini" }).name, "gemini");
   assert.equal(copywriterFromConfig({ ...keys, STUDIO_COPY_BY: "claude" }), null);
+});
+
+test("Product photos with no model: a co-ord's top and bottom each alone and a close-up, all by Gemini, at Gemini's price", async () => {
+  const { studioPlan, routeFor, estimateUsd } = await import("../src/studio/studio.js");
+  const { productPrompt } = await import("../src/studio/gemini.js");
+  const plan = studioPlan({ sources: 2, extras: { model: false, separates: true, detail: true } });
+  const products = plan.filter((shot) => shot.kind === "product");
+  assert.deepEqual(products.map((shot) => [shot.key, shot.part]), [["product-top", "top"], ["product-bottom", "bottom"], ["product-detail", "detail"]]);
+  const services = { studioGemini: { name: "gemini" }, studioCutout: { name: "photoroom-cutout" } };
+  assert.ok(products.every((shot) => routeFor(shot, services) === "gemini"));
+  assert.equal(routeFor(products[0], { studioCutout: services.studioCutout }), null, "no Gemini key: not made");
+  const prices = { STUDIO_PRICE_CUTOUT_USD: 0.02, STUDIO_PRICE_GEMINI_USD: 0.05, STUDIO_PRICE_PHOTOROOM_EDIT_USD: 0.1 };
+  assert.equal(Math.round(estimateUsd(plan, { config: prices, services, copy: false }) * 1000), 190, "2 cut-outs + 3 Gemini photos");
+
+  assert.match(productPrompt({ part: "top" }), /only the TOP[\s\S]*Leave out the bottom[\s\S]*No model, no hanger/);
+  assert.match(productPrompt({ part: "bottom", hasBack: true }), /first photo: the front[\s\S]*only the BOTTOM/);
+  assert.match(productPrompt({ part: "detail", notes: "gold buttons" }), /close-up[\s\S]*texture[\s\S]*gold buttons/);
+
+  // The Gemini client sends the product prompt with the photos.
+  let sent;
+  const photo = await sharp({ create: { width: 400, height: 600, channels: 3, background: "#7a1f2b" } }).jpeg().toBuffer();
+  const client = geminiFromConfig(config, async (url, options) => {
+    sent = JSON.parse(options.body);
+    return { ok: true, status: 200, json: async () => ({ steps: [{ content: [{ type: "image", mime_type: "image/jpeg", data: Buffer.from("x".repeat(300)).toString("base64") }] }] }) };
+  });
+  await client.product({ images: [{ buffer: photo }], part: "bottom" });
+  assert.match(sent.input[0].text, /only the BOTTOM/);
+  assert.equal(sent.input.length, 2);
 });

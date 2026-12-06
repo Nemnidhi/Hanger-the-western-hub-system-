@@ -9,7 +9,7 @@ import { RetryableError } from "../jobs/queue.js";
 // white and backdrop photos are composed from it on our own server.
 
 export const KIND_LABEL = { white: "Clean white", studio: "Brand backdrop", model: "On a model (AI)", ghost: "Ghost mannequin (AI)" };
-export const GENERATED_KINDS = new Set(["model", "ghost"]);
+export const GENERATED_KINDS = new Set(["model", "ghost", "product"]);
 
 // Every photo comes back as JPEG: Instagram publishes only JPEG, and it is smaller for the website.
 const JPEG = { "export.format": "jpeg" };
