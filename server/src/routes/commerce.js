@@ -1,7 +1,7 @@
 import express from "express";
 import mongoose from "mongoose";
 import { z } from "zod";
-import { Invoice, Location, Order, ORDER_STATUSES, Return, Settings, Sku, StockLevel, StockMove, Style, Supplier, getSettings, Transfer } from "../models/index.js";
+import { Invoice, Location, Order, ORDER_STATUSES, PurchaseBill, Return, Settings, Sku, StockLevel, StockMove, Style, Supplier, getSettings, Transfer } from "../models/index.js";
 import { requireAuth, requirePermission } from "../auth/middleware.js";
 import { withTransaction, isDuplicateKeyError } from "../db.js";
 import { audit } from "../audit.js";
@@ -9,6 +9,7 @@ import { httpError, parseBody, route } from "./validate.js";
 import { addSizes, createStyle, updateStyle } from "../commerce/catalog.js";
 import { nextStyleCode } from "../commerce/codes.js";
 import { adjustStock, receiveStock } from "../commerce/stock.js";
+import { purchaseMonth, purchasesCsv, recordBill } from "../commerce/purchases.js";
 import { createTransfer, ewayBillData } from "../commerce/transfers.js";
 import { GST_STATES } from "../commerce/pincode.js";
 import * as orders from "../commerce/orders.js";
@@ -21,6 +22,22 @@ const id = z.string().regex(/^[0-9a-f]{24}$/i, "not a valid id");
 // More than this and the screens that search the list in the browser need a search on the server.
 const STYLES_LIMIT = 3000;
 const items = z.array(z.object({ skuCode: z.string().min(3).max(40), qty: z.number().int().min(1).max(500) })).min(1).max(200);
+const paise = z.number().int().min(0).max(1_000_000_000);
+const ownPhoto = z.string().regex(/^\/media\/[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp)$/, "upload the bill photo here first");
+// The bill that came with a delivery: pakka (GST invoice) or kaccha (no GST).
+const billBody = z.object({
+  kind: z.enum(["pakka", "kaccha"]),
+  supplierName: z.string().trim().max(120).default(""),
+  supplierGstin: z.string().trim().toUpperCase().regex(/^$|^[0-9A-Z]{15}$/, "a GSTIN has 15 letters and digits").default(""),
+  billNo: z.string().trim().max(60).default(""),
+  billDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  amountPaise: paise.refine((value) => value > 0, "the bill amount"),
+  taxPaise: paise.default(0),
+  photoUrl: ownPhoto.or(z.literal("")).default(""),
+  paid: z.boolean().default(false),
+  paidVia: z.enum(["", "cash", "upi", "bank", "cheque"]).default(""),
+  note: z.string().max(300).default(""),
+});
 
 const styleFields = {
   name: z.string().trim().min(2).max(120),
@@ -51,6 +68,7 @@ const styleFields = {
   hsn: z.string().regex(/^\d{4,8}$/).optional(),
   supplierId: id.optional(),
   supplierStyleRef: z.string().max(60).optional(),
+  preorder: z.boolean().optional(),
 };
 
 // A size goes into the size code and the tag's barcode (DRS-015-XL), so letters and digits only.
@@ -195,14 +213,63 @@ export function createCommerceRouter({ config, services }) {
   }));
 
   router.post("/api/stock/receive", requireAuth(), requirePermission("stock:write"), route(async (req, res) => {
-    const body = parseBody(z.object({ location: z.string(), items, supplierId: id.optional(), note: z.string().max(300).default("") }), req);
-    await withTransaction(async (session) => {
+    const body = parseBody(z.object({ location: z.string(), items, supplierId: id.optional(), note: z.string().max(300).default(""), bill: billBody.optional() }), req);
+    const bill = await withTransaction(async (session) => {
       const location = await locationByCode(body.location, session);
       const find = await skusByCode(body.items.map((item) => item.skuCode), session);
-      await receiveStock({ tenantId, locationId: location._id, items: body.items.map((item) => ({ sku: find(item.skuCode), qty: item.qty })), supplierId: body.supplierId || null, by: req.user.name, note: body.note, session });
+      const note = body.note || (body.bill ? `${body.bill.kind === "pakka" ? "Bill" : "Kaccha bill"}${body.bill.billNo ? ` ${body.bill.billNo}` : ""}` : "");
+      await receiveStock({ tenantId, locationId: location._id, items: body.items.map((item) => ({ sku: find(item.skuCode), qty: item.qty })), supplierId: body.supplierId || null, by: req.user.name, note, session });
+      return body.bill ? recordBill({ tenantId, bill: body.bill, supplierId: body.supplierId || null, locationId: location._id, items: body.items, by: req.user.name, session }) : null;
     });
-    await audit({ req, action: "stock.receive", meta: { location: body.location, pieces: body.items.reduce((total, item) => total + item.qty, 0) } });
-    res.json({ ok: true });
+    await audit({ req, action: "stock.receive", meta: { location: body.location, pieces: body.items.reduce((total, item) => total + item.qty, 0), purchaseBill: bill?.number } });
+    res.json({ ok: true, bill });
+  }));
+
+  // ---- Purchase bills (pakka and kaccha), with what is still owed ------------------------------------
+  const month = z.string().regex(/^\d{4}-\d{2}$/, "a month like 2026-12");
+  router.get("/api/purchases", requireAuth(), requirePermission("reports:read"), route(async (req, res) => {
+    const query = parseBody(z.object({ month, kind: z.enum(["", "pakka", "kaccha"]).default("") }), { body: req.query });
+    res.json(await purchaseMonth({ tenantId, month: query.month, kind: query.kind }));
+  }));
+
+  router.get("/api/purchases.csv", requireAuth(), requirePermission("reports:read"), route(async (req, res) => {
+    const query = parseBody(z.object({ month, kind: z.enum(["", "pakka", "kaccha"]).default("") }), { body: req.query });
+    const { bills } = await purchaseMonth({ tenantId, month: query.month, kind: query.kind });
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="purchases-${query.month}${query.kind ? `-${query.kind}` : ""}.csv"`);
+    // The byte-order mark makes Excel read the file as UTF-8.
+    res.send(String.fromCharCode(0xfeff) + purchasesCsv(bills, config.PUBLIC_BASE_URL || ""));
+  }));
+
+  router.patch("/api/purchases/:id", requireAuth(), requirePermission("stock:write"), route(async (req, res) => {
+    const changes = parseBody(
+      z.object({
+        paid: z.boolean().optional(),
+        paidVia: z.enum(["", "cash", "upi", "bank", "cheque"]).optional(),
+        billNo: z.string().trim().max(60).optional(),
+        amountPaise: paise.refine((value) => value > 0, "the bill amount").optional(),
+        taxPaise: paise.optional(),
+        photoUrl: ownPhoto.or(z.literal("")).optional(),
+        note: z.string().max(300).optional(),
+      }),
+      req,
+    );
+    const bill = id.safeParse(req.params.id).success ? await PurchaseBill.findOne({ _id: req.params.id, tenantId }) : null;
+    if (!bill) throw httpError(404, "Bill not found", "NOT_FOUND");
+    Object.assign(bill, changes);
+    if (bill.kind === "kaccha") bill.taxPaise = 0;
+    if (bill.taxPaise > bill.amountPaise) throw httpError(400, "The GST cannot be more than the whole bill", "BAD_TAX");
+    if (changes.paid === true && !bill.paidAt) {
+      bill.paidAt = new Date();
+      if (!bill.paidVia) bill.paidVia = "cash";
+    }
+    if (changes.paid === false) {
+      bill.paidAt = null;
+      bill.paidVia = "";
+    }
+    await bill.save();
+    await audit({ req, action: "purchase.update", meta: { purchaseBill: bill.number, changes: Object.keys(changes) } });
+    res.json({ bill });
   }));
 
   router.post("/api/stock/count", requireAuth(), requirePermission("stock:write"), route(async (req, res) => {

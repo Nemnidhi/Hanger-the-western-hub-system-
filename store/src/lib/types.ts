@@ -28,6 +28,8 @@ export interface Style {
   offPct: number;
   isNew: boolean;
   inStock: boolean;
+  /** Shown before the pieces arrive: "Coming soon - DM to reserve", nothing to buy yet. */
+  preorder?: boolean;
   sizes: Size[];
   liveAt: string | null;
 }

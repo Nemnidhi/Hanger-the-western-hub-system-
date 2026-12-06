@@ -65,7 +65,7 @@ export function Catalogue({ me }: { me: Me }) {
             <article key={style._id} className="style-card">
               <button className="style-photo" onClick={() => canWrite && setEditing(style)} aria-label={`Edit ${style.name}`} disabled={!canWrite}>
                 {style.images[0] ? <img src={style.images[0]} alt="" loading="lazy" /> : <span>No photo</span>}
-                <span className={`badge ${style.status === "live" ? "accent" : style.status === "draft" ? "warn" : ""}`}>{style.status}</span>
+                <span className={`badge ${style.status === "live" ? "accent" : style.status === "draft" ? "warn" : ""}`}>{style.status}{style.preorder ? " · pre-order" : ""}</span>
               </button>
               <div className="style-body">
                 <div className="order-row-top">

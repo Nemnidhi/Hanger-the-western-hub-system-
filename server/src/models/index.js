@@ -22,3 +22,4 @@ export { Transfer } from "./Transfer.js";
 export { LoginCode, CustomerSession, SavedLook } from "./Shop.js";
 export { InstagramThread, InstagramMessage, InstagramComment, InstagramPost } from "./Instagram.js";
 export { MediaTag, ReplyLog } from "./Replies.js";
+export { PurchaseBill } from "./Purchase.js";

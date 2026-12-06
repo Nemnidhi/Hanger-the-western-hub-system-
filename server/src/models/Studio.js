@@ -69,6 +69,8 @@ const studioJobSchema = new mongoose.Schema(
     copyError: { type: String, default: "" },
     copy: { type: copySchema, default: null },
     copyCostUsd: { type: Number, default: 0 },
+    // Made from a supplier's catalogue photo, before the pieces arrive: the style it makes is a pre-order.
+    preorder: { type: Boolean, default: false },
     appliedTo: { type: ObjectId, ref: "Style", default: null },
     appliedAt: { type: Date, default: null },
     createdBy: { type: String, default: "" },

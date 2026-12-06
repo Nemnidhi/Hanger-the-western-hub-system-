@@ -45,6 +45,8 @@ export function createStudioRouter({ config, services }) {
         images: z.array(z.string().max(500)).min(1).max(4),
         notes: z.string().trim().max(600).default(""),
         styleId: id.optional(),
+        // From a supplier's catalogue photo, before the pieces arrive: the style becomes a pre-order.
+        preorder: z.boolean().default(false),
         // images: the front first, then the back. modelCount: how many AI model shots (0-6); modelEngine:
         // who makes them ("compare": one Gemini and one Photoroom shot, to choose between them).
         extras: z
@@ -55,7 +57,7 @@ export function createStudioRouter({ config, services }) {
     );
     const settings = await getSettings(tenantId);
     const extras = { ...body.extras, modelEngine: body.extras.modelEngine || settings.studio?.modelEngine || "gemini" };
-    const job = await startStudioJob({ tenantId, config, services, sources: body.images, notes: body.notes, extras, styleId: body.styleId || null, by: req.user?.name || "" });
+    const job = await startStudioJob({ tenantId, config, services, sources: body.images, notes: body.notes, extras, styleId: body.styleId || null, preorder: body.preorder, by: req.user?.name || "" });
     await audit({ req, action: "studio.start", meta: { studioJobId: job._id, photos: body.images.length, extras: body.extras } });
     res.status(201).json({ job: job.toJSON() });
   }));

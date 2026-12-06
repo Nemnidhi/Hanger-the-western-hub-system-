@@ -66,6 +66,8 @@ export function publicStyle(style, skus, stock, now = new Date()) {
     offPct: publicMarkdown ? style.markdown.pct : 0,
     isNew: Boolean(style.liveAt && now - style.liveAt < NEW_DAYS * DAY_MS),
     inStock: sizes.some((size) => size.inStock),
+    // Shown before the pieces arrive: "Coming soon - DM to reserve" instead of "Sold out".
+    preorder: Boolean(style.preorder) && !sizes.some((size) => size.inStock),
     sizes,
     liveAt: style.liveAt,
   };
@@ -79,10 +81,12 @@ async function liveStyles({ tenantId, filter = {} }) {
   return { settings, list: styles.map((style) => publicStyle(style, skus, stock)) };
 }
 
+// In stock first, then pre-orders ("coming soon"), then sold out.
+const shelf = (style) => (style.inStock ? 2 : style.preorder ? 1 : 0);
 const SORTS = {
-  new: (a, b) => Number(b.inStock) - Number(a.inStock) || new Date(b.liveAt || 0) - new Date(a.liveAt || 0),
-  price_low: (a, b) => Number(b.inStock) - Number(a.inStock) || a.pricePaise - b.pricePaise,
-  price_high: (a, b) => Number(b.inStock) - Number(a.inStock) || b.pricePaise - a.pricePaise,
+  new: (a, b) => shelf(b) - shelf(a) || new Date(b.liveAt || 0) - new Date(a.liveAt || 0),
+  price_low: (a, b) => shelf(b) - shelf(a) || a.pricePaise - b.pricePaise,
+  price_high: (a, b) => shelf(b) - shelf(a) || b.pricePaise - a.pricePaise,
 };
 
 /** The live collection, sold-out styles last. Filters: category, size in stock, occasion, on sale. */

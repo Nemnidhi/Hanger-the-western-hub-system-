@@ -19,7 +19,7 @@ export function ProductCard({ style, priority = false }: { style: Style; priorit
           </span>
         )}
         <div className="tags">
-          {!style.inStock && <span className="tag">Sold out</span>}
+          {!style.inStock && <span className="tag">{style.preorder ? "Coming soon" : "Sold out"}</span>}
           {style.offPct > 0 && <span className="tag wine">{style.offPct}% off</span>}
           {style.isNew && style.inStock && <span className="tag gold">New</span>}
         </div>

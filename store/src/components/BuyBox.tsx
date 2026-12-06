@@ -9,13 +9,14 @@ import { SizeChartTable } from "./SizeChartTable";
 const SIZING_WORDS: Record<string, string> = { runs_small: "Runs small: take one size up.", runs_large: "Runs large: take one size down." };
 
 /** Pick a size (only sizes in stock online), see the size chart, add to the bag. */
-export function BuyBox({ style, sizeChart, startSize }: { style: Style; sizeChart: SizeChart | null; startSize: string }) {
+export function BuyBox({ style, sizeChart, startSize, whatsapp = "" }: { style: Style; sizeChart: SizeChart | null; startSize: string; whatsapp?: string }) {
   const { add } = useBag();
   const startsIn = style.sizes.find((size) => size.size === startSize.toUpperCase() && size.inStock);
   const [chosen, setChosen] = useState(startsIn?.code || (style.sizes.filter((size) => size.inStock).length === 1 ? style.sizes.find((size) => size.inStock)!.code : ""));
   const [chart, setChart] = useState(false);
   const [nudge, setNudge] = useState(false);
   const size = style.sizes.find((row) => row.code === chosen);
+  const reserveNumber = whatsapp.replace(/\D/g, "");
   useEffect(() => setNudge(false), [chosen]);
 
   const addToBag = () => {
@@ -44,7 +45,7 @@ export function BuyBox({ style, sizeChart, startSize }: { style: Style; sizeChar
       </div>
       <div className="sizes" role="radiogroup" aria-label="Size">
         {style.sizes.map((row) => (
-          <button key={row.code} role="radio" aria-checked={row.code === chosen} className={`size${row.code === chosen ? " on" : ""}`} disabled={!row.inStock} onClick={() => setChosen(row.code)} title={row.inStock ? "" : "Sold out in this size"}>
+          <button key={row.code} role="radio" aria-checked={row.code === chosen} className={`size${row.code === chosen ? " on" : ""}`} disabled={!row.inStock && !style.preorder} onClick={() => setChosen(row.code)} title={row.inStock || style.preorder ? "" : "Sold out in this size"}>
             {row.size}
           </button>
         ))}
@@ -54,9 +55,26 @@ export function BuyBox({ style, sizeChart, startSize }: { style: Style; sizeChar
         {nudge && <span className="low">Choose a size first.</span>}
       </div>
       <div style={{ display: "grid", gap: 10, marginTop: 12 }}>
-        <button className="btn wine block" onClick={addToBag} disabled={!style.inStock}>
-          {style.inStock ? "Add to bag" : "Sold out"}
-        </button>
+        {style.preorder ? (
+          <>
+            <p className="small muted" style={{ margin: 0 }}>
+              Coming soon: this piece is on its way to the shop. Message us to reserve yours{size ? ` in ${size.size}` : ""}.
+            </p>
+            {reserveNumber ? (
+              <a className="btn wine block" href={`https://wa.me/${reserveNumber}?text=${encodeURIComponent(`Hi, I'd like to reserve ${style.name} (${style.code})${size ? ` in size ${size.size}` : ""}.`)}`} target="_blank" rel="noopener noreferrer">
+                DM to reserve on WhatsApp
+              </a>
+            ) : (
+              <button className="btn wine block" disabled>
+                Coming soon
+              </button>
+            )}
+          </>
+        ) : (
+          <button className="btn wine block" onClick={addToBag} disabled={!style.inStock}>
+            {style.inStock ? "Add to bag" : "Sold out"}
+          </button>
+        )}
       </div>
       {chart && sizeChart && (
         <div className="dialog-back" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setChart(false)}>

@@ -176,7 +176,7 @@ export function studioPlan({ sources = 1, extras = {} }) {
 }
 
 /** Starts a studio job: the photos staff uploaded, their notes, and which extra AI shots they want. */
-export async function startStudioJob({ tenantId, config, services, sources, notes = "", extras = {}, styleId = null, by = "", now = new Date() }) {
+export async function startStudioJob({ tenantId, config, services, sources, notes = "", extras = {}, styleId = null, preorder = false, by = "", now = new Date() }) {
   for (const url of sources) {
     const media = mediaFile(config, url);
     if (!media || !(await stat(media.file).catch(() => null))) throw fail(400, "Upload the photos here first (they must be the shop's own uploads).", "BAD_SOURCE");
@@ -196,7 +196,7 @@ export async function startStudioJob({ tenantId, config, services, sources, note
   return withTransaction(async (session) => {
     const [job] = await StudioJob.create(
       [{
-        tenantId, sources, notes, styleId, createdBy: by,
+        tenantId, sources, notes, styleId, preorder, createdBy: by,
         outputs: plan.map((shot) => {
           const ready = Boolean(routeFor(shot, services));
           return { ...shot, generated: GENERATED_KINDS.has(shot.kind), status: ready ? "queued" : "skipped", error: ready ? "" : "Photo service not connected" };
@@ -314,7 +314,7 @@ export function createStudioHandlers({ config, services }) {
         const sizes = style ? (await Sku.find({ tenantId, styleId: style._id }).lean()).map((sku) => sku.size) : [];
         const { usage, ...copy } = await copywriter.write({
           images,
-          context: { brandName: settings.brandName, city: settings.brand?.city || "", line: settings.brand?.line || "", voice: settings.studio?.voice, hashtags: settings.studio?.hashtags || [], notes: job.notes, styleName: style?.name || "", price: style ? rupees(style.pricePaise) : "", sizes },
+          context: { brandName: settings.brandName, city: settings.brand?.city || "", line: settings.brand?.line || "", voice: settings.studio?.voice, hashtags: settings.studio?.hashtags || [], notes: job.preorder ? [job.notes, PREORDER_NOTE].filter(Boolean).join("\n") : job.notes, styleName: style?.name || "", price: style ? rupees(style.pricePaise) : "", sizes },
         });
         await StudioJob.updateOne({ _id: jobId, tenantId }, { $set: { copy, copyStatus: "done", copyError: "", copyCostUsd: copyCostUsd(usage, usage?.model || config.STUDIO_COPY_MODEL) } });
       } catch (error) {
@@ -330,6 +330,10 @@ export function createStudioHandlers({ config, services }) {
  * earlier photos), the write-up, attributes and Instagram caption. With `newStyle` it makes a draft
  * style instead. Only photos from this studio job can be chosen.
  */
+// What the writer is told for a pre-order, so the copy does not promise stock the shop does not have.
+export const PREORDER_NOTE = "Pre-order: the piece is not in the shop yet (shown from the supplier's photo). Do not say it is in stock. End the Instagram caption with 'Coming soon - DM to reserve yours.'";
+const PREORDER_LINE = "Coming soon - DM to reserve yours.";
+
 export async function applyStudioJob({ tenantId, job, styleId, newStyle, images, fields }) {
   const allowed = new Set([...job.sources, ...job.outputs.filter((output) => output.status === "done").map((output) => output.url)]);
   const chosen = [...new Set(images)];
@@ -344,6 +348,11 @@ export async function applyStudioJob({ tenantId, job, styleId, newStyle, images,
     ...(fields.altText !== undefined ? { imageAlt: fields.altText } : {}),
     ...(fields.instagramCaption !== undefined || fields.hashtags ? { social: { instagramCaption: fields.instagramCaption || "", hashtags: fields.hashtags || [] } } : {}),
   };
+  // A pre-order: the style is marked so the website shows "Coming soon", and the caption says so.
+  if (job.preorder) {
+    data.preorder = true;
+    if (data.social && !/coming soon/i.test(data.social.instagramCaption)) data.social.instagramCaption = [data.social.instagramCaption.trim(), PREORDER_LINE].filter(Boolean).join("\n\n");
+  }
   return withTransaction(async (session) => {
     let style;
     if (newStyle) {

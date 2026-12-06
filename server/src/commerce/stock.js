@@ -1,5 +1,5 @@
 import mongoose from "mongoose";
-import { Sku, StockLevel, StockMove } from "../models/index.js";
+import { Sku, StockLevel, StockMove, Style } from "../models/index.js";
 
 // Every stock change goes through here, inside the caller's transaction, and every change to the
 // pieces on hand writes a ledger row (StockMove). `available` = onHand - reserved, kept in the same write.
@@ -91,6 +91,9 @@ export async function receiveStock({ tenantId, locationId, items, supplierId = n
     { session, ordered: true },
   );
   await markDirty(items.map(({ sku }) => sku._id), session);
+  // The pieces are here: a pre-order style is now an ordinary style, on sale.
+  const styleIds = [...new Set(items.map(({ sku }) => String(sku.styleId)).filter((value) => value && value !== "undefined"))];
+  if (styleIds.length) await Style.updateMany({ tenantId, _id: mongoose.trusted({ $in: styleIds }), preorder: true }, { $set: { preorder: false } }, { session });
 }
 
 /**

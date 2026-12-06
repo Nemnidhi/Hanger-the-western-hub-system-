@@ -5,12 +5,13 @@ import { rupees, when } from "../format";
 import { Notice, useLoad, useRun } from "../ui";
 import type { Location, Style, Supplier } from "../types";
 import { TagDialog } from "./Tags";
+import { uploadPhoto } from "../photos";
 import type { Transfer } from "./Challan";
 
 // Stock in and around the boutique: receive a supplier's delivery, count a size, move pieces
 // between locations, and the record of every change.
 
-type Tab = "receive" | "count" | "transfer" | "transfers" | "moves";
+type Tab = "receive" | "count" | "transfer" | "transfers" | "moves" | "purchases";
 
 interface Move {
   _id: string;
@@ -41,6 +42,7 @@ export function Stock({ me }: { me: Me }) {
     { id: "transfer", label: "Move", show: can(me, "stock:write") && locs.length > 1 },
     { id: "transfers", label: "Challans", show: locs.length > 1 },
     { id: "moves", label: "History", show: true },
+    { id: "purchases", label: "Purchases", show: can(me, "reports:read") },
   ];
 
   return (
@@ -66,6 +68,7 @@ export function Stock({ me }: { me: Me }) {
       {locs.length > 0 && tab === "count" && <CountForm sizes={sizes} locs={locs} onDone={styles.reload} />}
       {tab === "transfers" && <Transfers />}
       {tab === "moves" && <Moves locs={locs} />}
+      {tab === "purchases" && <Purchases canWrite={can(me, "stock:write")} />}
     </div>
   );
 }
@@ -123,6 +126,8 @@ function ItemsForm({ mode, sizes, locs, suppliers, onDone }: { mode: "receive" |
   // The delivery just received, for its price tags.
   const [received, setReceived] = useState<{ code: string; qty: number }[]>([]);
   const [tagging, setTagging] = useState(false);
+  const [bill, setBill] = useState(EMPTY_BILL);
+  const [billPhotoBusy, setBillPhotoBusy] = useState(false);
   const add = (code: string) => setLines((current) => (current.some((line) => line.code === code) ? current.map((line) => (line.code === code ? { ...line, qty: line.qty + 1 } : line)) : [...current, { code, qty: 1 }]));
   const pieces = lines.reduce((sum, line) => sum + line.qty, 0);
   const fromLoc = locs.find((location) => location.code === from);
@@ -130,12 +135,13 @@ function ItemsForm({ mode, sizes, locs, suppliers, onDone }: { mode: "receive" |
   const submit = () =>
     run(async () => {
       const items = lines.filter((line) => line.qty > 0).map((line) => ({ skuCode: line.code, qty: line.qty }));
-      if (mode === "receive") await api("/api/stock/receive", { method: "POST", body: { location: to, items, note, ...(supplierId ? { supplierId } : {}) } });
+      if (mode === "receive") await api("/api/stock/receive", { method: "POST", body: { location: to, items, note, ...(supplierId ? { supplierId } : {}), ...(bill.kind ? { bill: billBody(bill) } : {}) } });
       else setMoved((await api<{ transfer: Transfer }>("/api/stock/transfer", { method: "POST", body: { from, to, items, note } })).transfer);
       setDone(`${mode === "receive" ? "Received" : "Moved"} ${pieces} piece${pieces > 1 ? "s" : ""}.`);
       if (mode === "receive") setReceived(items.map((item) => ({ code: item.skuCode, qty: item.qty })));
       setLines([]);
       setNote("");
+      setBill(EMPTY_BILL);
       onDone();
     });
 
@@ -179,9 +185,27 @@ function ItemsForm({ mode, sizes, locs, suppliers, onDone }: { mode: "receive" |
         )}
         <div className="field">
           <label htmlFor="note">Note</label>
-          <input id="note" className="input" value={note} onChange={(event) => setNote(event.target.value)} placeholder={mode === "receive" ? "Bill no." : "Reason"} />
+          <input id="note" className="input" value={note} onChange={(event) => setNote(event.target.value)} placeholder={mode === "receive" ? "Anything to remember" : "Reason"} />
         </div>
       </div>
+      {mode === "receive" && (
+        <BillFields
+          bill={bill}
+          setBill={setBill}
+          supplierChosen={Boolean(supplierId)}
+          photoBusy={billPhotoBusy}
+          onPhoto={async (file) => {
+            setBillPhotoBusy(true);
+            try {
+              setBill((current) => ({ ...current, photoUrl: "" }));
+              const url = await uploadPhoto(file);
+              setBill((current) => ({ ...current, photoUrl: url }));
+            } finally {
+              setBillPhotoBusy(false);
+            }
+          }}
+        />
+      )}
       <SizePicker sizes={sizes} onPick={add} autoFocus />
       {lines.length > 0 && (
         <table className="table plain">
@@ -234,10 +258,267 @@ function ItemsForm({ mode, sizes, locs, suppliers, onDone }: { mode: "receive" |
         />
       )}
       <div className="row-actions">
-        <button className="btn primary" disabled={busy || !pieces || (mode === "transfer" && from === to)} onClick={submit}>
+        <button className="btn primary" disabled={busy || billPhotoBusy || !pieces || (mode === "transfer" && from === to) || (mode === "receive" && Boolean(bill.kind) && !billReady(bill, Boolean(supplierId)))} onClick={submit}>
           {mode === "receive" ? `Receive ${pieces || ""} piece${pieces === 1 ? "" : "s"}` : `Move ${pieces || ""} piece${pieces === 1 ? "" : "s"}`}
         </button>
       </div>
+    </div>
+  );
+}
+
+type BillKind = "" | "pakka" | "kaccha";
+interface BillDraft {
+  kind: BillKind;
+  supplierName: string;
+  supplierGstin: string;
+  billNo: string;
+  billDate: string;
+  amount: string;
+  gst: string;
+  photoUrl: string;
+  paid: boolean;
+  paidVia: string;
+}
+const todayInIndia = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+const EMPTY_BILL: BillDraft = { kind: "", supplierName: "", supplierGstin: "", billNo: "", billDate: "", amount: "", gst: "", photoUrl: "", paid: false, paidVia: "cash" };
+const toPaise = (text: string) => Math.round((Number(text) || 0) * 100);
+const billReady = (bill: BillDraft, supplierChosen: boolean) => toPaise(bill.amount) > 0 && (supplierChosen || bill.supplierName.trim().length > 0);
+const billBody = (bill: BillDraft) => ({
+  kind: bill.kind,
+  supplierName: bill.supplierName.trim(),
+  supplierGstin: bill.kind === "pakka" ? bill.supplierGstin.trim() : "",
+  billNo: bill.billNo.trim(),
+  billDate: bill.billDate || todayInIndia(),
+  amountPaise: toPaise(bill.amount),
+  taxPaise: bill.kind === "pakka" ? toPaise(bill.gst) : 0,
+  photoUrl: bill.photoUrl,
+  paid: bill.paid,
+  paidVia: bill.paid ? bill.paidVia : "",
+});
+
+/** The bill that came with the delivery: pakka (GST invoice), kaccha (slip, no GST) or none. */
+function BillFields({ bill, setBill, supplierChosen, photoBusy, onPhoto }: { bill: BillDraft; setBill: (bill: BillDraft) => void; supplierChosen: boolean; photoBusy: boolean; onPhoto: (file: File) => Promise<void> }) {
+  const set = (changes: Partial<BillDraft>) => setBill({ ...bill, ...changes });
+  return (
+    <fieldset className="bill-fields">
+      <legend>Bill</legend>
+      <div className="chips" role="radiogroup" aria-label="Bill type">
+        {([["", "No bill"], ["pakka", "Pakka (GST bill)"], ["kaccha", "Kaccha (no GST)"]] as [BillKind, string][]).map(([kind, label]) => (
+          <button key={kind || "none"} type="button" role="radio" aria-checked={bill.kind === kind} className={`chip${bill.kind === kind ? " on" : ""}`} onClick={() => set({ kind, billDate: bill.billDate || todayInIndia() })}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {bill.kind && (
+        <>
+          <div className="form-grid">
+            {!supplierChosen && (
+              <div className="field">
+                <label htmlFor="bill-supplier">Supplier name</label>
+                <input id="bill-supplier" className="input" value={bill.supplierName} onChange={(event) => set({ supplierName: event.target.value })} placeholder="Or choose one above" />
+              </div>
+            )}
+            {bill.kind === "pakka" && (
+              <div className="field">
+                <label htmlFor="bill-gstin">Supplier GSTIN</label>
+                <input id="bill-gstin" className="input" value={bill.supplierGstin} maxLength={15} onChange={(event) => set({ supplierGstin: event.target.value.toUpperCase() })} placeholder="15 letters and digits" />
+              </div>
+            )}
+            <div className="field">
+              <label htmlFor="bill-no">Bill no.</label>
+              <input id="bill-no" className="input" value={bill.billNo} onChange={(event) => set({ billNo: event.target.value })} />
+            </div>
+            <div className="field">
+              <label htmlFor="bill-date">Bill date</label>
+              <input id="bill-date" className="input" type="date" value={bill.billDate} max={todayInIndia()} onChange={(event) => set({ billDate: event.target.value })} />
+            </div>
+            <div className="field">
+              <label htmlFor="bill-amount">Bill total, Rs</label>
+              <input id="bill-amount" className="input" type="number" min={0} step="0.01" value={bill.amount} onChange={(event) => set({ amount: event.target.value })} />
+            </div>
+            {bill.kind === "pakka" && (
+              <div className="field">
+                <label htmlFor="bill-gst">GST on the bill, Rs</label>
+                <input id="bill-gst" className="input" type="number" min={0} step="0.01" value={bill.gst} onChange={(event) => set({ gst: event.target.value })} />
+              </div>
+            )}
+          </div>
+          <div className="row wrap">
+            <label className="btn small">
+              {photoBusy ? "Uploading…" : bill.photoUrl ? "Change bill photo" : "Add bill photo"}
+              <input type="file" accept="image/*" capture="environment" hidden onChange={(event) => event.target.files?.[0] && void onPhoto(event.target.files[0])} />
+            </label>
+            {bill.photoUrl && (
+              <a href={bill.photoUrl} target="_blank" rel="noreferrer">
+                <img src={bill.photoUrl} alt="The bill" className="bill-thumb" />
+              </a>
+            )}
+            <label className="check">
+              <input type="checkbox" checked={bill.paid} onChange={(event) => set({ paid: event.target.checked })} /> Paid already
+            </label>
+            {bill.paid && (
+              <select className="input auto" value={bill.paidVia} onChange={(event) => set({ paidVia: event.target.value })} aria-label="Paid by">
+                <option value="cash">Cash</option>
+                <option value="upi">UPI</option>
+                <option value="bank">Bank transfer</option>
+                <option value="cheque">Cheque</option>
+              </select>
+            )}
+          </div>
+          {!billReady(bill, supplierChosen) && <p className="muted small-text">Add the bill total{supplierChosen ? "" : " and the supplier"} to receive with this bill.</p>}
+        </>
+      )}
+    </fieldset>
+  );
+}
+
+interface PurchaseBill {
+  _id: string;
+  number: number;
+  kind: "pakka" | "kaccha";
+  supplierName: string;
+  supplierGstin: string;
+  billNo: string;
+  billDate: string;
+  amountPaise: number;
+  taxPaise: number;
+  photoUrl: string;
+  pieces: number;
+  paid: boolean;
+  paidVia: string;
+  note: string;
+  by: string;
+}
+interface PurchaseTotals {
+  pakkaPaise: number;
+  pakkaTaxPaise: number;
+  kacchaPaise: number;
+  unpaidPaise: number;
+  bills: number;
+  pieces: number;
+}
+
+const PAID_VIA: Record<string, string> = { cash: "Cash", upi: "UPI", bank: "Bank", cheque: "Cheque" };
+
+/** The month's purchase bills: pakka and kaccha totals, what is still owed, the accountant's CSV. */
+function Purchases({ canWrite }: { canWrite: boolean }) {
+  const [month, setMonth] = useState(todayInIndia().slice(0, 7));
+  const [kind, setKind] = useState<"" | "pakka" | "kaccha">("");
+  const query = `month=${month}${kind ? `&kind=${kind}` : ""}`;
+  const list = useLoad<{ bills: PurchaseBill[]; totals: PurchaseTotals }>(`/api/purchases?${query}`);
+  const { busy, error, run } = useRun();
+  const totals = list.data?.totals;
+  const pay = (bill: PurchaseBill, paid: boolean, paidVia = "cash") =>
+    run(async () => {
+      await api(`/api/purchases/${bill._id}`, { method: "PATCH", body: paid ? { paid, paidVia } : { paid } });
+      list.reload();
+    });
+
+  return (
+    <div className="card">
+      <div className="row wrap">
+        <label htmlFor="purchase-month">Month</label>
+        <input id="purchase-month" className="input auto" type="month" value={month} onChange={(event) => event.target.value && setMonth(event.target.value)} />
+        <select className="input auto" value={kind} onChange={(event) => setKind(event.target.value as typeof kind)} aria-label="Bill type">
+          <option value="">Pakka and kaccha</option>
+          <option value="pakka">Pakka only</option>
+          <option value="kaccha">Kaccha only</option>
+        </select>
+        <a className="btn small" href={`/api/purchases.csv?${query}`}>
+          Download CSV for the accountant
+        </a>
+      </div>
+      <Notice>{list.error || error}</Notice>
+      {totals && (
+        <div className="stats">
+          <div className="stat">
+            <span className="muted small-text">Pakka bills</span>
+            <div className="stat-value">{rupees(totals.pakkaPaise)}</div>
+            <span className="muted small-text">GST in them {rupees(totals.pakkaTaxPaise)}</span>
+          </div>
+          <div className="stat">
+            <span className="muted small-text">Kaccha bills</span>
+            <div className="stat-value">{rupees(totals.kacchaPaise)}</div>
+          </div>
+          <div className="stat">
+            <span className="muted small-text">Still to pay</span>
+            <div className="stat-value">{rupees(totals.unpaidPaise)}</div>
+          </div>
+          <div className="stat">
+            <span className="muted small-text">Bills · pieces</span>
+            <div className="stat-value">
+              {totals.bills} · {totals.pieces}
+            </div>
+          </div>
+        </div>
+      )}
+      {list.data && !list.data.bills.length && <p className="muted">No bills this month. Add one when you receive stock (Receive &gt; Bill).</p>}
+      {list.data && list.data.bills.length > 0 && (
+        <div className="table-scroll">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Supplier</th>
+                <th>Bill</th>
+                <th className="num">Amount</th>
+                <th className="num">GST</th>
+                <th className="num">Pieces</th>
+                <th>Photo</th>
+                <th>Paid</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.data.bills.map((bill) => (
+                <tr key={bill._id}>
+                  <td>{new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" }).format(new Date(bill.billDate))}</td>
+                  <td>
+                    {bill.supplierName}
+                    {bill.supplierGstin && <div className="muted small-text">{bill.supplierGstin}</div>}
+                  </td>
+                  <td>
+                    <span className={`badge${bill.kind === "kaccha" ? " warn" : ""}`}>{bill.kind === "pakka" ? "Pakka" : "Kaccha"}</span> {bill.billNo}
+                  </td>
+                  <td className="num">{rupees(bill.amountPaise)}</td>
+                  <td className="num">{bill.kind === "pakka" ? rupees(bill.taxPaise) : "–"}</td>
+                  <td className="num">{bill.pieces}</td>
+                  <td>
+                    {bill.photoUrl ? (
+                      <a href={bill.photoUrl} target="_blank" rel="noreferrer">
+                        <img src={bill.photoUrl} alt={`Bill ${bill.billNo}`} className="bill-thumb" />
+                      </a>
+                    ) : (
+                      <span className="muted">–</span>
+                    )}
+                  </td>
+                  <td>
+                    {bill.paid ? (
+                      <>
+                        {PAID_VIA[bill.paidVia] || "Paid"}
+                        {canWrite && (
+                          <button className="btn small" disabled={busy} onClick={() => pay(bill, false)}>
+                            Undo
+                          </button>
+                        )}
+                      </>
+                    ) : canWrite ? (
+                      <select className="input auto" value="" disabled={busy} onChange={(event) => event.target.value && pay(bill, true, event.target.value)} aria-label={`Mark bill ${bill.billNo} paid`}>
+                        <option value="">Not paid · mark paid…</option>
+                        <option value="cash">Paid in cash</option>
+                        <option value="upi">Paid by UPI</option>
+                        <option value="bank">Paid by bank</option>
+                        <option value="cheque">Paid by cheque</option>
+                      </select>
+                    ) : (
+                      <span className="badge warn">Not paid</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }

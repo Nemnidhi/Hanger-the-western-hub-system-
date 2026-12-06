@@ -364,3 +364,15 @@ tr.clickable:hover td { background: color-mix(in srgb, var(--accent) 6%, transpa
 .saved-look li { display: flex; gap: 8px; align-items: center; font-size: 13px; min-width: 0; }
 .saved-look li img, .saved-look-none { width: 30px; height: 40px; border-radius: 6px; object-fit: cover; flex: none; background: var(--surface-2, rgba(127, 127, 127, 0.15)); }
 .saved-look li .badge { margin-left: 6px; }
+
+/* Stock > Receive: the delivery's bill; Stock > Purchases */
+.bill-fields { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px 12px; margin: 12px 0; display: grid; gap: 10px; }
+.bill-fields legend { padding: 0 6px; font-weight: 600; }
+.bill-thumb { width: 44px; height: 56px; object-fit: cover; border-radius: 4px; border: 1px solid var(--border); display: block; }
+.stat .muted { display: block; }
+
+/* Photo studio: cropping one piece out of a supplier's collage */
+.crop-dialog { max-width: 640px; }
+.crop-area { position: relative; width: fit-content; max-width: 100%; margin: 8px auto; touch-action: none; user-select: none; cursor: crosshair; line-height: 0; }
+.crop-area img { max-width: 100%; max-height: 62vh; display: block; pointer-events: none; }
+.crop-box { position: absolute; border: 2px solid var(--accent); background: rgb(255 255 255 / 12%); box-shadow: 0 0 0 9999px rgb(0 0 0 / 35%); }

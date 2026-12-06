@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { api, can, type Me } from "../api";
 import { uploadPhoto } from "../photos";
 import { Notice, useLoad, useRun } from "../ui";
@@ -120,6 +120,76 @@ export function suggestShots(ready: StudioReady | undefined, { price, pieces, ph
 type Engine = "gemini" | "photoroom" | "compare";
 const rs = (value: number) => `Rs ${value < 10 ? value.toFixed(1) : Math.round(value).toLocaleString("en-IN")}`;
 
+/**
+ * Crops one piece out of a photo (a supplier's collage): drag a box over the piece. The crop is made at
+ * the photo's full size, so nothing is blurred more than it has to be.
+ */
+function CropDialog({ file, onDone, onCancel }: { file: File; onDone: (file: File) => void; onCancel: () => void }) {
+  const [url] = useState(() => URL.createObjectURL(file));
+  const image = useRef<HTMLImageElement>(null);
+  const [box, setBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const [failed, setFailed] = useState("");
+  useEffect(() => () => URL.revokeObjectURL(url), [url]);
+
+  const point = (event: ReactPointerEvent) => {
+    const rect = image.current!.getBoundingClientRect();
+    return { x: Math.min(Math.max(event.clientX - rect.left, 0), rect.width), y: Math.min(Math.max(event.clientY - rect.top, 0), rect.height) };
+  };
+  const down = (event: ReactPointerEvent) => {
+    event.currentTarget.setPointerCapture(event.pointerId);
+    start.current = point(event);
+    setBox({ ...start.current, w: 0, h: 0 });
+  };
+  const move = (event: ReactPointerEvent) => {
+    if (!start.current) return;
+    const now = point(event);
+    setBox({ x: Math.min(start.current.x, now.x), y: Math.min(start.current.y, now.y), w: Math.abs(now.x - start.current.x), h: Math.abs(now.y - start.current.y) });
+  };
+  const up = () => (start.current = null);
+
+  async function use(whole: boolean) {
+    const img = image.current!;
+    const scale = img.naturalWidth / img.getBoundingClientRect().width;
+    const area = whole || !box || box.w < 20 || box.h < 20 ? { x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight } : { x: box.x * scale, y: box.y * scale, w: box.w * scale, h: box.h * scale };
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(area.w);
+    canvas.height = Math.round(area.h);
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(img, area.x, area.y, area.w, area.h, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
+    if (!blob) return setFailed("Could not crop this photo; try another.");
+    onDone(new File([blob], "supplier-crop.jpg", { type: "image/jpeg" }));
+  }
+
+  return (
+    <div className="dialog-backdrop" role="presentation">
+      <div className="dialog crop-dialog" role="dialog" aria-modal="true" aria-label="Crop the piece">
+        <h2>Crop the piece</h2>
+        <p className="muted small-text">Drag a box around the one piece you want (the hanger photo works best). Leave out the supplier&apos;s logo, text and other pieces.</p>
+        <div className="crop-area" onPointerDown={down} onPointerMove={move} onPointerUp={up}>
+          <img ref={image} src={url} alt="The supplier's photo" draggable={false} />
+          {box && box.w > 0 && <div className="crop-box" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
+        </div>
+        <Notice>{failed}</Notice>
+        <div className="row-actions">
+          <button className="btn primary" onClick={() => use(false)} disabled={!box || box.w < 20 || box.h < 20}>
+            Use this part
+          </button>
+          <button className="btn" onClick={() => use(true)}>
+            Use the whole photo
+          </button>
+          <button className="btn" onClick={onCancel}>
+            Cancel
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: StudioReady | undefined; onStarted: (job: StudioJob) => void }) {
   const [photos, setPhotos] = useState<string[]>([]);
   const [notes, setNotes] = useState("");
@@ -147,14 +217,26 @@ function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: Studio
   const [uploading, setUploading] = useState(false);
   const { busy, error, run, setError } = useRun();
   const input = useRef<HTMLInputElement>(null);
+  // From a supplier's catalogue photo: the piece is cropped out of the collage before upload.
+  const [preorder, setPreorder] = useState(false);
+  const [cropping, setCropping] = useState<File | null>(null);
 
   async function add(files: FileList | null) {
     if (!files?.length) return;
+    if (preorder) {
+      setCropping(files[0]);
+      if (input.current) input.current.value = "";
+      return;
+    }
+    await upload([...files]);
+  }
+
+  async function upload(files: File[]) {
     setUploading(true);
     setError("");
     try {
       const urls: string[] = [];
-      for (const file of [...files].slice(0, 4 - photos.length)) urls.push(await uploadPhoto(file));
+      for (const file of files.slice(0, 4 - photos.length)) urls.push(await uploadPhoto(file));
       setPhotos((list) => [...list, ...urls].slice(0, 4));
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
@@ -166,7 +248,7 @@ function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: Studio
 
   const start = () =>
     run(async () => {
-      const body = { images: photos, notes: notes.trim(), extras: { model: shots > 0 || chosenEngine === "compare", modelCount: shots, modelEngine: chosenEngine, ghost: extras.ghost, separates: extras.separates, detail: extras.detail }, ...(styleId ? { styleId } : {}) };
+      const body = { images: photos, notes: notes.trim(), extras: { model: shots > 0 || chosenEngine === "compare", modelCount: shots, modelEngine: chosenEngine, ghost: extras.ghost, separates: extras.separates, detail: extras.detail }, preorder, ...(styleId ? { styleId } : {}) };
       const { job } = await api<{ job: StudioJob }>("/api/studio/jobs", { method: "POST", body });
       setPhotos([]);
       setNotes("");
@@ -174,12 +256,31 @@ function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: Studio
       setExtras(DEFAULT_EXTRAS);
       setPrice("");
       setPieces("");
+      setPreorder(false);
       onStarted(job);
     });
 
   return (
     <section className="card">
       <h2>New piece</h2>
+      <label className="check">
+        <input type="checkbox" checked={preorder} onChange={(event) => setPreorder(event.target.checked)} disabled={Boolean(styleId)} /> From a supplier&apos;s photo (pre-order, before the pieces arrive)
+      </label>
+      {preorder && (
+        <Notice tone="warn">
+          Pick the supplier&apos;s photo and crop out the one piece. The style shows on the website as &quot;Coming soon &ndash; DM to reserve&quot; and cannot be bought until you receive its stock. Use it only with the supplier&apos;s OK, never for pieces with another brand&apos;s logo (Chanel, Gucci&hellip;), and reshoot the real piece when it comes.
+        </Notice>
+      )}
+      {cropping && (
+        <CropDialog
+          file={cropping}
+          onCancel={() => setCropping(null)}
+          onDone={(file) => {
+            setCropping(null);
+            void upload([file]);
+          }}
+        />
+      )}
       <div className="shots">
         {photos.map((url, index) => (
           <figure key={url}>
@@ -192,7 +293,7 @@ function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: Studio
         ))}
         {photos.length < 4 && (
           <label className="shot-add">
-            <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" capture="environment" multiple onChange={(event) => add(event.target.files)} />
+            <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" {...(preorder ? {} : { capture: "environment" as const })} multiple={!preorder} onChange={(event) => add(event.target.files)} />
             <span>{uploading ? "Uploading…" : photos.length === 0 ? "+ Front photo" : photos.length === 1 ? "+ Back photo" : "+ A detail"}</span>
           </label>
         )}
@@ -391,6 +492,11 @@ function JobView({ job, styles, canWrite, canEditStyles, onChanged, usdInr }: { 
 
   return (
     <div className="studio-job">
+      {job.preorder && (
+        <Notice tone="warn">
+          Pre-order from a supplier&apos;s photo: the style it makes shows &quot;Coming soon &ndash; DM to reserve&quot; on the website and cannot be bought until its stock is received. Check the AI photos match what the supplier will send.
+        </Notice>
+      )}
       <section className="card">
         <div className="detail-head">
           <h2>Photos</h2>

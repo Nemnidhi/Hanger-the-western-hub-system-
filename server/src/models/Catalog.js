@@ -80,6 +80,10 @@ const styleSchema = new mongoose.Schema(
     supplierStyleRef: { type: String, default: "", trim: true, maxlength: 60 },
     status: { type: String, enum: ["draft", "live", "archived"], default: "draft" },
     liveAt: { type: Date, default: null },
+    // Pre-order: shown from the supplier's photo before the pieces are in the shop. The website says
+    // "Coming soon - DM to reserve" instead of "Sold out" and nothing can be bought; the first stock
+    // received for it ends the pre-order.
+    preorder: { type: Boolean, default: false },
     // An active markdown (buying desk): public = the price above is already the marked-down price and
     // listPaise is the old one; quiet = the price above stands and members pay memberPaise at the counter.
     markdown: {

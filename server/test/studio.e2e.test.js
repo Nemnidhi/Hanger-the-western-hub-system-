@@ -14,7 +14,7 @@ import { createSession } from "../src/auth/sessions.js";
 import { hashPassword } from "../src/security/password.js";
 import { RetryableError } from "../src/jobs/queue.js";
 import sharp from "sharp";
-import { Settings, Sku, Style, StudioJob, User } from "../src/models/index.js";
+import { Location, Settings, Sku, Style, StudioJob, User } from "../src/models/index.js";
 import { apiClient, clearCollections, connectTestDb, listen, testConfig } from "./helpers.js";
 
 // The photo studio through the API and the job queue, with stand-ins for Photoroom and Claude.
@@ -290,4 +290,43 @@ test("the cheaper route: one paid cut-out per photo gives the white and backdrop
   // Fewer model photos fit.
   const fits = await client("/api/studio/jobs", { method: "POST", body: { images: [front], extras: { model: true, modelCount: 0 } } });
   assert.equal(fits.status, 201, JSON.stringify(fits.data));
+});
+
+test("a pre-order from a supplier's photo: a draft marked pre-order, 'Coming soon' on the website, on sale once its stock is received", async () => {
+  const photo = await upload(baseUrl, api);
+  const started = await api("/api/studio/jobs", { method: "POST", body: { images: [photo], notes: "knit co-ord", preorder: true, extras: { model: false } } });
+  assert.equal(started.status, 201, JSON.stringify(started.data));
+  assert.equal(started.data.job.preorder, true);
+  await drain(app.handlers, { now });
+  const { job } = (await api(`/api/studio/jobs/${started.data.job._id}`)).data;
+  // The writer is told the piece is not in the shop yet.
+  const copyCall = behaviour.calls.find((call) => call.copy);
+  assert.match(copyCall.context.notes, /^knit co-ord\n.*Pre-order: the piece is not in the shop yet/);
+
+  const white = job.outputs.find((output) => output.kind === "white");
+  const applied = await api(`/api/studio/jobs/${job._id}/apply`, {
+    method: "POST",
+    body: { newStyle: { code: "CRD-007", sizes: ["S", "M"], price: 2499 }, images: [white.url], name: "Braided knit co-ord", category: "co-ords", instagramCaption: "Burgundy knit co-ord.", hashtags: ["TheHanger"] },
+  });
+  assert.equal(applied.status, 200, JSON.stringify(applied.data));
+  let style = await Style.findOne({ code: "CRD-007" });
+  assert.equal(style.preorder, true);
+  assert.equal(style.status, "draft");
+  assert.equal(style.social.instagramCaption, "Burgundy knit co-ord.\n\nComing soon - DM to reserve yours.");
+
+  // Live on the website with no stock: "coming soon", nothing to buy.
+  await Location.create({ tenantId: config.TENANT_ID, code: "HST1", name: "MG Road Store", kind: "store", address: "Indore", pincode: "452001", invoicePrefix: "HST1" });
+  await Settings.updateOne({ tenantId: config.TENANT_ID }, { $set: { onlineLocationCode: "HST1" } });
+  assert.equal((await api(`/api/styles/${style._id}`, { method: "PATCH", body: { status: "live" } })).status, 200);
+  let shown = (await api("/api/shop/styles/crd-007")).data.style;
+  assert.equal(shown.preorder, true);
+  assert.equal(shown.inStock, false);
+
+  // The pieces arrive: the pre-order ends and the style is on sale.
+  assert.equal((await api("/api/stock/receive", { method: "POST", body: { location: "HST1", items: [{ skuCode: "CRD-007-M", qty: 2 }] } })).status, 200);
+  style = await Style.findOne({ code: "CRD-007" });
+  assert.equal(style.preorder, false);
+  shown = (await api("/api/shop/styles/crd-007")).data.style;
+  assert.equal(shown.preorder, false);
+  assert.equal(shown.inStock, true);
 });

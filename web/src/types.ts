@@ -39,6 +39,8 @@ export interface Style {
   supplierId: string | null;
   supplierStyleRef: string;
   status: "draft" | "live" | "archived";
+  /** Shown from the supplier's photo before the pieces arrive; ends when stock is received. */
+  preorder?: boolean;
   outfitPart?: "" | "dress" | "top" | "bottom" | "layer" | "other";
   sizing?: "true" | "runs_small" | "runs_large";
   pairsWith?: string[];
@@ -330,6 +332,7 @@ export interface StudioJob {
   outputs: { kind: StudioKind; key?: string; label?: string; source?: number; engine?: string; costUsd?: number; status: PartStatus; url: string; generated: boolean; error: string }[];
   copyStatus: PartStatus;
   copyCostUsd?: number;
+  preorder?: boolean;
   copyError: string;
   copy: StudioCopy | null;
   appliedTo: string | null;
