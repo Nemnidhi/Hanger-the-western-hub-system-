@@ -4,9 +4,9 @@ import { z } from "zod";
 import { requireAuth, requirePermission } from "../auth/middleware.js";
 import { can } from "../auth/permissions.js";
 import { audit } from "../audit.js";
-import { StudioJob } from "../models/index.js";
+import { StudioJob, getSettings } from "../models/index.js";
 import { httpError, parseBody, route } from "./validate.js";
-import { applyStudioJob, retryStudioJob, startStudioJob, studioReadiness } from "../studio/studio.js";
+import { applyStudioJob, retryStudioJob, startStudioJob, studioStatus } from "../studio/studio.js";
 import { CATEGORIES } from "../studio/copywriter.js";
 
 // The photo studio for the staff app: start a job from uploaded photos, follow it, try failed parts
@@ -27,12 +27,12 @@ export function createStudioRouter({ config, services }) {
   }
 
   router.get("/api/studio/status", requireAuth(), requirePermission("catalog:read"), route(async (req, res) => {
-    res.json(studioReadiness(services));
+    res.json(await studioStatus({ tenantId, config, services }));
   }));
 
   router.get("/api/studio/jobs", requireAuth(), requirePermission("catalog:read"), route(async (req, res) => {
     const jobs = await StudioJob.find({ tenantId }).sort({ createdAt: -1 }).limit(40);
-    res.json({ jobs: jobs.map((job) => job.toJSON()), ready: studioReadiness(services) });
+    res.json({ jobs: jobs.map((job) => job.toJSON()), ready: await studioStatus({ tenantId, config, services }) });
   }));
 
   router.get("/api/studio/jobs/:jobId", requireAuth(), requirePermission("catalog:read"), route(async (req, res) => {
@@ -45,12 +45,17 @@ export function createStudioRouter({ config, services }) {
         images: z.array(z.string().max(500)).min(1).max(4),
         notes: z.string().trim().max(600).default(""),
         styleId: id.optional(),
-        // images: the front first, then the back. modelCount: how many AI model shots (1-6).
-        extras: z.object({ model: z.boolean().default(false), modelCount: z.number().int().min(1).max(6).default(1), ghost: z.boolean().default(false) }).default({ model: false, modelCount: 1, ghost: false }),
+        // images: the front first, then the back. modelCount: how many AI model shots (0-6); modelEngine:
+        // who makes them ("compare": one Gemini and one Photoroom shot, to choose between them).
+        extras: z
+          .object({ model: z.boolean().default(false), modelCount: z.number().int().min(0).max(6).default(1), modelEngine: z.enum(["gemini", "photoroom", "compare"]).optional(), ghost: z.boolean().default(false) })
+          .default({ model: false, modelCount: 1, ghost: false }),
       }),
       req,
     );
-    const job = await startStudioJob({ tenantId, config, services, sources: body.images, notes: body.notes, extras: body.extras, styleId: body.styleId || null, by: req.user?.name || "" });
+    const settings = await getSettings(tenantId);
+    const extras = { ...body.extras, modelEngine: body.extras.modelEngine || settings.studio?.modelEngine || "gemini" };
+    const job = await startStudioJob({ tenantId, config, services, sources: body.images, notes: body.notes, extras, styleId: body.styleId || null, by: req.user?.name || "" });
     await audit({ req, action: "studio.start", meta: { studioJobId: job._id, photos: body.images.length, extras: body.extras } });
     res.status(201).json({ job: job.toJSON() });
   }));

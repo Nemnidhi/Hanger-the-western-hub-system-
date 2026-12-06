@@ -10,7 +10,7 @@ import type { Style, StudioCopy, StudioJob, StudioKind, StudioReady } from "../t
 // apply it to a style.
 
 const KIND_LABEL: Record<StudioKind, string> = { white: "Clean white", studio: "Brand backdrop", model: "On a model (AI)", ghost: "Ghost mannequin (AI)" };
-const DEFAULT_EXTRAS = { model: true, modelCount: 4, ghost: false };
+const DEFAULT_EXTRAS = { model: true, modelCount: 2, ghost: false };
 const CATEGORIES = ["dresses", "tops", "shirts", "t-shirts", "trousers", "jeans", "skirts", "shorts", "co-ords", "jumpsuits", "jackets", "cardigans", "shrugs", "other"];
 const ago = (iso: string) => {
   const minutes = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
@@ -50,13 +50,13 @@ export function Studio({ me }: { me: Me }) {
         <span className="muted small-text">A plain photo in; shop photos and the write-up out.</span>
       </div>
       <Notice>{list.error}</Notice>
-      {ready && !ready.images && <Notice tone="warn">Photos are not connected: the shop's photo service (Photoroom) needs its API key on the server. Write-ups still work.</Notice>}
+      {ready && !ready.images && !ready.cutout && !ready.gemini && <Notice tone="warn">Photos are not connected: the photo services (Photoroom, Gemini) need their API keys on the server. Write-ups still work.</Notice>}
       {ready && !ready.copy && <Notice tone="warn">Write-ups are not connected: Claude needs the brand's Anthropic API key on the server. Photos still work.</Notice>}
       {(ready?.images === "stand-in" || ready?.copy === "stand-in") && <Notice tone="warn">Demo mode: a stand-in returns the photo unchanged and a template write-up. Connect Photoroom and Claude for the real thing.</Notice>}
 
       <div className="studio-grid">
         <div className="studio-side">
-          {canWrite && <NewPiece styles={styles.data?.styles || []} onStarted={(job) => (list.reload(), choose(job._id))} />}
+          {canWrite && <NewPiece styles={styles.data?.styles || []} ready={ready} onStarted={(job) => (list.reload(), choose(job._id))} />}
           <section className="card">
             <h2>Recent</h2>
             {jobs.length === 0 && <p className="muted small-text">Nothing yet. Start with a photo of a piece.</p>}
@@ -81,18 +81,68 @@ export function Studio({ me }: { me: Me }) {
           </section>
         </div>
         <div className="studio-main">
-          {open ? <JobView key={open._id} job={open} styles={styles.data?.styles || []} canWrite={canWrite} canEditStyles={canEditStyles} onChanged={list.reload} /> : <div className="empty-card card muted">Upload a photo, or open a piece on the left.</div>}
+          {open ? <JobView key={open._id} job={open} usdInr={ready?.usdInr || 88} styles={styles.data?.styles || []} canWrite={canWrite} canEditStyles={canEditStyles} onChanged={list.reload} /> : <div className="empty-card card muted">Upload a photo, or open a piece on the left.</div>}
         </div>
       </div>
     </div>
   );
 }
 
-function NewPiece({ styles, onStarted }: { styles: Style[]; onStarted: (job: StudioJob) => void }) {
+/** Rupees per AI model photo by `engine`, with the services connected now. */
+function shotPrice(ready: StudioReady | undefined, engine: Engine) {
+  const prices = ready?.prices;
+  if (!prices) return 0;
+  if (engine === "photoroom") return prices.photoroom ?? 0;
+  if (engine === "compare") return (prices.gemini ?? 0) + (prices.photoroom ?? 0);
+  return prices.gemini ?? prices.photoroom ?? 0;
+}
+
+/** What a piece should cost in the studio, in rupees: one cut-out per photo, the model photos, the write-up. */
+export function studioEstimate(ready: StudioReady | undefined, { photos, shots, engine }: { photos: number; shots: number; engine: Engine }) {
+  const prices = ready?.prices;
+  if (!prices) return 0;
+  const basics = Math.max(1, Math.min(2, photos)) * (ready?.cutout ? prices.cutout : prices.photoroom ?? 0) + (ready?.cutout ? 0 : prices.photoroom ?? 0) + prices.copy;
+  const models = engine === "compare" ? shotPrice(ready, "compare") : shots * shotPrice(ready, engine);
+  return basics + models;
+}
+
+/**
+ * Model photos for a piece from what it can sell for: about a quarter of one percent of price x pieces
+ * goes on photos (Rs 799 x 2: none; Rs 1,499 x 4: two; Rs 2,499 x 8: four).
+ */
+export function suggestShots(ready: StudioReady | undefined, { price, pieces, photos, engine }: { price: number; pieces: number; photos: number; engine: Engine }) {
+  const each = shotPrice(ready, engine === "compare" ? "gemini" : engine);
+  if (!price || !pieces || !each) return null;
+  const budget = price * pieces * 0.0025 - studioEstimate(ready, { photos, shots: 0, engine: "gemini" });
+  return Math.max(0, Math.min(4, Math.floor(budget / each)));
+}
+
+type Engine = "gemini" | "photoroom" | "compare";
+const rs = (value: number) => `Rs ${value < 10 ? value.toFixed(1) : Math.round(value).toLocaleString("en-IN")}`;
+
+function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: StudioReady | undefined; onStarted: (job: StudioJob) => void }) {
   const [photos, setPhotos] = useState<string[]>([]);
   const [notes, setNotes] = useState("");
   const [styleId, setStyleId] = useState("");
   const [extras, setExtras] = useState(DEFAULT_EXTRAS);
+  const [price, setPrice] = useState("");
+  const [pieces, setPieces] = useState("");
+  const [engine, setEngine] = useState<Engine | "">("");
+  const chosenEngine: Engine = engine || ready?.modelEngine || (ready?.gemini ? "gemini" : "photoroom");
+  const shots = extras.model ? extras.modelCount : 0;
+  const suggested = suggestShots(ready, { price: Number(price) || 0, pieces: Number(pieces) || 0, photos: photos.length, engine: chosenEngine });
+  const estimate = studioEstimate(ready, { photos: photos.length || 1, shots, engine: chosenEngine });
+  const limit = ready?.monthlyLimit || 0;
+  const spent = ready?.spentThisMonth || 0;
+  const pickStyle = (id: string) => {
+    setStyleId(id);
+    const style = styles.find((item) => item._id === id);
+    if (style) {
+      setPrice(String(style.pricePaise / 100));
+      const onHand = style.sizes.reduce((sum, size) => sum + size.stock.reduce((total, row) => total + row.onHand, 0), 0);
+      if (onHand) setPieces(String(onHand));
+    }
+  };
   const [uploading, setUploading] = useState(false);
   const { busy, error, run, setError } = useRun();
   const input = useRef<HTMLInputElement>(null);
@@ -115,11 +165,14 @@ function NewPiece({ styles, onStarted }: { styles: Style[]; onStarted: (job: Stu
 
   const start = () =>
     run(async () => {
-      const { job } = await api<{ job: StudioJob }>("/api/studio/jobs", { method: "POST", body: { images: photos, notes: notes.trim(), extras, ...(styleId ? { styleId } : {}) } });
+      const body = { images: photos, notes: notes.trim(), extras: { model: shots > 0 || chosenEngine === "compare", modelCount: shots, modelEngine: chosenEngine, ghost: extras.ghost }, ...(styleId ? { styleId } : {}) };
+      const { job } = await api<{ job: StudioJob }>("/api/studio/jobs", { method: "POST", body });
       setPhotos([]);
       setNotes("");
       setStyleId("");
       setExtras(DEFAULT_EXTRAS);
+      setPrice("");
+      setPieces("");
       onStarted(job);
     });
 
@@ -150,7 +203,7 @@ function NewPiece({ styles, onStarted }: { styles: Style[]; onStarted: (job: Stu
       </div>
       <div className="field">
         <label htmlFor="studio-style">For a style already in the catalogue (optional)</label>
-        <select id="studio-style" className="input" value={styleId} onChange={(event) => setStyleId(event.target.value)}>
+        <select id="studio-style" className="input" value={styleId} onChange={(event) => pickStyle(event.target.value)}>
           <option value="">New piece</option>
           {styles.map((style) => (
             <option key={style._id} value={style._id}>
@@ -160,18 +213,41 @@ function NewPiece({ styles, onStarted }: { styles: Style[]; onStarted: (job: Stu
         </select>
       </div>
       <div className="row wrap">
-        <label className="check">
-          <input type="checkbox" checked={extras.model} onChange={(event) => setExtras({ ...extras, model: event.target.checked })} /> On a model (AI):
-        </label>
-        <select className="input auto" value={extras.modelCount} disabled={!extras.model} onChange={(event) => setExtras({ ...extras, modelCount: Number(event.target.value) })} aria-label="How many model photos">
-          {[1, 2, 3, 4, 5, 6].map((count) => (
+        <div className="field">
+          <label htmlFor="studio-price">Price, Rs</label>
+          <input id="studio-price" className="input" inputMode="numeric" value={price} onChange={(event) => setPrice(event.target.value.replace(/[^\d.]/g, ""))} placeholder="1499" />
+        </div>
+        <div className="field">
+          <label htmlFor="studio-pieces">Pieces</label>
+          <input id="studio-pieces" className="input" inputMode="numeric" value={pieces} onChange={(event) => setPieces(event.target.value.replace(/\D/g, ""))} placeholder="4" />
+        </div>
+      </div>
+      <div className="row wrap">
+        <label htmlFor="studio-shots">Model photos (AI)</label>
+        <select id="studio-shots" className="input auto" value={shots} onChange={(event) => setExtras({ ...extras, model: Number(event.target.value) > 0, modelCount: Number(event.target.value) })} disabled={chosenEngine === "compare"}>
+          {[0, 1, 2, 3, 4, 5, 6].map((count) => (
             <option key={count} value={count}>
-              {count} photo{count > 1 ? "s" : ""}
+              {count === 0 ? "None" : `${count} photo${count > 1 ? "s" : ""}`}
             </option>
           ))}
         </select>
+        <select className="input auto" value={chosenEngine} onChange={(event) => setEngine(event.target.value as Engine)} aria-label="Who makes the model photos">
+          {ready?.prices?.gemini != null && <option value="gemini">by Gemini ({rs(ready.prices.gemini)} each)</option>}
+          {ready?.prices?.photoroom != null && <option value="photoroom">by Photoroom ({rs(ready.prices.photoroom)} each)</option>}
+          {ready?.prices?.gemini != null && ready?.prices?.photoroom != null && <option value="compare">Compare: 1 of each</option>}
+        </select>
+        {suggested !== null && suggested !== shots && chosenEngine !== "compare" && (
+          <button type="button" className="btn small" onClick={() => setExtras({ ...extras, model: suggested > 0, modelCount: suggested })}>
+            Use suggested: {suggested}
+          </button>
+        )}
       </div>
-      {extras.model && extras.modelCount > 1 && <p className="muted small-text">Each in a different pose; with a back photo, the last one shows the back.</p>}
+      <p className="muted small-text">
+        {suggested !== null ? `Suggested for ${rs(Number(price))} x ${pieces}: ${suggested} model photo${suggested === 1 ? "" : "s"}. ` : "Type the price and pieces for a suggestion. "}
+        {shots > 1 && chosenEngine !== "compare" ? "Each in a different pose; with a back photo, the last shows the back. " : ""}
+        This piece: about <strong>{rs(estimate)}</strong>.{" "}
+        {limit > 0 ? `This month: ${rs(spent)} of ${rs(limit)}.` : `This month so far: ${rs(spent)}.`}
+      </p>
       <label className="check">
         <input type="checkbox" checked={extras.ghost} onChange={(event) => setExtras({ ...extras, ghost: event.target.checked })} /> Also as a ghost mannequin (AI)
       </label>
@@ -221,7 +297,7 @@ function draftFrom(copy: StudioCopy | null, style?: Style): Draft {
   };
 }
 
-function JobView({ job, styles, canWrite, canEditStyles, onChanged }: { job: StudioJob; styles: Style[]; canWrite: boolean; canEditStyles: boolean; onChanged: () => void }) {
+function JobView({ job, styles, canWrite, canEditStyles, onChanged, usdInr }: { job: StudioJob; styles: Style[]; canWrite: boolean; canEditStyles: boolean; onChanged: () => void; usdInr: number }) {
   const linked = styles.find((style) => style._id === job.styleId);
   const [draft, setDraft] = useState<Draft>(() => draftFrom(job.copy, linked));
   const [seenCopy, setSeenCopy] = useState(Boolean(job.copy));
@@ -296,6 +372,7 @@ function JobView({ job, styles, canWrite, canEditStyles, onChanged }: { job: Stu
       onChanged();
     });
 
+  const jobCost = job.outputs.reduce((sum, output) => sum + (output.costUsd || 0), 0) + (job.copyCostUsd || 0);
   const photos = [
     ...job.sources.map((url, index) => ({ key: url, url, label: index === 0 ? "Your photo" : `Your photo ${index + 1}`, status: "done" as const, generated: false, error: "" })),
     ...job.outputs.map((output) => ({ key: output.key || output.kind, url: output.url, label: output.label || KIND_LABEL[output.kind], status: output.status, generated: output.generated, error: output.error })),
@@ -306,7 +383,7 @@ function JobView({ job, styles, canWrite, canEditStyles, onChanged }: { job: Stu
       <section className="card">
         <div className="detail-head">
           <h2>Photos</h2>
-          <span className="muted small-text">Tick the ones to use, in order: the first ticked is the main photo.</span>
+          <span className="muted small-text">Tick the ones to use, in order: the first ticked is the main photo.{jobCost > 0 ? ` Cost so far: ${rs(jobCost * usdInr)}.` : ""}</span>
           {canWrite && canRetry && job.status === "ready" && (
             <button className="btn small" onClick={retry} disabled={busy}>
               Try failed parts again

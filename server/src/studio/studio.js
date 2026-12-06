@@ -6,6 +6,7 @@ import { enqueue, RetryableError } from "../jobs/queue.js";
 import { withTransaction } from "../db.js";
 import { createStyle, updateStyle } from "../commerce/catalog.js";
 import { GENERATED_KINDS, MODEL_POSES } from "./photoroom.js";
+import { composeOnColour } from "./compose.js";
 
 // The photo studio's work: a studio job per piece, one queue job per photo kind and one for the
 // write-up (so a slow AI model shot never holds up the clean photo), and "apply" to put the chosen
@@ -42,11 +43,89 @@ async function readSource(config, url) {
   return { buffer, mediaType: media.mediaType, name: media.name };
 }
 
-/** What the studio can do right now, for the staff screen. */
-export function studioReadiness(services) {
+// ---- Which service makes each photo, and what it costs ---------------------------------------------
+// white / studio: the cut-out (Photoroom's cheap Remove Background) composed on our server; else a
+//   Photoroom edit (or the development stand-in).
+// model: Gemini (the default, about a third of Photoroom's price) or a Photoroom edit, per job.
+// ghost: a Photoroom edit.
+
+/** How a photo will be made with the services connected now: "cutout", "gemini", "edit" or null. */
+export function routeFor(output, services) {
+  if ((output.kind === "white" || output.kind === "studio") && services.studioCutout) return "cutout";
+  if (output.kind === "model" && output.engine !== "photoroom" && services.studioGemini) return "gemini";
+  if (output.kind === "model" && output.engine === "gemini" && !services.studioImages) return null;
+  return services.studioImages ? "edit" : null;
+}
+
+/** What one photo by `route` costs, in US dollars (the edit stand-in is free). */
+export function priceUsd(route, config, services) {
+  if (route === "cutout") return config.STUDIO_PRICE_CUTOUT_USD;
+  if (route === "gemini") return config.STUDIO_PRICE_GEMINI_USD;
+  if (route === "edit") return services.studioImages?.name === "photoroom" ? config.STUDIO_PRICE_PHOTOROOM_EDIT_USD : 0;
+  return 0;
+}
+
+// Claude's price per million tokens (input, output) for the write-up's cost.
+const COPY_PRICES = { "claude-opus-5-5": [4, 20], "claude-sonnet-5-5": [2, 10], "claude-haiku-5-5": [0.1, 0.5] };
+const COPY_ESTIMATE_USD = 0.03;
+
+export function copyCostUsd(usage, model) {
+  if (!usage) return 0;
+  const [input, output] = COPY_PRICES[model] || COPY_PRICES["claude-opus-5-5"];
+  return ((usage.input || 0) * input + (usage.output || 0) * output) / 1e6;
+}
+
+/** What a planned job should cost, in US dollars: one cut-out per photo used, each AI photo, the write-up. */
+export function estimateUsd(plan, { config, services, copy = true }) {
+  const cutSources = new Set();
+  let total = 0;
+  for (const output of plan) {
+    const route = routeFor(output, services);
+    if (route === "cutout") cutSources.add(output.source);
+    else total += priceUsd(route, config, services);
+  }
+  total += cutSources.size * priceUsd("cutout", config, services);
+  if (copy && services.copywriter?.name !== "stand-in" && services.copywriter) total += COPY_ESTIMATE_USD;
+  return total;
+}
+
+const inr = (usd, config) => Math.round(usd * config.USD_INR * 100) / 100;
+
+/** The first moment of this calendar month in India. */
+function monthStart(now = new Date()) {
+  const ist = new Date(now.getTime() + 330 * 60_000);
+  return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), 1) - 330 * 60_000);
+}
+
+/** What the studio has spent this month, in US dollars. */
+export async function studioSpendUsd({ tenantId, now = new Date() }) {
+  const [row] = await StudioJob.aggregate([
+    { $match: { tenantId, createdAt: { $gte: monthStart(now) } } },
+    { $project: { cost: { $add: [{ $ifNull: ["$copyCostUsd", 0] }, { $sum: { $map: { input: "$outputs", as: "o", in: { $ifNull: ["$$o.costUsd", 0] } } } }] } } },
+    { $group: { _id: null, total: { $sum: "$cost" } } },
+  ]);
+  return row?.total || 0;
+}
+
+/** What the studio can do right now, its prices in rupees and this month's spend, for the staff screen. */
+export async function studioStatus({ tenantId, config, services }) {
+  const settings = await getSettings(tenantId);
   return {
     images: services.studioImages ? services.studioImages.name : null,
+    cutout: services.studioCutout ? services.studioCutout.name : null,
+    gemini: services.studioGemini ? services.studioGemini.name : null,
     copy: services.copywriter ? services.copywriter.name : null,
+    // Rupees per photo by each route, for the cost shown before a job starts.
+    prices: {
+      cutout: inr(config.STUDIO_PRICE_CUTOUT_USD, config),
+      gemini: services.studioGemini ? inr(config.STUDIO_PRICE_GEMINI_USD, config) : null,
+      photoroom: services.studioImages?.name === "photoroom" ? inr(config.STUDIO_PRICE_PHOTOROOM_EDIT_USD, config) : services.studioImages ? 0 : null,
+      copy: services.copywriter && services.copywriter.name !== "stand-in" ? inr(COPY_ESTIMATE_USD, config) : 0,
+    },
+    spentThisMonth: inr(await studioSpendUsd({ tenantId }), config),
+    monthlyLimit: settings.studio?.monthlyLimit || 0,
+    modelEngine: settings.studio?.modelEngine || "gemini",
+    usdInr: config.USD_INR,
   };
 }
 
@@ -54,45 +133,63 @@ const keyOf = (output) => output.key || output.kind;
 
 /**
  * The photos a job makes. The first upload is the front, the second (if any) the back: a clean white
- * photo of each, the brand backdrop from the front, then the AI shots asked for. Several model shots
- * are made from the front, and the last one from the back when there is a back photo.
+ * photo of each, the brand backdrop from the front, then the AI model shots asked for (0-6), each in a
+ * different pose, the last from the back when there is a back photo. modelEngine "compare" makes one
+ * Gemini and one Photoroom shot of the same pose, to choose between them.
  */
 export function studioPlan({ sources = 1, extras = {} }) {
   const back = sources > 1;
   const plan = [{ kind: "white", key: "white", source: 0, label: back ? "Clean white, front" : "Clean white" }];
   if (back) plan.push({ kind: "white", key: "white-back", source: 1, label: "Clean white, back" });
   plan.push({ kind: "studio", key: "studio", source: 0, label: "Brand backdrop" });
-  const models = extras.model ? Math.min(6, Math.max(1, Number(extras.modelCount) || 1)) : 0;
-  for (let index = 1; index <= models; index += 1) {
-    const fromBack = back && models > 1 && index === models;
-    const pose = fromBack ? "back" : MODEL_POSES[(index - 1) % MODEL_POSES.length];
-    plan.push({ kind: "model", key: models === 1 ? "model" : `model-${index}`, source: fromBack ? 1 : 0, pose, label: models === 1 ? "On a model (AI)" : `On a model (AI) ${index}${fromBack ? ", back" : ""}` });
+  const engine = ["gemini", "photoroom", "compare"].includes(extras.modelEngine) ? extras.modelEngine : "gemini";
+  if (extras.model && engine === "compare") {
+    plan.push({ kind: "model", key: "model-gemini", source: 0, pose: "standing", engine: "gemini", label: "On a model: Gemini" });
+    plan.push({ kind: "model", key: "model-photoroom", source: 0, pose: "standing", engine: "photoroom", label: "On a model: Photoroom" });
+  } else {
+    const models = extras.model ? Math.min(6, Math.max(0, Number(extras.modelCount ?? 1))) : 0;
+    for (let index = 1; index <= models; index += 1) {
+      const fromBack = back && models > 1 && index === models;
+      const pose = fromBack ? "back" : MODEL_POSES[(index - 1) % MODEL_POSES.length];
+      plan.push({ kind: "model", key: models === 1 ? "model" : `model-${index}`, source: fromBack ? 1 : 0, pose, engine, label: models === 1 ? "On a model (AI)" : `On a model (AI) ${index}${fromBack ? ", back" : ""}` });
+    }
   }
-  if (extras.ghost) plan.push({ kind: "ghost", key: "ghost", source: 0, label: "Ghost mannequin (AI)" });
+  if (extras.ghost) plan.push({ kind: "ghost", key: "ghost", source: 0, engine: "photoroom", label: "Ghost mannequin (AI)" });
   return plan;
 }
 
 /** Starts a studio job: the photos staff uploaded, their notes, and which extra AI shots they want. */
-export async function startStudioJob({ tenantId, config, services, sources, notes = "", extras = {}, styleId = null, by = "" }) {
+export async function startStudioJob({ tenantId, config, services, sources, notes = "", extras = {}, styleId = null, by = "", now = new Date() }) {
   for (const url of sources) {
     const media = mediaFile(config, url);
     if (!media || !(await stat(media.file).catch(() => null))) throw fail(400, "Upload the photos here first (they must be the shop's own uploads).", "BAD_SOURCE");
   }
   if (styleId && !(await Style.exists({ _id: styleId, tenantId }))) throw fail(404, "Style not found", "NOT_FOUND");
   const plan = studioPlan({ sources: sources.length, extras });
-  const imagesReady = Boolean(services.studioImages);
   const copyReady = Boolean(services.copywriter);
+  // The monthly limit: a job that would take the month past it is refused before anything is paid for.
+  const limit = (await getSettings(tenantId)).studio?.monthlyLimit || 0;
+  if (limit > 0) {
+    const spent = inr(await studioSpendUsd({ tenantId, now }), config);
+    const cost = inr(estimateUsd(plan, { config, services, copy: copyReady }), config);
+    if (spent + cost > limit) {
+      throw fail(409, `This month's photo studio limit of Rs ${limit.toLocaleString("en-IN")} would be passed (Rs ${Math.round(spent).toLocaleString("en-IN")} spent, this piece about Rs ${Math.ceil(cost)}). Make fewer model photos, or raise the limit in Settings.`, "STUDIO_LIMIT");
+    }
+  }
   return withTransaction(async (session) => {
     const [job] = await StudioJob.create(
       [{
         tenantId, sources, notes, styleId, createdBy: by,
-        outputs: plan.map((shot) => ({ ...shot, generated: GENERATED_KINDS.has(shot.kind), status: imagesReady ? "queued" : "skipped", error: imagesReady ? "" : "Photo service not connected" })),
+        outputs: plan.map((shot) => {
+          const ready = Boolean(routeFor(shot, services));
+          return { ...shot, generated: GENERATED_KINDS.has(shot.kind), status: ready ? "queued" : "skipped", error: ready ? "" : "Photo service not connected" };
+        }),
         copyStatus: copyReady ? "queued" : "skipped",
         copyError: copyReady ? "" : "Write-ups not connected",
       }],
       { session },
     );
-    if (imagesReady) for (const shot of plan) await enqueue("studio.image", { jobId: String(job._id), kind: shot.kind, key: shot.key }, { maxAttempts: MAX_ATTEMPTS, session });
+    for (const shot of plan) if (routeFor(shot, services)) await enqueue("studio.image", { jobId: String(job._id), kind: shot.kind, key: shot.key }, { maxAttempts: MAX_ATTEMPTS, session });
     if (copyReady) await enqueue("studio.copy", { jobId: String(job._id) }, { maxAttempts: MAX_ATTEMPTS, session });
     return job;
   });
@@ -100,7 +197,7 @@ export async function startStudioJob({ tenantId, config, services, sources, note
 
 /** Queues again the parts that failed (or were skipped because a service was not connected then). */
 export async function retryStudioJob({ tenantId, services, job }) {
-  const again = job.outputs.filter((output) => output.status === "failed" || (output.status === "skipped" && services.studioImages));
+  const again = job.outputs.filter((output) => (output.status === "failed" || output.status === "skipped") && routeFor(output, services));
   const keys = again.map(keyOf);
   const copyAgain = job.copyStatus === "failed" || (job.copyStatus === "skipped" && services.copywriter);
   if (!keys.length && !copyAgain) throw fail(409, "Nothing to try again", "NOTHING_TO_RETRY");
@@ -126,23 +223,57 @@ async function recordFailure({ tenantId, jobId, index = -1, error, attempt }) {
 
 export function createStudioHandlers({ config, services }) {
   const tenantId = config.TENANT_ID;
-  const { studioImages, copywriter } = services;
+  const { studioImages, studioCutout, studioGemini, copywriter } = services;
+  // One cut-out per uploaded photo, kept beside the uploads: the white and backdrop photos share it, so
+  // it is paid for once. The promise map stops two parts of a job paying for it at the same moment.
+  const cutting = new Map();
+  async function cutoutFor(job, sourceIndex, source) {
+    const name = `studio-${job._id}-cut-${sourceIndex}.png`;
+    const file = path.join(path.resolve(config.UPLOAD_DIR), name);
+    const kept = await readFile(file).catch(() => null);
+    if (kept) return { buffer: kept, paid: false };
+    const key = `${job._id}:${sourceIndex}`;
+    if (!cutting.has(key)) {
+      cutting.set(key, (async () => {
+        const { buffer } = await studioCutout.cutout({ image: source });
+        await mkdir(path.dirname(file), { recursive: true });
+        await writeFile(file, buffer);
+        return buffer;
+      })().finally(() => setTimeout(() => cutting.delete(key), 60_000)));
+      return { buffer: await cutting.get(key), paid: true };
+    }
+    return { buffer: await cutting.get(key), paid: false };
+  }
   return {
     async "studio.image"({ jobId, kind, key = kind }, { job: queued } = {}) {
       const job = await StudioJob.findOne({ _id: jobId, tenantId });
       const index = job ? job.outputs.findIndex((row) => keyOf(row) === key) : -1;
       const output = index >= 0 ? job.outputs[index] : null;
-      if (!output || output.status === "done" || !studioImages) return;
+      const route = output ? routeFor(output, services) : null;
+      if (!output || output.status === "done" || !route) return;
       try {
         const settings = await getSettings(tenantId);
         const source = await readSource(config, job.sources[output.source] || job.sources[0]);
-        const made = await studioImages.render({ image: source, kind: output.kind, backdrop: settings.studio?.backdrop, pose: output.pose || "standing" });
+        let made;
+        let costUsd = priceUsd(route, config, services);
+        if (route === "cutout") {
+          const cut = await cutoutFor(job, output.source, source);
+          if (!cut.paid) costUsd = 0;
+          const colour = output.kind === "white" ? "FFFFFF" : settings.studio?.backdrop || "F4ECE6";
+          made = { buffer: await composeOnColour(cut.buffer, { kind: output.kind, colour }), mediaType: "image/jpeg" };
+        } else if (route === "gemini") {
+          const images = [await readSource(config, job.sources[0])];
+          if (job.sources[1]) images.push(await readSource(config, job.sources[1]));
+          made = await studioGemini.model({ images, pose: output.pose || "standing", notes: job.notes, look: settings.studio?.modelLook || "" });
+        } else {
+          made = await studioImages.render({ image: source, kind: output.kind, backdrop: settings.studio?.backdrop, pose: output.pose || "standing" });
+        }
         const ext = made.mediaType === "image/jpeg" ? "jpg" : made.mediaType === "image/webp" ? "webp" : "png";
         const name = `studio-${jobId}-${key}.${ext}`;
         const dir = path.resolve(config.UPLOAD_DIR);
         await mkdir(dir, { recursive: true });
         await writeFile(path.join(dir, name), made.buffer);
-        await StudioJob.updateOne({ _id: jobId, tenantId }, { $set: { [`outputs.${index}.status`]: "done", [`outputs.${index}.url`]: `${mediaBase(config)}/media/${name}`, [`outputs.${index}.error`]: "" } });
+        await StudioJob.updateOne({ _id: jobId, tenantId }, { $set: { [`outputs.${index}.status`]: "done", [`outputs.${index}.url`]: `${mediaBase(config)}/media/${name}`, [`outputs.${index}.error`]: "", [`outputs.${index}.costUsd`]: costUsd } });
       } catch (error) {
         await recordFailure({ tenantId, jobId, index, error, attempt: queued?.attempts ?? MAX_ATTEMPTS });
         if (error instanceof RetryableError) throw error;
@@ -162,11 +293,11 @@ export function createStudioHandlers({ config, services }) {
         if (!images.length) throw Object.assign(new Error("The photos are over 5 MB; upload them again from the studio screen (it shrinks them)"), { permanent: true });
         const style = job.styleId ? await Style.findById(job.styleId).lean() : null;
         const sizes = style ? (await Sku.find({ tenantId, styleId: style._id }).lean()).map((sku) => sku.size) : [];
-        const copy = await copywriter.write({
+        const { usage, ...copy } = await copywriter.write({
           images,
           context: { brandName: settings.brandName, city: settings.brand?.city || "", line: settings.brand?.line || "", voice: settings.studio?.voice, hashtags: settings.studio?.hashtags || [], notes: job.notes, styleName: style?.name || "", price: style ? rupees(style.pricePaise) : "", sizes },
         });
-        await StudioJob.updateOne({ _id: jobId, tenantId }, { $set: { copy, copyStatus: "done", copyError: "" } });
+        await StudioJob.updateOne({ _id: jobId, tenantId }, { $set: { copy, copyStatus: "done", copyError: "", copyCostUsd: copyCostUsd(usage, config.STUDIO_COPY_MODEL) } });
       } catch (error) {
         await recordFailure({ tenantId, jobId, error, attempt: queued?.attempts ?? MAX_ATTEMPTS });
         if (error instanceof RetryableError) throw error;

@@ -487,7 +487,14 @@ function BroadcastsForm({ settings, canWrite, onSaved }: { settings: Settings; c
 }
 
 function StudioForm({ settings, canWrite, onSaved }: { settings: Settings; canWrite: boolean; onSaved: () => void }) {
-  const initial = () => ({ backdrop: `#${settings.studio?.backdrop || "F4ECE6"}`, voice: settings.studio?.voice || "", hashtags: (settings.studio?.hashtags || []).map((tag) => `#${tag}`).join(" ") });
+  const initial = () => ({
+    backdrop: `#${settings.studio?.backdrop || "F4ECE6"}`,
+    voice: settings.studio?.voice || "",
+    hashtags: (settings.studio?.hashtags || []).map((tag) => `#${tag}`).join(" "),
+    monthlyLimit: settings.studio?.monthlyLimit ? String(settings.studio.monthlyLimit) : "",
+    modelEngine: settings.studio?.modelEngine || "gemini",
+    modelLook: settings.studio?.modelLook || "",
+  });
   const [form, setForm] = useState(initial);
   useEffect(() => setForm(initial()), [settings]); // eslint-disable-line react-hooks/exhaustive-deps
   const { busy, error, run } = useRun();
@@ -496,14 +503,16 @@ function StudioForm({ settings, canWrite, onSaved }: { settings: Settings; canWr
     run(async () => {
       const hashtags = form.hashtags.split(/[\s,]+/).map((tag) => tag.replace(/^#/, "")).filter(Boolean);
       if (hashtags.length > 10) throw new Error("Keep the shop's own hashtags to 10 or fewer; the write-up adds the rest.");
-      await api("/api/settings", { method: "PATCH", body: { studio: { backdrop: form.backdrop, voice: form.voice.trim(), hashtags } } });
+      const monthlyLimit = Number(form.monthlyLimit || 0);
+      if (!Number.isInteger(monthlyLimit) || monthlyLimit < 0) throw new Error("The monthly limit is whole rupees (blank or 0 for no limit).");
+      await api("/api/settings", { method: "PATCH", body: { studio: { backdrop: form.backdrop, voice: form.voice.trim(), hashtags, monthlyLimit, modelEngine: form.modelEngine, modelLook: form.modelLook.trim() } } });
       setSaved("Saved.");
       onSaved();
     });
   return (
     <form className="card form-card" onSubmit={(event) => (event.preventDefault(), save())}>
       <h2>Photo studio</h2>
-      <p className="muted small-text">Used for every new piece in the photo studio: the colour behind the brand photos, how the write-ups should sound, and hashtags every Instagram caption carries.</p>
+      <p className="muted small-text">Used for every new piece in the photo studio: the colour behind the brand photos, how the write-ups should sound, hashtags every Instagram caption carries, who makes the model photos, and how much the studio may spend a month.</p>
       <fieldset disabled={!canWrite}>
         <div className="form-grid">
           <div className="field">
@@ -516,6 +525,21 @@ function StudioForm({ settings, canWrite, onSaved }: { settings: Settings; canWr
           <div className="field span-2">
             <label htmlFor="studio-tags">Shop hashtags (always added)</label>
             <input id="studio-tags" className="input" value={form.hashtags} onChange={(event) => setForm({ ...form, hashtags: event.target.value })} />
+          </div>
+          <div className="field">
+            <label htmlFor="studio-limit">Monthly limit, Rs (blank: none)</label>
+            <input id="studio-limit" className="input" inputMode="numeric" value={form.monthlyLimit} onChange={(event) => setForm({ ...form, monthlyLimit: event.target.value.replace(/\D/g, "") })} placeholder="3000" />
+          </div>
+          <div className="field">
+            <label htmlFor="studio-engine">Model photos by</label>
+            <select id="studio-engine" className="input" value={form.modelEngine} onChange={(event) => setForm({ ...form, modelEngine: event.target.value as "gemini" | "photoroom" })}>
+              <option value="gemini">Gemini (cheaper)</option>
+              <option value="photoroom">Photoroom</option>
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="studio-look">The model (Gemini)</label>
+            <input id="studio-look" className="input" maxLength={200} value={form.modelLook} onChange={(event) => setForm({ ...form, modelLook: event.target.value })} placeholder="a young Indian woman model" />
           </div>
           <div className="field span-3">
             <label htmlFor="studio-voice">Voice for write-ups</label>

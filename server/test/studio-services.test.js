@@ -1,0 +1,66 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import sharp from "sharp";
+import { geminiFromConfig, modelPrompt } from "../src/studio/gemini.js";
+import { cutoutFromConfig } from "../src/studio/photoroom.js";
+import { composeOnColour } from "../src/studio/compose.js";
+
+const config = {
+  GEMINI_API_KEY: "test-gemini-key-0123456789",
+  GEMINI_API_BASE: "https://gemini.test",
+  GEMINI_IMAGE_MODEL: "gemini-nano-banana-2.1",
+  GEMINI_IMAGE_SIZE: "2K",
+  PHOTOROOM_API_KEY: "test-photoroom-key",
+  PHOTOROOM_SEGMENT_BASE: "https://sdk.photoroom.test",
+};
+
+test("Gemini: the front and back photos and the pose go to the interactions API; the photo comes back from the answer", async () => {
+  const photo = await sharp({ create: { width: 3000, height: 4000, channels: 3, background: "#aa3344" } }).jpeg().toBuffer();
+  const made = Buffer.from("made-photo-bytes-".repeat(20));
+  let sent;
+  const client = geminiFromConfig(config, async (url, options) => {
+    sent = { url, headers: options.headers, body: JSON.parse(options.body) };
+    return { ok: true, status: 200, json: async () => ({ id: "i1", steps: [{ type: "model_output", content: [{ type: "text", text: "Here it is" }, { type: "image", mime_type: "image/jpeg", data: made.toString("base64") }] }] }) };
+  });
+  const result = await client.model({ images: [{ buffer: photo }, { buffer: photo }], pose: "back", notes: "rayon" });
+  assert.equal(sent.url, "https://gemini.test/v1beta/interactions");
+  assert.equal(sent.headers["x-goog-api-key"], config.GEMINI_API_KEY);
+  assert.equal(sent.body.model, "gemini-nano-banana-2.1");
+  assert.deepEqual(sent.body.response_format, { type: "image", aspect_ratio: "4:5", image_size: "2K", mime_type: "image/jpeg" });
+  assert.deepEqual(sent.body.input.map((part) => part.type), ["text", "image", "image"]);
+  assert.match(sent.body.input[0].text, /seen from behind/);
+  assert.match(sent.body.input[0].text, /first photo: the front, second: the back/);
+  const sentPhoto = await sharp(Buffer.from(sent.body.input[1].data, "base64")).metadata();
+  assert.ok(Math.max(sentPhoto.width, sentPhoto.height) <= 1536, "a smaller copy is sent");
+  assert.deepEqual(result.buffer, made);
+  assert.match(modelPrompt({ look: "a woman in her 30s" }), /worn by a woman in her 30s/);
+
+  // A refusal or an empty answer is a clear, final error; a busy service is retried.
+  const empty = geminiFromConfig(config, async () => ({ ok: true, status: 200, json: async () => ({ steps: [] }) }));
+  await assert.rejects(() => empty.model({ images: [{ buffer: photo }] }), /no photo back/);
+  const busy = geminiFromConfig(config, async () => ({ ok: false, status: 503, json: async () => ({ error: { message: "overloaded" } }) }));
+  await assert.rejects(() => busy.model({ images: [{ buffer: photo }] }), (error) => error.constructor.name === "RetryableError");
+});
+
+test("Photoroom cut-out: the basic Remove Background call, and the white and backdrop photos made from it", async () => {
+  const png = await sharp({ create: { width: 300, height: 600, channels: 4, background: { r: 10, g: 120, b: 60, alpha: 1 } } }).png().toBuffer();
+  let sent;
+  const client = cutoutFromConfig(config, async (url, options) => {
+    sent = { url, headers: options.headers, form: options.body };
+    return { ok: true, status: 200, headers: new Headers({ "content-type": "image/png" }), arrayBuffer: async () => png };
+  });
+  const cut = await client.cutout({ image: { buffer: Buffer.from("photo"), mediaType: "image/jpeg", name: "a.jpg" } });
+  assert.equal(sent.url, "https://sdk.photoroom.test/v1/segment");
+  assert.equal(sent.headers["x-api-key"], "test-photoroom-key");
+  assert.deepEqual([sent.form.get("format"), sent.form.get("crop"), sent.form.get("size")], ["png", "true", "hd"]);
+  assert.ok(sent.form.get("image_file"));
+
+  const white = await sharp(await composeOnColour(cut.buffer, { kind: "white" })).raw().toBuffer({ resolveWithObject: true });
+  assert.deepEqual([white.info.width, white.info.height], [1200, 1500]);
+  assert.ok([...white.data.subarray(0, 3)].every((value) => value >= 252), "white around the piece");
+  const backdrop = await sharp(await composeOnColour(cut.buffer, { kind: "studio", colour: "F4ECE6" })).raw().toBuffer({ resolveWithObject: true });
+  assert.deepEqual([backdrop.info.width, backdrop.info.height], [1080, 1350]);
+  assert.ok([...backdrop.data.subarray(0, 3)].every((value, index) => Math.abs(value - [0xf4, 0xec, 0xe6][index]) <= 3), "the brand colour around the piece (JPEG rounds a shade)");
+  const centre = (540 + 675 * 1080) * 3;
+  assert.ok(backdrop.data[centre + 1] > 100 && backdrop.data[centre] < 40, "the piece in the middle");
+});

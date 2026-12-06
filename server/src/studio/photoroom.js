@@ -5,7 +5,8 @@ import { RetryableError } from "../jobs/queue.js";
 //   studio  - the brand's backdrop colour, soft shadow, 4:5 at Instagram's 1080x1350
 //   model   - the piece on an AI model in a studio scene (generated: staff check it matches)
 //   ghost   - ghost mannequin, the piece shown as if worn (generated: staff check it matches)
-// The answer is the image itself.
+// The answer is the image itself. The cheaper route (cutoutFromConfig) cuts the piece out only, and the
+// white and backdrop photos are composed from it on our own server.
 
 export const KIND_LABEL = { white: "Clean white", studio: "Brand backdrop", model: "On a model (AI)", ghost: "Ghost mannequin (AI)" };
 export const GENERATED_KINDS = new Set(["model", "ghost"]);
@@ -29,6 +30,47 @@ export function editFields(kind, { backdrop = "F4ECE6", pose = "standing" } = {}
     default:
       throw new Error(`Unknown studio photo kind "${kind}"`);
   }
+}
+
+/**
+ * The cut-out alone, from Photoroom's Remove Background API (basic plan, about a fifth of an edit):
+ * a transparent PNG of the piece, cropped to its edges. The white and backdrop photos are composed
+ * from it on our own server (compose.js).
+ */
+export function cutoutFromConfig(config, fetchImpl = fetch) {
+  if (!config.PHOTOROOM_API_KEY) return null;
+  const url = `${config.PHOTOROOM_SEGMENT_BASE.replace(/\/$/, "")}/v1/segment`;
+  return {
+    name: "photoroom-cutout",
+    async cutout({ image }) {
+      const form = new FormData();
+      form.append("image_file", new Blob([image.buffer], { type: image.mediaType }), image.name || "photo.jpg");
+      form.append("format", "png");
+      form.append("crop", "true");
+      form.append("size", "hd");
+      let response;
+      try {
+        response = await fetchImpl(url, { method: "POST", headers: { "x-api-key": config.PHOTOROOM_API_KEY }, body: form });
+      } catch (error) {
+        throw new RetryableError(`Photoroom could not be reached (${error.message})`);
+      }
+      const type = response.headers.get("content-type") || "";
+      if (response.ok && type.startsWith("image/")) return { buffer: Buffer.from(await response.arrayBuffer()), mediaType: "image/png" };
+      const text = await response.text().catch(() => "");
+      let detail = text.slice(0, 300);
+      try {
+        const data = JSON.parse(text);
+        if (response.ok && data.base64img) return { buffer: Buffer.from(data.base64img, "base64"), mediaType: "image/png" };
+        detail = data.detail || data.message || detail;
+      } catch {
+        /* not JSON */
+      }
+      if (response.status === 429 || response.status >= 500) throw new RetryableError(`Photoroom is busy (${response.status}); trying again shortly`);
+      if (response.status === 401 || response.status === 403) throw Object.assign(new Error("Photoroom refused the API key. Check PHOTOROOM_API_KEY on the server."), { permanent: true });
+      if (response.status === 402) throw Object.assign(new Error("Photoroom says the account is out of image credits."), { permanent: true });
+      throw Object.assign(new Error(`Photoroom could not cut out this photo: ${detail || response.status}`), { permanent: true });
+    },
+  };
 }
 
 export function photoroomFromConfig(config, fetchImpl = fetch) {

@@ -13,6 +13,7 @@ import { createStyle } from "../src/commerce/catalog.js";
 import { createSession } from "../src/auth/sessions.js";
 import { hashPassword } from "../src/security/password.js";
 import { RetryableError } from "../src/jobs/queue.js";
+import sharp from "sharp";
 import { Settings, Sku, Style, StudioJob, User } from "../src/models/index.js";
 import { apiClient, clearCollections, connectTestDb, listen, testConfig } from "./helpers.js";
 
@@ -220,7 +221,7 @@ test("without the photo and write-up services the studio says so; only the shop'
   const client = apiClient(baseUrl);
   client.setCookie(api.cookie());
   const status = await client("/api/studio/status");
-  assert.deepEqual(status.data, { images: null, copy: null });
+  assert.deepEqual([status.data.images, status.data.cutout, status.data.gemini, status.data.copy], [null, null, null, null]);
   const photo = await upload(baseUrl, client);
   const started = await client("/api/studio/jobs", { method: "POST", body: { images: [photo] } });
   assert.equal(started.data.job.copyStatus, "skipped");
@@ -234,4 +235,59 @@ test("without the photo and write-up services the studio says so; only the shop'
   // The upload itself is still the original photo.
   const media = new URL(photo).pathname.replace("/media/", "");
   assert.deepEqual(await readFile(path.join(path.resolve(config.UPLOAD_DIR), media)), PNG);
+});
+
+test("the cheaper route: one paid cut-out per photo gives the white and backdrop photos, Gemini makes the model shots, costs add up, the monthly limit holds", async () => {
+  const calls = { cut: 0, gemini: [], edit: [] };
+  const cutoutPng = await sharp({ create: { width: 300, height: 450, channels: 4, background: { r: 120, g: 20, b: 40, alpha: 1 } } }).png().toBuffer();
+  const jpeg = await sharp({ create: { width: 400, height: 500, channels: 3, background: "#777777" } }).jpeg().toBuffer();
+  const services = {
+    ...createServices(config),
+    studioImages: { name: "photoroom", async render({ kind }) { calls.edit.push(kind); return { buffer: jpeg, mediaType: "image/jpeg" }; } },
+    studioCutout: { name: "photoroom-cutout", async cutout() { calls.cut += 1; return { buffer: cutoutPng, mediaType: "image/png" }; } },
+    studioGemini: { name: "gemini", async model({ images, pose }) { calls.gemini.push({ pose, photos: images.length }); return { buffer: jpeg, mediaType: "image/jpeg" }; } },
+    copywriter: { name: "fake-claude", async write(input) { return { ...(await fakeCopywriter.write(input)), usage: { input: 5000, output: 1000 } }; } },
+  };
+  app.server.close();
+  app = start(services);
+  baseUrl = await listen(app.server);
+  const client = apiClient(baseUrl);
+  client.setCookie(api.cookie());
+
+  const front = await upload(baseUrl, client);
+  const back = await upload(baseUrl, client);
+  const status = (await client("/api/studio/status")).data;
+  assert.deepEqual([status.cutout, status.gemini, status.prices.gemini], ["photoroom-cutout", "gemini", 4.44]);
+  const started = await client("/api/studio/jobs", { method: "POST", body: { images: [front, back], extras: { model: true, modelCount: 3 } } });
+  assert.equal(started.status, 201, JSON.stringify(started.data));
+  await drain(app.handlers, { now });
+  const { job } = (await client(`/api/studio/jobs/${started.data.job._id}`)).data;
+  assert.ok(job.outputs.every((output) => output.status === "done"), JSON.stringify(job.outputs));
+  assert.equal(calls.cut, 2, "one cut-out for the front (white + backdrop share it), one for the back");
+  assert.deepEqual(calls.gemini.map((call) => call.pose), ["standing", "34turn", "back"]);
+  assert.ok(calls.gemini.every((call) => call.photos === 2), "Gemini sees the front and the back");
+  assert.deepEqual(calls.edit, [], "no Photoroom edits on this route");
+  const white = job.outputs.find((output) => output.key === "white");
+  const made = await sharp(await readFile(path.join(path.resolve(config.UPLOAD_DIR), new URL(white.url).pathname.replace("/media/", "")))).metadata();
+  assert.deepEqual([made.format, made.width, made.height], ["jpeg", 1200, 1500]);
+  // Cost: 2 cut-outs at $0.02, 3 Gemini photos at $0.0504, the write-up 5,000 + 1,000 Sonnet tokens.
+  const cost = job.outputs.reduce((sum, output) => sum + output.costUsd, 0) + job.copyCostUsd;
+  assert.ok(Math.abs(cost - (0.04 + 3 * 0.0504 + 0.02)) < 1e-9, String(cost));
+  const spent = (await client("/api/studio/status")).data.spentThisMonth;
+  assert.equal(spent, Math.round((0.04 + 3 * 0.0504 + 0.02) * 88 * 100) / 100);
+
+  // Compare: one Gemini and one Photoroom shot of the same pose.
+  const compared = await client("/api/studio/jobs", { method: "POST", body: { images: [front], extras: { model: true, modelEngine: "compare" } } });
+  assert.deepEqual(compared.data.job.outputs.filter((output) => output.kind === "model").map((output) => output.engine), ["gemini", "photoroom"]);
+  await drain(app.handlers, { now });
+  assert.deepEqual(calls.edit, ["model"]);
+
+  // The monthly limit: a piece that would pass it is refused before anything is paid for.
+  await client("/api/settings", { method: "PATCH", body: { studio: { monthlyLimit: 45 } } });
+  const refused = await client("/api/studio/jobs", { method: "POST", body: { images: [front, back], extras: { model: true, modelCount: 4 } } });
+  assert.equal(refused.status, 409);
+  assert.match(refused.data.error.message || refused.data.message || JSON.stringify(refused.data), /limit/);
+  // Fewer model photos fit.
+  const fits = await client("/api/studio/jobs", { method: "POST", body: { images: [front], extras: { model: true, modelCount: 0 } } });
+  assert.equal(fits.status, 201, JSON.stringify(fits.data));
 });

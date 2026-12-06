@@ -19,6 +19,10 @@ const outputSchema = new mongoose.Schema(
     label: { type: String, default: "" },
     // The model's pose for an AI model shot (Photoroom's virtualModel.pose).
     pose: { type: String, default: "" },
+    // Who makes an AI model shot: "gemini" or "photoroom" ("" = the photo's usual route).
+    engine: { type: String, default: "" },
+    // What making this photo cost, in US dollars (0 when its cut-out was already paid for).
+    costUsd: { type: Number, default: 0 },
     status: { type: String, enum: ["queued", "done", "failed", "skipped"], default: "queued" },
     url: { type: String, default: "" },
     // AI-generated (a model or mannequin that was not in the photo): staff check the piece matches.
@@ -62,6 +66,7 @@ const studioJobSchema = new mongoose.Schema(
     copyStatus: { type: String, enum: ["queued", "done", "failed", "skipped"], default: "queued" },
     copyError: { type: String, default: "" },
     copy: { type: copySchema, default: null },
+    copyCostUsd: { type: Number, default: 0 },
     appliedTo: { type: ObjectId, ref: "Style", default: null },
     appliedAt: { type: Date, default: null },
     createdBy: { type: String, default: "" },

@@ -107,7 +107,7 @@ export function createClaudeCopywriter({ client, model = "claude-opus-5-5" }) {
       if (response.stop_reason === "max_tokens" || !response.parsed_output) {
         throw new RetryableError("The write-up came back incomplete; trying again");
       }
-      return { ...response.parsed_output, writtenBy: response.model };
+      return { ...response.parsed_output, writtenBy: response.model, usage: { input: response.usage?.input_tokens || 0, output: response.usage?.output_tokens || 0 } };
     },
   };
 }

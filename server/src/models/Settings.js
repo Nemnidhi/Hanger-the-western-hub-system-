@@ -180,6 +180,11 @@ const settingsSchema = new mongoose.Schema(
       backdrop: { type: String, default: "F4ECE6", match: /^[0-9A-Fa-f]{6}$/ },
       voice: { type: String, default: "", maxlength: 600 },
       hashtags: { type: [String], default: [] },
+      // Rupees a month the studio may spend on outside services (0 = no limit), who makes the AI model
+      // photos by default, and how the model should look (Gemini's prompt; "" = a young Indian woman).
+      monthlyLimit: { type: Number, default: 0, min: 0 },
+      modelEngine: { type: String, enum: ["gemini", "photoroom"], default: "gemini" },
+      modelLook: { type: String, default: "", maxlength: 200 },
     },
     // Price tags for the label printer: the brand line at the top, an optional link for the QR code
     // ("{code}" is replaced by the size code), a short line under the QR (the website, say), and the

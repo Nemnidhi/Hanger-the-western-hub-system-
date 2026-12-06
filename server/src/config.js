@@ -54,11 +54,25 @@ const schema = z.object({
   // photos (clean background, shadow, AI model / ghost mannequin) by Photoroom's image editing API.
   // Either can be left empty: that part of the studio says it is not connected.
   ANTHROPIC_API_KEY: optional(z.string().min(20)),
-  STUDIO_COPY_MODEL: z.string().default("claude-opus-5-5"),
+  // Sonnet writes a listing as well for half of Opus's price.
+  STUDIO_COPY_MODEL: z.string().default("claude-sonnet-5-5"),
   // The WhatsApp stylist, on the same Anthropic key.
   STYLIST_MODEL: z.string().default("claude-opus-5-5"),
   PHOTOROOM_API_KEY: optional(z.string().min(10)),
   PHOTOROOM_API_BASE: z.url().default("https://image-api.photoroom.com"),
+  // Photoroom's Remove Background API (the cheap basic plan): the cut-out behind the white and backdrop photos.
+  PHOTOROOM_SEGMENT_BASE: z.url().default("https://sdk.photoroom.com"),
+  // Google's Gemini image model for the AI model photos (about a third of Photoroom's price).
+  GEMINI_API_KEY: optional(z.string().min(20)),
+  GEMINI_API_BASE: z.url().default("https://generativelanguage.googleapis.com"),
+  GEMINI_IMAGE_MODEL: z.string().default("gemini-nano-banana-2.1"),
+  GEMINI_IMAGE_SIZE: z.enum(["1K", "2K", "4K"]).default("2K"),
+  // What the studio's outside services charge, in US dollars, for the cost shown per piece and the
+  // monthly limit. Change them when the providers change their prices.
+  STUDIO_PRICE_CUTOUT_USD: z.coerce.number().min(0).default(0.02),
+  STUDIO_PRICE_PHOTOROOM_EDIT_USD: z.coerce.number().min(0).default(0.1),
+  STUDIO_PRICE_GEMINI_USD: z.coerce.number().min(0).default(0.0504),
+  USD_INR: z.coerce.number().min(1).default(88),
   // A sales demo on a public server: allows the stand-ins below in production. Only with a database
   // whose name contains "demo", so it can never be switched on over a real shop's data.
   DEMO_MODE: z.preprocess((value) => value === "true" || value === true, z.boolean()).default(false),

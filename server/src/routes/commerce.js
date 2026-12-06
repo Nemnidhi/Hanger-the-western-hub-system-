@@ -525,6 +525,9 @@ export function createCommerceRouter({ config, services }) {
             backdrop: z.string().regex(/^#?[0-9A-Fa-f]{6}$/).transform((value) => value.replace("#", "").toUpperCase()).optional(),
             voice: z.string().max(600).optional(),
             hashtags: z.array(z.string().trim().regex(/^#?[\p{L}\p{N}_]{1,60}$/u, "a hashtag without spaces").transform((value) => value.replace(/^#/, ""))).max(10).optional(),
+            monthlyLimit: z.number().int().min(0).max(1_000_000).optional(),
+            modelEngine: z.enum(["gemini", "photoroom"]).optional(),
+            modelLook: z.string().trim().max(200).optional(),
           })
           .optional(),
         tags: z

@@ -171,7 +171,7 @@ export interface Settings {
   templates: { orderUpdate: { name: string; language: string } };
   shipping: { pickupLocation: string; weightGrams: number; lengthCm: number; breadthCm: number; heightCm: number };
   picks?: PickSettings;
-  studio?: { backdrop: string; voice: string; hashtags: string[] };
+  studio?: { backdrop: string; voice: string; hashtags: string[]; monthlyLimit?: number; modelEngine?: "gemini" | "photoroom"; modelLook?: string };
   broadcasts?: { minGapDays: number; dailyLimit: number; sendFromHour: number; sendUntilHour: number };
   eway?: { thresholdPaise: number; defaultDistanceKm: number };
   stylist?: { enabled: boolean; dailyLimit: number; pauseMinutes: number; handoffHours: number; notes: string };
@@ -327,8 +327,9 @@ export interface StudioJob {
   sources: string[];
   notes: string;
   styleId: string | null;
-  outputs: { kind: StudioKind; key?: string; label?: string; source?: number; status: PartStatus; url: string; generated: boolean; error: string }[];
+  outputs: { kind: StudioKind; key?: string; label?: string; source?: number; engine?: string; costUsd?: number; status: PartStatus; url: string; generated: boolean; error: string }[];
   copyStatus: PartStatus;
+  copyCostUsd?: number;
   copyError: string;
   copy: StudioCopy | null;
   appliedTo: string | null;
@@ -339,7 +340,15 @@ export interface StudioJob {
 
 export interface StudioReady {
   images: string | null;
+  cutout?: string | null;
+  gemini?: string | null;
   copy: string | null;
+  /** Rupees per photo by each route (null = not connected). */
+  prices?: { cutout: number; gemini: number | null; photoroom: number | null; copy: number };
+  spentThisMonth?: number;
+  monthlyLimit?: number;
+  modelEngine?: "gemini" | "photoroom";
+  usdInr?: number;
 }
 
 /** The owner's own answer to her own keywords (Settings > Automatic replies). */
