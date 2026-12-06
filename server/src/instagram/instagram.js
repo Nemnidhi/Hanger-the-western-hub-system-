@@ -1,6 +1,6 @@
 import express from "express";
 import mongoose from "mongoose";
-import { InstagramComment, InstagramMessage, InstagramThread, MediaTag, ReplyLog, WebhookEvent, getSettings } from "../models/index.js";
+import { InstagramComment, InstagramMessage, InstagramThread, Job, MediaTag, ReplyLog, WebhookEvent, getSettings } from "../models/index.js";
 import { cardFor, loadPieces } from "../replies/engine.js";
 import { detectIntent } from "../replies/intents.js";
 import { waIdFromPhone } from "../commerce/picks.js";
@@ -8,8 +8,8 @@ import { enqueue, RetryableError } from "../jobs/queue.js";
 import { isDuplicateKeyError, withTransaction } from "../db.js";
 import { isValidMetaSignature } from "../whatsapp/signature.js";
 
-// Instagram direct messages and comments (Instagram API with Instagram Login, on the brand's own
-// professional account). Meta's webhook is saved first and processed by the worker, like WhatsApp's.
+// Instagram direct messages and comments on the brand's own professional account (Instagram API with
+// Facebook Login through the shop's Page, or with Instagram Login). Meta's webhook is saved first and processed by the worker, like WhatsApp's.
 // Instagram allows a reply to a DM within 24 hours of her last message, and one private reply to a
 // comment (within 7 days of it).
 
@@ -73,19 +73,45 @@ export function createInstagramWebhookRouter({ config, logger }) {
   return router;
 }
 
-/** Talks to the Instagram Graph API for the brand's account. */
+const PAGE_TTL_MS = 60 * 60 * 1000;
+
+/**
+ * Talks to the Graph API for the brand's account. Messages go out from the Instagram account with
+ * our key. With a Facebook-login key (a system user that manages the shop's Facebook Page) Meta looks
+ * up a customer's name only with the Page's own key: the Page linked to our Instagram account is found
+ * once an hour. With an Instagram-login key there is no Page and our own key is used.
+ */
 export function createInstagramClient({ config, fetchImpl = fetch }) {
   if (!config.INSTAGRAM_ACCOUNT_ID || !config.INSTAGRAM_ACCESS_TOKEN) return null;
   const root = `${config.INSTAGRAM_GRAPH_BASE.replace(/\/$/, "")}/${config.META_GRAPH_VERSION}`;
-  async function call(path, { method = "GET", body } = {}) {
+  let page = { at: 0, id: "", token: "" };
+
+  async function request(path, { method = "GET", body, token }) {
     let response;
     try {
-      response = await fetchImpl(`${root}/${path}`, { method, headers: { Authorization: `Bearer ${config.INSTAGRAM_ACCESS_TOKEN}`, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(15_000) });
+      response = await fetchImpl(`${root}/${path}`, { method, headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(15_000) });
     } catch (error) {
       throw new RetryableError(`Could not reach Instagram: ${error?.message || error}`);
     }
-    const data = await response.json().catch(() => ({}));
+    return { response, data: await response.json().catch(() => ({})) };
+  }
+
+  /** The Facebook Page linked to our Instagram account, with its key ({ id: "" } when there is none). */
+  async function linkedPage() {
+    if (Date.now() - page.at < PAGE_TTL_MS) return page;
+    const { response, data } = await request("me/accounts?fields=id,access_token,instagram_business_account&limit=100", { token: config.INSTAGRAM_ACCESS_TOKEN });
+    if (response.status === 429 || response.status >= 500) throw new RetryableError(`Instagram is busy (HTTP ${response.status})`);
+    const found = response.ok ? (data.data || []).find((entry) => String(entry.instagram_business_account?.id || "") === String(config.INSTAGRAM_ACCOUNT_ID)) : null;
+    page = { at: Date.now(), id: String(found?.id || ""), token: String(found?.access_token || "") };
+    return page;
+  }
+
+  async function call(path, { method = "GET", body, asPage = false } = {}) {
+    const pageToken = asPage ? (await linkedPage()).token : "";
+    const { response, data } = await request(path, { method, body, token: pageToken || config.INSTAGRAM_ACCESS_TOKEN });
     if (response.ok) return data;
+    // An expired or revoked Page key: look the Page up again on the next call.
+    if (pageToken && data?.error?.code === 190) page = { at: 0, id: "", token: "" };
     const outsideWindow = data?.error?.code === 10 || data?.error?.error_subcode === 2534022;
     const message = outsideWindow
       ? "Instagram refused: outside the reply window (code 10). Replies are allowed within 24 hours of her last message, or up to 7 days with Human Agent once Meta approves it."
@@ -121,7 +147,7 @@ export function createInstagramClient({ config, fetchImpl = fetch }) {
     media: () => call(`${config.INSTAGRAM_ACCOUNT_ID}/media?fields=id,caption,media_type,media_url,thumbnail_url,permalink,timestamp&limit=30`),
     privateReply: (commentId, text) => call(`${config.INSTAGRAM_ACCOUNT_ID}/messages`, { method: "POST", body: { recipient: { comment_id: commentId }, message: { text } } }),
     publicReply: (commentId, text) => call(`${encodeURIComponent(commentId)}/replies`, { method: "POST", body: { message: text } }),
-    profile: (igsid) => call(`${encodeURIComponent(igsid)}?fields=name,username`),
+    profile: (igsid) => call(`${encodeURIComponent(igsid)}?fields=name,username`, { asPage: true }),
   };
 }
 
@@ -185,7 +211,10 @@ export function createInstagramHandlers({ config, fetchImpl = fetch, now = () =>
           ],
           { session },
         );
-        if (!thread.profileAt) await enqueue("instagram.profile", { threadId: String(thread._id) }, { session, dedupeKey: `igprofile:${thread._id}` });
+        // Her name and @username; a lookup that failed is tried again after 6 hours.
+        const profileDue = !thread.profileAt || (!thread.username && at - new Date(thread.profileAt) > 6 * 60 * 60 * 1000);
+        const profileKey = `igprofile:${thread._id}:${thread.profileAt ? new Date(thread.profileAt).getTime() : 0}`;
+        if (profileDue && !(await Job.exists({ dedupeKey: profileKey }).session(session))) await enqueue("instagram.profile", { threadId: String(thread._id) }, { session, dedupeKey: profileKey });
         if (!echo && (await getSettings(tenantId, session)).replies?.instagram) await enqueue("replies.instagram", { messageId: String(saved._id) }, { session, dedupeKey: `reply-ig:${saved._id}` });
       });
     } catch (error) {
@@ -326,7 +355,7 @@ export function createInstagramHandlers({ config, fetchImpl = fetch, now = () =>
     async "instagram.profile"({ threadId }) {
       if (!client) return;
       const thread = await InstagramThread.findById(threadId);
-      if (!thread || thread.profileAt) return;
+      if (!thread || (thread.profileAt && thread.username)) return;
       try {
         const profile = await client.profile(thread.igsid);
         await InstagramThread.updateOne({ _id: thread._id }, { $set: { username: String(profile.username || thread.username || ""), name: String(profile.name || ""), profileAt: now() } });

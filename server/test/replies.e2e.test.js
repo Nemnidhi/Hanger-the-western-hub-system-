@@ -13,6 +13,7 @@ import { createStyle } from "../src/commerce/catalog.js";
 import { receiveStock } from "../src/commerce/stock.js";
 import { detectIntent } from "../src/replies/intents.js";
 import { quietBecause } from "../src/replies/handlers.js";
+import { createInstagramClient } from "../src/instagram/instagram.js";
 import { Conversation, InstagramComment, InstagramMessage, InstagramThread, Location, Message, ReplyLog, Settings, User } from "../src/models/index.js";
 import { apiClient, clearCollections, connectTestDb, inboundTextPayload, listen, sign, startFakeMeta, testConfig } from "./helpers.js";
 
@@ -71,6 +72,35 @@ test("the intent router reads English and Hinglish", () => {
   assert.equal(detectIntent("status of TH-1042", { orderPrefix: "TH" }).orderNumber, 1042);
   assert.equal(detectIntent("TH-1042 98260 12345", { orderPrefix: "TH" }).phone, "9826012345");
   assert.equal(detectIntent("delivery to 452001?").pincode, "452001");
+});
+
+test("Instagram client: messages go out from the account; names are looked up with the linked Page's key", async () => {
+  const calls = [];
+  const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
+  const fetchImpl = async (url, options) => {
+    calls.push({ url: String(url).replace("https://graph.test/v24.0/", ""), auth: options.headers.Authorization, body: options.body ? JSON.parse(options.body) : null });
+    if (String(url).includes("me/accounts")) return reply(200, { data: [{ id: "page-other", access_token: "other-key", instagram_business_account: { id: "999" } }, { id: "page-1", access_token: "page-key", instagram_business_account: { id: "1784" } }] });
+    return reply(200, { message_id: "m1", username: "asha" });
+  };
+  const client = createInstagramClient({ config: { INSTAGRAM_ACCOUNT_ID: "1784", INSTAGRAM_ACCESS_TOKEN: "system-key", INSTAGRAM_GRAPH_BASE: "https://graph.test", META_GRAPH_VERSION: "v24.0" }, fetchImpl });
+  await client.sendText("igsid-1", "Hi");
+  await client.profile("igsid-1");
+  await client.profile("igsid-2");
+  assert.equal(calls[0].url, "1784/messages", "sent from the Instagram account");
+  assert.equal(calls[0].auth, "Bearer system-key");
+  assert.equal(calls[1].auth, "Bearer system-key", "the Page is looked up with the system user's key");
+  assert.equal(calls[2].auth, "Bearer page-key", "profile lookups use our Page's key, not the other Page's");
+  assert.equal(calls.filter((call) => call.url.includes("me/accounts")).length, 1, "looked up once, then remembered");
+
+  // No Page (an Instagram-login key): the account itself, with its own key.
+  const plain = [];
+  const noPage = createInstagramClient({ config: { INSTAGRAM_ACCOUNT_ID: "1784", INSTAGRAM_ACCESS_TOKEN: "ig-key", INSTAGRAM_GRAPH_BASE: "https://graph.test", META_GRAPH_VERSION: "v24.0" }, fetchImpl: async (url, options) => {
+    plain.push({ url: String(url).replace("https://graph.test/v24.0/", ""), auth: options.headers.Authorization });
+    return String(url).includes("me/accounts") ? reply(400, { error: { code: 100, message: "no accounts" } }) : reply(200, { message_id: "m2" });
+  } });
+  await noPage.profile("igsid-1");
+  assert.equal(plain[1].url, "igsid-1?fields=name,username");
+  assert.equal(plain[1].auth, "Bearer ig-key", "no Page: our own key");
 });
 
 test("the quiet rules: handed over, late, newer, answered, staff, daily limit", () => {
