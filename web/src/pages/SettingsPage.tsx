@@ -164,7 +164,7 @@ function BusinessForm({ settings, paymentsReady, locations, canWrite, onSaved }:
           </div>
           <div className="field">
             <label htmlFor="template">Order update template (approved by Meta)</label>
-            <input id="template" className="input" value={form.template} onChange={set("template")} placeholder="order_update" />
+            <input id="template" className="input" value={form.template} onChange={set("template")} placeholder="Type the name, e.g. order_update" />
           </div>
           <div className="field">
             <label htmlFor="lang">Template language</label>
@@ -325,7 +325,7 @@ function WebsiteForm({ settings, canWrite, onSaved }: { settings: Settings; canW
           </div>
           <div className="field">
             <label htmlFor="login-template">Sign-in code template (approved by Meta)</label>
-            <input id="login-template" className="input" maxLength={80} value={form.loginTemplate} onChange={set("loginTemplate")} placeholder="hanger_login" />
+            <input id="login-template" className="input" maxLength={80} value={form.loginTemplate} onChange={set("loginTemplate")} placeholder="Type the name, e.g. hanger_login" />
           </div>
           <div className="field">
             <label htmlFor="login-lang">Its language code</label>
@@ -407,7 +407,7 @@ function PicksForm({ settings, canWrite, onSaved }: { settings: Settings; canWri
           </div>
           <div className="field">
             <label htmlFor="picks-template">Picks template (approved by Meta)</label>
-            <input id="picks-template" className="input" value={form.template.name} onChange={(event) => setForm({ ...form, template: { ...form.template, name: event.target.value } })} placeholder="outfit_picks" />
+            <input id="picks-template" className="input" value={form.template.name} onChange={(event) => setForm({ ...form, template: { ...form.template, name: event.target.value } })} placeholder="Type the name, e.g. hanger_picks" />
           </div>
           <div className="field">
             <label htmlFor="picks-lang">Template language</label>

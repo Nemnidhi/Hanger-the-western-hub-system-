@@ -183,6 +183,11 @@ test("staff record her details and a yes to offers; the owner sets the tiers", a
   assert.equal(badTiers.status, 400, "one tier must start at Rs 0");
   const tiers = [{ name: "Circle", minSpendPaise: 0, multiplier: 1 }, { name: "Gold", minSpendPaise: 100000, multiplier: 2 }];
   assert.equal((await api("/api/settings", { method: "PATCH", body: { loyalty: { tiers } } })).status, 200);
+  // Template names are Meta's: small letters, digits and _, so a hand-typed space is refused at once.
+  assert.equal((await api("/api/settings", { method: "PATCH", body: { shop: { loginTemplate: { name: "h a n g e r_login", language: "en" } } } })).status, 400);
+  assert.equal((await api("/api/settings", { method: "PATCH", body: { templates: { orderUpdate: { name: "Order Update", language: "en" } } } })).status, 400);
+  assert.equal((await api("/api/settings", { method: "PATCH", body: { shop: { loginTemplate: { name: " hanger_login ", language: "en" } } } })).status, 200);
+  assert.equal((await Settings.findOne({})).shop.loginTemplate.name, "hanger_login");
   await bill([{ skuCode: "DRS-001-M", qty: 1 }], { phone: "9800000009" });
   assert.equal((await Contact.findById(contactId)).loyalty.tier, "Gold");
   assert.equal((await Contact.findById(contactId)).loyalty.points, 39, "Rs 1,999 kept at 2x");

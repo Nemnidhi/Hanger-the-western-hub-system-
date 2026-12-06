@@ -54,6 +54,12 @@ const styleFields = {
 };
 
 // A size goes into the size code and the tag's barcode (DRS-015-XL), so letters and digits only.
+// A Meta template as Settings names it: Meta's names are small letters, digits and underscores, and a
+// space or capital typed by hand would only fail later, when a message is sent. Blank switches it off.
+const templateRef = z.object({
+  name: z.string().trim().regex(/^[a-z0-9_]{0,512}$/, "a template name in small letters, digits and _ only, like order_update"),
+  language: z.string().trim().regex(/^([a-z]{2,3}(_[A-Z]{2})?)?$/, "a language code like en or en_US").default("en"),
+});
 const sizeName = z.string().trim().regex(/^[A-Za-z0-9]{1,12}$/, "a size in letters and digits only, like M, XL, 32 or FREE");
 
 const toStyleData = ({ price, cost, ...rest }) => ({ ...rest, ...(price !== undefined ? { pricePaise: price } : {}), ...(cost !== undefined ? { costPaise: cost } : {}) });
@@ -449,7 +455,7 @@ export function createCommerceRouter({ config, services }) {
             autoSend: z.boolean().optional(),
             autoSendDelayMinutes: z.number().int().min(10).max(1440).optional(),
             minGapDays: z.number().int().min(1).max(60).optional(),
-            template: z.object({ name: z.string().max(512), language: z.string().max(10).default("en") }).optional(),
+            template: templateRef.optional(),
           })
           .optional(),
         broadcasts: z
@@ -463,7 +469,7 @@ export function createCommerceRouter({ config, services }) {
           .optional(),
         shop: z
           .object({
-            loginTemplate: z.object({ name: z.string().trim().max(80), language: z.string().trim().max(10).default("en") }).optional(),
+            loginTemplate: templateRef.optional(),
             whatsappNumber: z.string().trim().max(20).optional(),
             instagram: z.string().trim().max(60).optional(),
             supportEmail: z.union([z.literal(""), z.email().max(120)]).optional(),
@@ -481,7 +487,7 @@ export function createCommerceRouter({ config, services }) {
             hour: z.number().int().min(5).max(12).optional(),
             minute: z.number().int().min(0).max(59).optional(),
             phones: z.array(z.string().trim().regex(/^\+?[\d\s-]{10,16}$/, "a mobile number")).max(5).optional(),
-            template: z.object({ name: z.string().max(512), language: z.string().max(10).default("en") }).optional(),
+            template: templateRef.optional(),
           })
           .optional(),
         buying: z
@@ -531,7 +537,7 @@ export function createCommerceRouter({ config, services }) {
             heightMm: z.number().min(15).max(80).optional(),
           })
           .optional(),
-        templates: z.object({ orderUpdate: z.object({ name: z.string().max(512), language: z.string().max(10).default("en") }).optional() }).optional(),
+        templates: z.object({ orderUpdate: templateRef.optional() }).optional(),
         stylist: z
           .object({
             enabled: z.boolean().optional(),

@@ -100,7 +100,7 @@ export function BriefForm({ settings, canWrite, onSaved }: { settings: Settings;
           </div>
           <div className="field">
             <label htmlFor="br-tpl">Template name</label>
-            <input id="br-tpl" className="input" value={form.template} onChange={(event) => setForm({ ...form, template: event.target.value })} placeholder="morning_brief" />
+            <input id="br-tpl" className="input" value={form.template} onChange={(event) => setForm({ ...form, template: event.target.value })} placeholder="Type the name, e.g. hanger_brief" />
           </div>
           <div className="field">
             <label htmlFor="br-lang">Language</label>
