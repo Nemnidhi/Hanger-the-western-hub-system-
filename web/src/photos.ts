@@ -32,7 +32,13 @@ export async function shrink(file: File): Promise<Blob> {
 export async function uploadPhoto(file: File): Promise<string> {
   const body = await shrink(file);
   if (body.size > MAX_BYTES) throw new Error("That photo is over 8 MB.");
-  const response = await fetch("/api/uploads", { method: "POST", credentials: "same-origin", headers: { "x-hanger-app": "1", "content-type": body.type || file.type }, body });
+  let response: Response;
+  try {
+    response = await fetch("/api/uploads", { method: "POST", credentials: "same-origin", headers: { "x-hanger-app": "1", "content-type": body.type || file.type }, body });
+  } catch {
+    // No reply at all: the connection dropped, or the phone no longer lets the page read the picture.
+    throw new Error("The photo could not be sent: check the internet connection, or choose the photo again.");
+  }
   const data = await response.json().catch(() => null);
   if (!response.ok) throw new ApiError(response.status, data?.error || "ERROR", data?.message || "Upload failed.");
   return data.url as string;

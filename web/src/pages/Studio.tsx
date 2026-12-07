@@ -485,11 +485,23 @@ function SupplierImport({ ready, onStarted }: { ready: StudioReady | undefined; 
   const sizeList = [...new Set(sizes.split(/[\s,]+/).map((size) => size.trim().toUpperCase()).filter(Boolean))];
   const badSize = sizeList.find((size) => !/^[A-Z0-9]{1,12}$/.test(size));
 
-  function add(files: FileList | null) {
+  async function add(files: FileList | null) {
     const chosen = [...(files || [])].filter((file) => ["image/jpeg", "image/png", "image/webp"].includes(file.type));
-    if (!chosen.length) return;
-    setItems((list) => [...list, ...chosen.map((file) => ({ id: nextId.current++, file, preview: URL.createObjectURL(file), cuts: [], set: false, colours: "", done: 0, state: "" as const, error: "" }))].slice(0, 100));
     if (input.current) input.current.value = "";
+    if (!chosen.length) return;
+    // Read each picture now: a phone's file picker can take back access to a picked file later, and
+    // then the upload fails with no reply ("Failed to fetch"). A copy in memory is always there.
+    const kept: File[] = [];
+    let unreadable = 0;
+    for (const file of chosen) {
+      try {
+        kept.push(new File([await file.arrayBuffer()], file.name, { type: file.type }));
+      } catch {
+        unreadable += 1;
+      }
+    }
+    setError(unreadable ? `${unreadable} picture${unreadable > 1 ? "s" : ""} could not be read; choose ${unreadable > 1 ? "them" : "it"} again.` : "");
+    setItems((list) => [...list, ...kept.map((file) => ({ id: nextId.current++, file, preview: URL.createObjectURL(file), cuts: [], set: false, colours: "", done: 0, state: "" as const, error: "" }))].slice(0, 100));
   }
   const change = (id: number, patch: Partial<ImportItem>) => setItems((list) => list.map((item) => (item.id === id ? { ...item, ...patch } : item)));
   const remove = (id: number) =>
@@ -617,7 +629,7 @@ function SupplierImport({ ready, onStarted }: { ready: StudioReady | undefined; 
         })}
       </ul>
       <label className="shot-add import-add">
-        <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={(event) => add(event.target.files)} />
+        <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={(event) => void add(event.target.files)} />
         <span>{items.length ? "+ More pictures" : "+ Choose the pictures"}</span>
       </label>
       <p className="muted small-text">
