@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { errorText, shop } from "@/lib/client";
-import { rupees } from "@/lib/format";
+import { rupees, sizeName } from "@/lib/format";
 import type { CustomerOrder } from "@/lib/types";
 
 function OrderView() {
@@ -121,7 +121,7 @@ function OrderView() {
             {order.lines.map((line) => (
               <div key={line.skuCode}>
                 <Link href={`/p/${line.slug}`}>
-                  {line.name} · {line.size} × {line.qty}
+                  {line.name} · {sizeName(line.size)} × {line.qty}
                 </Link>
                 <span>{rupees(line.unitPaise * line.qty)}</span>
               </div>

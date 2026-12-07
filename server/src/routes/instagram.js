@@ -1,6 +1,7 @@
 import express from "express";
 import mongoose from "mongoose";
 import { z } from "zod";
+import { sizeLabel } from "../commerce/catalog.js";
 import { Contact, InstagramComment, InstagramMessage, InstagramPost, InstagramThread, MediaTag, Order, Sku, Style, getSettings } from "../models/index.js";
 import { enqueue } from "../jobs/queue.js";
 import { requireAuth, requirePermission } from "../auth/middleware.js";
@@ -165,7 +166,7 @@ export function createInstagramRouter({ config, fetchImpl = fetch }) {
     return [
       style.social?.instagramCaption || style.name,
       "",
-      `${style.name} · ${rupees(style.pricePaise)}${sizes.length ? ` · Sizes ${sizes.join(", ")}` : ""}`,
+      `${style.name} · ${rupees(style.pricePaise)}${sizes.length === 1 && sizeLabel(sizes[0]) === "Free size" ? " · Free size" : sizes.length ? ` · Sizes ${sizes.map(sizeLabel).join(", ")}` : ""}`,
       link ? `Shop: ${link} (link in bio)` : "",
       `Comment or DM "${style.code}" for sizes and price${settings.brandName ? ` at ${settings.brandName}` : ""}.`,
       tags ? `\n${tags}` : "",

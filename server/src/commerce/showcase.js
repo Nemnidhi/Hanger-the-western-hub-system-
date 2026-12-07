@@ -5,7 +5,7 @@ import sharp from "sharp";
 import { Style } from "../models/index.js";
 import { StudioJob } from "../models/Studio.js";
 import { shopCatalog } from "./shop.js";
-import { mediaBase } from "../studio/studio.js";
+import { mediaBase, mediaFile } from "../studio/studio.js";
 
 // The website's home page showcase: "the rail" (the pieces in stock hanging side by side on one rail,
 // from the photo studio's cut-outs, which keep the hanger) and "Try the Look" (the AI model photos
@@ -58,6 +58,41 @@ async function railImage(config, jobId, n) {
   return (await exists(out)) ? url : "";
 }
 
+// A co-ord without a cut-out: its "top alone" over its "bottom alone", one photo on white, made once
+// as studio-<job>-set.jpg, so the rail shows the whole set and not just the top.
+async function setImage(config, jobId, topUrl, bottomUrl) {
+  const dir = path.resolve(config.UPLOAD_DIR);
+  const name = `studio-${jobId}-set.jpg`;
+  const out = path.join(dir, name);
+  const url = `${mediaBase(config)}/media/${name}`;
+  if (await exists(out)) return url;
+  const topFile = mediaFile(config, topUrl)?.file;
+  const bottomFile = mediaFile(config, bottomUrl)?.file;
+  if (!topFile || !bottomFile || !(await exists(topFile)) || !(await exists(bottomFile))) return "";
+  if (!making.has(out)) {
+    const tmp = `${out}.${process.pid}.tmp`;
+    const width = 900;
+    const trimmed = async (file, size) => sharp(await sharp(file).trim({ background: "#ffffff", threshold: 28 }).toBuffer()).resize({ width: size }).toBuffer({ resolveWithObject: true });
+    const work = Promise.all([trimmed(topFile, width), trimmed(bottomFile, Math.round(width * 0.62))])
+      .then(([top, bottom]) => {
+        const overlap = Math.round(top.info.height * 0.12);
+        return sharp({ create: { width, height: top.info.height + bottom.info.height - overlap, channels: 3, background: "#ffffff" } })
+          .composite([
+            { input: bottom.data, left: Math.round((width - bottom.info.width) / 2), top: top.info.height - overlap },
+            { input: top.data, left: 0, top: 0 },
+          ])
+          .jpeg({ quality: 86 })
+          .toFile(tmp);
+      })
+      .then(() => rename(tmp, out))
+      .catch(() => {})
+      .finally(() => making.delete(out));
+    making.set(out, work);
+  }
+  await making.get(out);
+  return (await exists(out)) ? url : "";
+}
+
 /** For each style code: the hanger cut-outs (front, back) and the model photos staff chose. */
 async function studioPhotos({ tenantId, config, styles }) {
   const ids = await Style.find({ tenantId, code: trusted({ $in: styles.map((style) => style.code) }) }, { code: 1 }).lean();
@@ -71,12 +106,22 @@ async function studioPhotos({ tenantId, config, styles }) {
   for (const job of jobs) {
     const code = codeOf.get(String(job.appliedTo));
     if (!code) continue;
-    const entry = found.get(code) || { hang: "", hangBack: "", models: [] };
+    const entry = found.get(code) || { hang: "", hangBack: "", flat: "", models: [] };
     if (cutouts && !entry.hang) {
       entry.hang = await railImage(config, job._id, 0);
       if (entry.hang && (job.sources || []).length > 1) entry.hangBack = await railImage(config, job._id, 1);
     }
     const chosen = imagesOf.get(code) || [];
+    // Without a clean cut-out, the rail hangs a flat photo of the piece staff chose (a ghost mannequin,
+    // the clean white, or a co-ord's top on its own), never a model photo.
+    if (!entry.flat) {
+      const picked = (job.outputs || []).filter((output) => output.status === "done" && output.url && chosen.includes(output.url) && (output.source ?? 0) === 0);
+      const rank = (output) => (output.kind === "ghost" ? 0 : output.kind === "white" ? 1 : output.kind === "product" && output.part === "top" ? 2 : 9);
+      const best = picked.filter((output) => rank(output) < 9).sort((a, b) => rank(a) - rank(b))[0];
+      const bottom = picked.find((output) => output.kind === "product" && output.part === "bottom");
+      if (best?.kind === "product" && bottom) entry.flat = (await setImage(config, job._id, best.url, bottom.url)) || best.url;
+      else if (best) entry.flat = best.url;
+    }
     for (const output of job.outputs || []) {
       if (output.kind === "model" && output.status === "done" && output.url && chosen.includes(output.url) && !entry.models.includes(output.url)) entry.models.push(output.url);
     }
@@ -90,7 +135,7 @@ async function studioPhotos({ tenantId, config, styles }) {
   return found;
 }
 
-const withPhotos = (style, photos) => ({ ...style, hang: photos?.hang || "", hangBack: photos?.hangBack || "" });
+const withPhotos = (style, photos) => ({ ...style, hang: photos?.hang || "", hangBack: photos?.hangBack || "", flat: photos?.flat || "" });
 
 /** The rail and the looks; with `only` (a style code), just that piece's look, for its own page. */
 export async function showcase({ tenantId, config, only = "" }) {

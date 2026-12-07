@@ -40,3 +40,24 @@ export const OCCASION_WORDS: Record<string, { title: string; line: string }> = {
   wedding: { title: "Wedding guest", line: "Dressy without the fuss" },
 };
 export const occasionWords = (key: string) => OCCASION_WORDS[key] || { title: titleCase(key), line: "Pieces picked for it" };
+
+/** One-size pieces: FREE, FREESIZE, FS, ONESIZE or OS, shown as "Free size". */
+export const isFreeSize = (size: string) => /^(FREE(SIZE)?|FS|ONESIZE|OS)$/i.test(size.trim());
+/** A size as customers read it: "M", or "Free size". */
+export const sizeName = (size: string) => (isFreeSize(size) ? "Free size" : size);
+/** "Size M", or "Free size". */
+export const sizeWithWord = (size: string) => (isFreeSize(size) ? "Free size" : `Size ${size}`);
+/** For small size tags: "M", or "Free". */
+export const sizeShort = (size: string) => (isFreeSize(size) ? "Free" : size);
+
+/**
+ * A shop photo at the width it is shown: /media/<name> becomes /media/w/<width>/<name>, a WebP the
+ * platform makes once (320, 640, 960 or 1400 wide). Other links are left as they are.
+ */
+export function photo(url: string | undefined | null, width: 320 | 640 | 960 | 1400): string {
+  if (!url) return "";
+  return url.replace(/\/media\/([A-Za-z0-9][A-Za-z0-9._-]*\.(?:jpe?g|png|webp))$/i, `/media/w/${width}/$1`);
+}
+
+/** srcset for a large photo, so phones take the 640 and big screens the 1400. */
+export const photoSet = (url: string | undefined | null) => (url && photo(url, 640) !== url ? `${photo(url, 640)} 640w, ${photo(url, 960)} 960w, ${photo(url, 1400)} 1400w` : undefined);

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { CSSProperties } from "react";
 import type { Style } from "@/lib/types";
-import { backdrop, rupees, swatch } from "@/lib/format";
+import { backdrop, rupees, swatch, photo } from "@/lib/format";
 
 /** A style in a grid: photo on its backdrop, what is special about it, name, colour and price. */
 export function ProductCard({ style, priority = false }: { style: Style; priority?: boolean }) {
@@ -12,7 +12,7 @@ export function ProductCard({ style, priority = false }: { style: Style; priorit
       <div className="frame">
         {style.images[0] ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={style.images[0]} alt={style.imageAlt || style.name} loading={priority ? "eager" : "lazy"} />
+          <img src={photo(style.images[0], 640)} alt={style.imageAlt || style.name} loading={priority ? "eager" : "lazy"} />
         ) : (
           <span className="none" aria-hidden="true">
             {style.name.charAt(0)}

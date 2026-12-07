@@ -3,7 +3,7 @@ import type { CSSProperties } from "react";
 import { getCatalog, getInfo } from "@/lib/server";
 import { ProductCard } from "@/components/ProductCard";
 import { HeroLight } from "@/components/HeroLight";
-import { backdrop, occasionWords, rupees } from "@/lib/format";
+import { backdrop, occasionWords, rupees, photo } from "@/lib/format";
 import { brandOf } from "@/lib/brand";
 import { getShowcase, ringOfLooks } from "@/lib/showcase";
 import { HeroRing } from "@/components/HeroRing";
@@ -67,10 +67,10 @@ export default async function Home() {
   return (
     <>
       {showcase.looks.length > 0 ? (
-        <HeroRing note={`${inStock.length} pieces on the rail`} text={heroText} figures={ringOfLooks(showcase.looks)} />
+        <HeroRing note={`${inStock.length} ${inStock.length === 1 ? "piece" : "pieces"} on the rail`} text={heroText} figures={ringOfLooks(showcase.looks)} />
       ) : (
         <HeroLight
-          note={`${inStock.length} pieces on the rail`}
+          note={`${inStock.length} ${inStock.length === 1 ? "piece" : "pieces"} on the rail`}
           text={heroText}
           rail={
             <div className="rail-stage" aria-label="On the rail now">
@@ -81,7 +81,7 @@ export default async function Home() {
                     <div className="hook" />
                     <div className="photo">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={style.images[0]} alt={style.imageAlt || style.name} />
+                      <img src={photo(style.images[0], 640)} alt={style.imageAlt || style.name} />
                     </div>
                   </Link>
                 ))}
@@ -170,7 +170,7 @@ export default async function Home() {
                 <span key={style.code} style={{ "--bg": backdrop(style.code) } as CSSProperties}>
                   {style.images[0] && (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={style.images[0]} alt="" />
+                    <img src={photo(style.images[0], 640)} alt="" />
                   )}
                 </span>
               ))}

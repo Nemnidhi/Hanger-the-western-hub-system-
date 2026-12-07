@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useBag } from "@/lib/bag";
 import { errorText, shop } from "@/lib/client";
-import { rupees } from "@/lib/format";
+import { rupees, sizeName } from "@/lib/format";
 import type { Account, CustomerOrder, Quote } from "@/lib/types";
 import { SignIn } from "@/components/SignIn";
 import { readAttribution } from "@/components/Attribution";
@@ -158,7 +158,7 @@ export default function Checkout() {
             <div key={line.skuCode} className="sum">
               <div>
                 <span>
-                  {line.name} · {line.size} × {line.qty}
+                  {line.name} · {sizeName(line.size)} × {line.qty}
                 </span>
                 <span>{rupees(line.pricePaise * line.qty)}</span>
               </div>

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useBag } from "@/lib/bag";
 import { errorText, shop } from "@/lib/client";
-import { backdrop, occasionWords, rupees } from "@/lib/format";
+import { backdrop, occasionWords, rupees, sizeName, photo } from "@/lib/format";
 import type { Account, FittingPick, LookPart, SavedLook, Style, StyledLook } from "@/lib/types";
 
 // The fitting room: she puts a dress, or a top and a bottom, and a layer on the form, sees them
@@ -385,7 +385,7 @@ export function FittingRoom({ pieces, styled, start, whatsapp, brand }: { pieces
               <figure key={part} className={`fr-slot slot-${part}${fresh === style.code ? " fresh" : ""}`} style={{ "--bg": backdrop(style.code) } as CSSProperties}>
                 {style.images[0] ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={style.images[0]} alt={style.imageAlt || style.name} />
+                  <img src={photo(style.images[0], 640)} alt={style.imageAlt || style.name} />
                 ) : (
                   <span className="none">{style.name.charAt(0)}</span>
                 )}
@@ -417,7 +417,7 @@ export function FittingRoom({ pieces, styled, start, whatsapp, brand }: { pieces
                     <Link href={`/p/${style.slug}`} className="fr-thumb" style={{ "--bg": backdrop(style.code) } as CSSProperties}>
                       {style.images[0] && (
                         // eslint-disable-next-line @next/next/no-img-element
-                        <img src={style.images[0]} alt="" />
+                        <img src={photo(style.images[0], 640)} alt="" />
                       )}
                     </Link>
                     <div className="fr-worn-text">
@@ -446,7 +446,7 @@ export function FittingRoom({ pieces, styled, start, whatsapp, brand }: { pieces
                         .sort((a, b) => rank(a.size) - rank(b.size))
                         .map((item) => (
                           <option key={item.code} value={item.size} disabled={!item.inStock}>
-                            {item.size}
+                            {sizeName(item.size)}
                             {item.inStock ? "" : " (sold out)"}
                           </option>
                         ))}
@@ -563,7 +563,7 @@ export function FittingRoom({ pieces, styled, start, whatsapp, brand }: { pieces
                     <span className="fr-thumb" style={{ "--bg": backdrop(style.code) } as CSSProperties}>
                       {style.images[0] && (
                         // eslint-disable-next-line @next/next/no-img-element
-                        <img src={style.images[0]} alt="" />
+                        <img src={photo(style.images[0], 640)} alt="" />
                       )}
                     </span>
                     <span className="fr-pick-text">
@@ -610,7 +610,7 @@ export function FittingRoom({ pieces, styled, start, whatsapp, brand }: { pieces
                   <span className="fr-piece-frame" style={{ "--bg": backdrop(style.code) } as CSSProperties}>
                     {style.images[0] ? (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={style.images[0]} alt={style.imageAlt || style.name} loading="lazy" />
+                      <img src={photo(style.images[0], 640)} alt={style.imageAlt || style.name} loading="lazy" />
                     ) : (
                       <span className="none">{style.name.charAt(0)}</span>
                     )}
@@ -650,7 +650,7 @@ export function FittingRoom({ pieces, styled, start, whatsapp, brand }: { pieces
                         <span key={style.code} style={{ "--bg": backdrop(style.code) } as CSSProperties}>
                           {style.images[0] && (
                             // eslint-disable-next-line @next/next/no-img-element
-                            <img src={style.images[0]} alt="" />
+                            <img src={photo(style.images[0], 640)} alt="" />
                           )}
                         </span>
                       ))}

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useBag } from "@/lib/bag";
 import { errorText, shop } from "@/lib/client";
-import { backdrop, rupees } from "@/lib/format";
+import { backdrop, rupees, sizeWithWord, photo } from "@/lib/format";
 import type { Account, Quote } from "@/lib/types";
 
 export default function BagPage() {
@@ -63,7 +63,7 @@ export default function BagPage() {
                 <Link href={`/p/${line.slug}?size=${encodeURIComponent(line.size)}`} style={{ "--bg": backdrop(line.skuCode) } as CSSProperties}>
                   {line.image ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img className="mini" src={line.image} alt="" style={{ width: 64, height: 84 }} />
+                    <img className="mini" src={photo(line.image, 320)} alt="" style={{ width: 64, height: 84 }} />
                   ) : (
                     <span className="mini" style={{ display: "block", width: 64, height: 84 }} />
                   )}
@@ -73,7 +73,7 @@ export default function BagPage() {
                     {line.name}
                   </div>
                   <div className="small muted">
-                    Size {line.size}
+                    {sizeWithWord(line.size)}
                     {line.colour ? ` · ${line.colour}` : ""}
                   </div>
                   <div style={{ display: "flex", gap: 12, alignItems: "center", marginTop: 8 }}>

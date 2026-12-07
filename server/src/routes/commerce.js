@@ -6,7 +6,7 @@ import { requireAuth, requirePermission } from "../auth/middleware.js";
 import { withTransaction, isDuplicateKeyError } from "../db.js";
 import { audit } from "../audit.js";
 import { httpError, parseBody, route } from "./validate.js";
-import { addSizes, createStyle, updateStyle } from "../commerce/catalog.js";
+import { addSizes, createStyle, removeSizes, updateStyle } from "../commerce/catalog.js";
 import { nextStyleCode } from "../commerce/codes.js";
 import { IMPORT_MAX_ROWS, checkImport, runImport } from "../commerce/importStyles.js";
 import { can } from "../auth/permissions.js";
@@ -199,16 +199,18 @@ export function createCommerceRouter({ config, services }) {
 
   router.patch("/api/styles/:id", requireAuth(), requirePermission("catalog:write"), route(async (req, res) => {
     const partial = Object.fromEntries(Object.entries(styleFields).map(([key, schema]) => [key, schema.optional()]));
-    const body = parseBody(z.object({ ...partial, status: z.enum(["draft", "live", "archived"]).optional(), addSizes: z.array(sizeName).max(15).optional() }), req);
-    const { addSizes: newSizes, ...changes } = body;
+    const body = parseBody(z.object({ ...partial, status: z.enum(["draft", "live", "archived"]).optional(), addSizes: z.array(sizeName).max(15).optional(), removeSizes: z.array(sizeName).max(15).optional() }), req);
+    const { addSizes: newSizes, removeSizes: dropSizes, ...changes } = body;
+    let sizes = { removed: [], kept: [] };
     const style = await withTransaction(async (session) => {
       const found = await Style.findOne({ _id: req.params.id, tenantId }).session(session);
       if (!found) throw httpError(404, "Style not found");
       if (newSizes?.length) await addSizes({ tenantId, style: found, sizes: newSizes, session });
+      if (dropSizes?.length) sizes = await removeSizes({ tenantId, style: found, sizes: dropSizes, session });
       return updateStyle({ style: found, changes: toStyleData(changes), session });
     });
-    await audit({ req, action: "style.update", meta: { styleId: style._id, fields: Object.keys(body) } });
-    res.json({ style });
+    await audit({ req, action: "style.update", meta: { styleId: style._id, fields: Object.keys(body), ...(sizes.removed.length ? { removedSizes: sizes.removed } : {}) } });
+    res.json({ style, removedSizes: sizes.removed, keptSizes: sizes.kept });
   }));
 
   router.patch("/api/skus/:code", requireAuth(), requirePermission("catalog:write"), route(async (req, res) => {

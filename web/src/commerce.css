@@ -450,3 +450,6 @@ tr.clickable:hover td { background: color-mix(in srgb, var(--accent) 6%, transpa
 .size-stock td:first-child { width: 64px; }
 .size-stock td:nth-child(2) { width: 56px; }
 .size-stock .qty-input { width: 90px; }
+.size-stock tr.dropping td { opacity: 0.45; text-decoration: line-through; }
+.size-stock tr.dropping td:last-child { opacity: 1; text-decoration: none; }
+.low-text { display: block; color: var(--danger, #b3261e); }

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { hangPhoto, type Look, type RailPiece } from "@/lib/showcase";
 import { useBag } from "@/lib/bag";
-import { rupees } from "@/lib/format";
+import { photo as sizedPhoto, rupees, sizeShort, sizeWithWord } from "@/lib/format";
 import "./showcase.css";
 
 // Try the Look: the looks stand in a row in a white studio, the one in front sharp and the rest
@@ -276,7 +276,7 @@ export function TryTheLook({ looks, city }: { looks: Look[]; city?: string }) {
                   tabIndex={k < n ? 0 : -1}
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={photo} alt={k < n ? `${row.title}, worn by a model` : ""} draggable={false} loading={k < 4 ? "eager" : "lazy"} />
+                  <img src={sizedPhoto(photo, 960)} alt={k < n ? `${row.title}, worn by a model` : ""} draggable={false} loading={k < 4 ? "eager" : "lazy"} />
                 </button>
               );
             })}
@@ -354,7 +354,7 @@ export function TryTheLook({ looks, city }: { looks: Look[]; city?: string }) {
                     <sup>{index + 1}</sup>
                     {piece.isNew && <em>New</em>}
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img className={piece.hang ? "" : "blend"} src={hangPhoto(piece)} alt="" />
+                    <img className={piece.hang ? "" : "blend"} src={sizedPhoto(hangPhoto(piece), 320)} alt="" />
                   </button>
                   <div className="tl-piece-text">
                     <span className="tl-code">{piece.code}</span>
@@ -378,7 +378,7 @@ export function TryTheLook({ looks, city }: { looks: Look[]; city?: string }) {
                               setNotice("");
                             }}
                           >
-                            {size.size}
+                            {sizeShort(size.size)}
                             {size.few && <i aria-label="few left">•</i>}
                           </button>
                         ))}
@@ -388,7 +388,7 @@ export function TryTheLook({ looks, city }: { looks: Look[]; city?: string }) {
                   <button
                     type="button"
                     className={`tl-plus${added[piece.code] ? " done" : ""}`}
-                    aria-label={added[piece.code] ? `${piece.name} is in your bag` : chosen ? `Add the ${piece.name}, size ${piece.sizes.find((size) => size.code === chosen)?.size}` : `Choose a size for the ${piece.name}`}
+                    aria-label={added[piece.code] ? `${piece.name} is in your bag` : chosen ? `Add the ${piece.name}, ${sizeWithWord(piece.sizes.find((size) => size.code === chosen)?.size || "").toLowerCase()}` : `Choose a size for the ${piece.name}`}
                     onClick={() => (chosen && expanded ? addPiece(piece) : chosen && openSizes.length === 1 ? addPiece(piece) : setOpen(expanded ? null : piece.code))}
                   >
                     {added[piece.code] ? "✓" : chosen && expanded ? "Add" : "+"}
@@ -442,7 +442,7 @@ export function TryTheLook({ looks, city }: { looks: Look[]; city?: string }) {
                   aria-pressed={pieceSize(shown) === size.code}
                   onClick={() => setSizes({ ...sizes, [shown.code]: size.code })}
                 >
-                  {size.size}
+                  {sizeShort(size.size)}
                 </button>
               ))}
             </div>
@@ -467,7 +467,7 @@ export function TryTheLook({ looks, city }: { looks: Look[]; city?: string }) {
                   aria-label={piece.name}
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={hangPhoto(piece)} alt="" draggable={false} />
+                  <img src={sizedPhoto(hangPhoto(piece), 640)} alt="" draggable={false} />
                 </button>
               );
             })}

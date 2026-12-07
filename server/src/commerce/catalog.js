@@ -1,9 +1,13 @@
-import { Sku, Style } from "../models/index.js";
+import { Order, PurchaseOrder, Sku, StockLevel, StockMove, Style } from "../models/index.js";
+import { enqueue } from "../jobs/queue.js";
 import { isDuplicateKeyError } from "../db.js";
 
 const httpError = (status, message, code) => Object.assign(new Error(message), { status, code });
 
 export const SIZE_ORDER = ["XXS", "XS", "S", "M", "L", "XL", "XXL", "3XL", "4XL", "5XL", "FREE"];
+
+/** A size as customers read it: "M", or "Free size" for FREE, FREESIZE, FS, ONESIZE or OS. */
+export const sizeLabel = (size) => (/^(FREE(SIZE)?|FS|ONESIZE|OS)$/i.test(String(size).trim()) ? "Free size" : String(size));
 
 /** Sizes in the usual order (XS before S before M...), then numeric sizes, then anything else. */
 export function sortSizes(sizes) {
@@ -43,6 +47,37 @@ export async function addSizes({ tenantId, style, sizes, session }) {
   const fresh = sortSizes([...new Set(sizes.map((size) => String(size).trim().toUpperCase()).filter((size) => size && !existing.has(size)))]);
   if (!fresh.length) return [];
   return Sku.create(fresh.map((size) => ({ tenantId, styleId: style._id, styleCode: style.code, code: `${style.code}-${size}`, size, pricePaise: style.pricePaise })), { session, ordered: true });
+}
+
+/**
+ * Removes sizes that never had a piece: no stock moves, no stock, no orders and no purchase orders
+ * (a size typed by mistake, or S/M/L on a free-size piece). A size with any history stays (it shows as
+ * sold out). Sizes already sent to Meta's catalogue are taken off there too.
+ */
+export async function removeSizes({ tenantId, style, sizes, session }) {
+  const wanted = new Set(sizes.map((size) => String(size).trim().toUpperCase()).filter(Boolean));
+  const all = await Sku.find({ styleId: style._id }).session(session);
+  const picked = all.filter((sku) => wanted.has(sku.size));
+  if (picked.length && picked.length >= all.length) throw httpError(409, "A piece needs at least one size: add the right size first, then remove the others.", "LAST_SIZE");
+  const removed = [];
+  const kept = [];
+  for (const sku of picked) {
+    const levels = await StockLevel.find({ skuId: sku._id }).session(session).lean();
+    const used =
+      levels.some((level) => level.onHand || level.reserved) ||
+      (await StockMove.exists({ skuId: sku._id }).session(session)) ||
+      (await Order.exists({ "lines.skuId": sku._id }).session(session)) ||
+      (await PurchaseOrder.exists({ "lines.skuId": sku._id }).session(session));
+    if (used) {
+      kept.push(sku.size);
+      continue;
+    }
+    await StockLevel.deleteMany({ skuId: sku._id }, { session });
+    await Sku.deleteOne({ _id: sku._id }, { session });
+    removed.push(sku.size);
+    if (sku.metaSyncedAt) await enqueue("catalog.deleteMeta", { codes: [sku.code] }, { session });
+  }
+  return { removed, kept };
 }
 
 /** Changes a style. A new price goes to every size; any change is sent to Meta's catalogue. */

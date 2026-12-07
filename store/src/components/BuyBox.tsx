@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type CSSProperties } from "react";
 import { useBag } from "@/lib/bag";
-import { swatch } from "@/lib/format";
+import { swatch, isFreeSize, sizeName, sizeWithWord } from "@/lib/format";
 import type { SizeChart, Style } from "@/lib/types";
 import { SizeChartTable } from "./SizeChartTable";
 
@@ -16,6 +16,8 @@ export function BuyBox({ style, sizeChart, startSize, whatsapp = "" }: { style: 
   const [chart, setChart] = useState(false);
   const [nudge, setNudge] = useState(false);
   const size = style.sizes.find((row) => row.code === chosen);
+  // Every size a free size: no size chart, nothing to choose between.
+  const oneSize = style.sizes.length > 0 && style.sizes.every((row) => isFreeSize(row.size));
   const reserveNumber = whatsapp.replace(/\D/g, "");
   useEffect(() => setNudge(false), [chosen]);
 
@@ -36,8 +38,8 @@ export function BuyBox({ style, sizeChart, startSize, whatsapp = "" }: { style: 
         </div>
       )}
       <div className="size-head">
-        <b>{size ? `Size ${size.size}` : "Choose your size"}</b>
-        {sizeChart && (
+        <b>{size ? sizeWithWord(size.size) : oneSize ? "Free size: one size fits most" : "Choose your size"}</b>
+        {sizeChart && !oneSize && (
           <button className="link small" onClick={() => setChart(true)}>
             Size chart
           </button>
@@ -46,12 +48,12 @@ export function BuyBox({ style, sizeChart, startSize, whatsapp = "" }: { style: 
       <div className="sizes" role="radiogroup" aria-label="Size">
         {style.sizes.map((row) => (
           <button key={row.code} role="radio" aria-checked={row.code === chosen} className={`size${row.code === chosen ? " on" : ""}`} disabled={!row.inStock && !style.preorder} onClick={() => setChosen(row.code)} title={row.inStock || style.preorder ? "" : "Sold out in this size"}>
-            {row.size}
+            {sizeName(row.size)}
           </button>
         ))}
       </div>
       <div className="small" style={{ minHeight: 22 }}>
-        {size?.few ? <span className="low">Only a few left in {size.size}</span> : SIZING_WORDS[style.sizing] ? <span className="muted">{SIZING_WORDS[style.sizing]}</span> : null}
+        {size?.few ? <span className="low">Only a few left{isFreeSize(size.size) ? "" : ` in ${size.size}`}</span> : SIZING_WORDS[style.sizing] ? <span className="muted">{SIZING_WORDS[style.sizing]}</span> : null}
         {nudge && <span className="low">Choose a size first.</span>}
       </div>
       <div style={{ display: "grid", gap: 10, marginTop: 12 }}>
@@ -76,7 +78,7 @@ export function BuyBox({ style, sizeChart, startSize, whatsapp = "" }: { style: 
           </button>
         )}
       </div>
-      {chart && sizeChart && (
+      {chart && sizeChart && !oneSize && (
         <div className="dialog-back" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setChart(false)}>
           <div className="dialog" role="dialog" aria-modal="true" aria-label="Size chart">
             <h2>Size chart</h2>

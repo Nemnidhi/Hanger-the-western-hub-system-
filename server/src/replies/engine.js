@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import { Contact, Location, MediaTag, Order, ReplyLog, Sku, StockLevel, Style } from "../models/index.js";
 import { orderSizes, waIdFromPhone } from "../commerce/picks.js";
+import { sizeLabel } from "../commerce/catalog.js";
 import { statusWords } from "../commerce/messages.js";
 import { stateForAddress } from "../commerce/pincode.js";
 import { detectIntent, HANDOFF_INTENTS } from "./intents.js";
@@ -83,7 +84,7 @@ export function cardFor(piece, { size = "", storeUrl = "", waNumber = "" } = {})
   return {
     code: piece.code,
     title: piece.name.slice(0, 80),
-    subtitle: `${rupees(piece.pricePaise)} · ${piece.inStock.length ? `Sizes ${piece.inStock.join(" ")}` : "Sold out"}`.slice(0, 80),
+    subtitle: `${rupees(piece.pricePaise)} · ${piece.inStock.length ? `Sizes ${piece.inStock.map(sizeLabel).join(" ")}` : "Sold out"}`.slice(0, 80),
     image: piece.images[0] || "",
     buyUrl: store ? `${store}/p/${encodeURIComponent(piece.code.toLowerCase())}${wanted ? `?size=${encodeURIComponent(wanted)}` : ""}` : "",
     waUrl: waNumber ? `https://wa.me/${waNumber}?text=${encodeURIComponent(ask)}` : "",
@@ -137,7 +138,7 @@ async function ordersFor({ tenantId, customer, found }) {
   return { orders: [] };
 }
 
-const firstLine = (pieces) => pieces.slice(0, 3).map((piece) => `${piece.name}: ${rupees(piece.pricePaise)}${piece.inStock.length ? `, sizes in stock ${piece.inStock.join(", ")}` : ", sold out right now"}.`).join("\n");
+const firstLine = (pieces) => pieces.slice(0, 3).map((piece) => `${piece.name}: ${rupees(piece.pricePaise)}${piece.inStock.length ? `, sizes in stock ${piece.inStock.map(sizeLabel).join(", ")}` : ", sold out right now"}.`).join("\n");
 
 /**
  * Decides the answer to one message. `channel` is "whatsapp" or "instagram". `customer` is
@@ -220,9 +221,9 @@ export async function decideReply({ tenantId, config, settings, channel, text, p
       }
       const piece = named[0];
       if (size && piece.stock[size] > 0) out.text = `Yes! The ${piece.name} is in stock in ${size}: ${rupees(piece.pricePaise)}.${piece.stock[size] <= 2 ? " Only a few left." : ""}`;
-      else if (size && piece.sizes.includes(size)) out.text = `Sorry, ${size} is sold out in the ${piece.name}.${piece.inStock.length ? ` In stock: ${piece.inStock.join(", ")}.` : ""}`;
-      else if (size) out.text = `The ${piece.name} does not come in ${size}.${piece.inStock.length ? ` In stock: ${piece.inStock.join(", ")}.` : ""}`;
-      else out.text = piece.inStock.length ? `The ${piece.name} is in stock in ${piece.inStock.join(", ")}: ${rupees(piece.pricePaise)}.` : `Sorry, the ${piece.name} is sold out right now.`;
+      else if (size && piece.sizes.includes(size)) out.text = `Sorry, ${size} is sold out in the ${piece.name}.${piece.inStock.length ? ` In stock: ${piece.inStock.map(sizeLabel).join(", ")}.` : ""}`;
+      else if (size) out.text = `The ${piece.name} does not come in ${size}.${piece.inStock.length ? ` In stock: ${piece.inStock.map(sizeLabel).join(", ")}.` : ""}`;
+      else out.text = piece.inStock.length ? `The ${piece.name} is in stock in ${piece.inStock.map(sizeLabel).join(", ")}: ${rupees(piece.pricePaise)}.` : `Sorry, the ${piece.name} is sold out right now.`;
       const missing = !piece.inStock.length || (size && !(piece.stock[size] > 0));
       const alike = missing ? (await newest((other) => other.code !== piece.code && other.category === piece.category && (!size || other.stock[size] > 0))).slice(0, 3) : [];
       if (alike.length) out.text += `\n\nSimilar ${size ? `in ${size} ` : ""}in stock:`;

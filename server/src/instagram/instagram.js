@@ -113,10 +113,16 @@ export function createInstagramClient({ config, fetchImpl = fetch, wait = (ms) =
     if (response.ok) return data;
     // An expired or revoked Page key: look the Page up again on the next call.
     if (pageToken && data?.error?.code === 190) page = { at: 0, id: "", token: "" };
-    const outsideWindow = data?.error?.code === 10 || data?.error?.error_subcode === 2534022;
+    // Code 10 means "no permission": on a message the reply window has closed; on a post the key
+    // lacks the instagram_content_publish permission.
+    const messaging = String(path).includes("/messages");
+    const outsideWindow = messaging && (data?.error?.code === 10 || data?.error?.error_subcode === 2534022);
+    const noPublish = !messaging && method === "POST" && data?.error?.code === 10 && /\/media(_publish)?$/.test(String(path));
     const message = outsideWindow
       ? "Instagram refused: outside the reply window (code 10). Replies are allowed within 24 hours of her last message, or up to 7 days with Human Agent once Meta approves it."
-      : `Instagram refused (HTTP ${response.status}${data?.error?.code ? `, code ${data.error.code}` : ""}): ${data?.error?.message || "no details"}`;
+      : noPublish
+        ? "Instagram refused: the Instagram key is not allowed to post (code 10). Make a new key with the instagram_content_publish permission and put it on the server."
+        : `Instagram refused (HTTP ${response.status}${data?.error?.code ? `, code ${data.error.code}` : ""}): ${data?.error?.message || "no details"}`;
     if (response.status === 429 || response.status >= 500) throw new RetryableError(message);
     throw Object.assign(new Error(message), { permanent: true });
   }

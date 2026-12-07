@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { hangPhoto, type RailPiece } from "@/lib/showcase";
 import { useBag } from "@/lib/bag";
-import { rupees } from "@/lib/format";
+import { rupees, sizeWithWord, sizeShort, photo } from "@/lib/format";
 import { colourPaint, inkOn } from "@/lib/colours";
 import "./showcase.css";
 
@@ -189,7 +189,7 @@ export function HangerRail({ pieces, promises, brand }: { pieces: RailPiece[]; p
   const buy = () => {
     if (!piece || !chosenSize) return;
     add({ skuCode: chosenSize.code, slug: piece.slug, name: piece.name, size: chosenSize.size, colour: piece.colour, image: piece.images[0] || "", pricePaise: chosenSize.pricePaise });
-    setAdded(`${piece.name}, size ${chosenSize.size}, is in your bag.`);
+    setAdded(`${piece.name}, ${sizeWithWord(chosenSize.size).toLowerCase()}, is in your bag.`);
   };
 
   return (
@@ -232,7 +232,7 @@ export function HangerRail({ pieces, promises, brand }: { pieces: RailPiece[]; p
               >
                 <span className="hr-swing" ref={(element) => void (swings.current[index] = element)}>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img ref={(element) => void (photos.current[index] = element)} src={hangPhoto(row)} alt="" loading={index < 8 ? "eager" : "lazy"} draggable={false} />
+                  <img ref={(element) => void (photos.current[index] = element)} src={photo(hangPhoto(row), 640)} alt="" loading={index < 8 ? "eager" : "lazy"} draggable={false} />
                 </span>
                 <span className="hr-label">
                   {row.isNew && <em>New</em>}
@@ -260,7 +260,7 @@ export function HangerRail({ pieces, promises, brand }: { pieces: RailPiece[]; p
             <div className="hr-hang">
               <div className={`hr-figure${piece.hang ? "" : " blend"}${swapped ? " swap" : ""}`} key={`${piece.code}-${side}`} style={{ "--from": `${turn * 80}px` } as CSSProperties}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img ref={focusPhoto} src={hangPhoto(piece, side)} alt={piece.imageAlt || piece.name} draggable={false} />
+                <img ref={focusPhoto} src={photo(hangPhoto(piece, side), 960)} alt={piece.imageAlt || piece.name} draggable={false} />
               </div>
 
               {colours.length > 1 && (
@@ -273,7 +273,7 @@ export function HangerRail({ pieces, promises, brand }: { pieces: RailPiece[]; p
                         <button
                           type="button"
                           className={`hr-card${row.code === piece.code ? " on" : ""}${paint ? "" : " photo"}`}
-                          style={paint ? { background: paint, color: inkOn(paint) } : { backgroundImage: `url("${hangPhoto(row)}")` }}
+                          style={paint ? { background: paint, color: inkOn(paint) } : { backgroundImage: `url("${photo(hangPhoto(row), 320)}")` }}
                           aria-pressed={row.code === piece.code}
                           aria-label={`${row.colour || row.name}${row.inStock ? "" : ", sold out"}`}
                           onClick={() => pickColour(row.code)}
@@ -301,8 +301,8 @@ export function HangerRail({ pieces, promises, brand }: { pieces: RailPiece[]; p
                 {inStock.map((size, index) => (
                   <div key={size.code} className="hr-tag size" style={{ "--len": `${70 + ((index * 47) % 80)}px`, "--d": `${0.3 + index * 0.08}s` } as CSSProperties}>
                     <i className="hr-thread" />
-                    <button type="button" className={`hr-card${chosen === size.code ? " on" : ""}`} aria-pressed={chosen === size.code} aria-label={`Size ${size.size}${size.few ? ", few left" : ""}`} onClick={() => setSizes({ ...sizes, [piece.code]: size.code })}>
-                      {size.size}
+                    <button type="button" className={`hr-card${chosen === size.code ? " on" : ""}`} aria-pressed={chosen === size.code} aria-label={`${sizeWithWord(size.size)}${size.few ? ", few left" : ""}`} onClick={() => setSizes({ ...sizes, [piece.code]: size.code })}>
+                      {sizeShort(size.size)}
                       {size.few && <small>few</small>}
                     </button>
                   </div>
@@ -321,7 +321,7 @@ export function HangerRail({ pieces, promises, brand }: { pieces: RailPiece[]; p
                         key={row.code}
                         type="button"
                         className={row.code === piece.code ? "on" : ""}
-                        style={paint ? { background: paint } : { backgroundImage: `url("${hangPhoto(row)}")` }}
+                        style={paint ? { background: paint } : { backgroundImage: `url("${photo(hangPhoto(row), 320)}")` }}
                         aria-pressed={row.code === piece.code}
                         aria-label={row.colour || row.name}
                         title={row.colour || row.name}
@@ -348,7 +348,7 @@ export function HangerRail({ pieces, promises, brand }: { pieces: RailPiece[]; p
               <div className="hr-buy">
                 {inStock.length > 0 ? (
                   <button type="button" className="hr-add" disabled={!chosenSize} onClick={buy}>
-                    {chosenSize ? `Add size ${chosenSize.size} to bag` : "Pick a size tag"}
+                    {chosenSize ? `Add ${sizeWithWord(chosenSize.size).toLowerCase()} to bag` : "Pick a size tag"}
                   </button>
                 ) : (
                   <Link className="hr-add" href={`/p/${piece.slug}`}>

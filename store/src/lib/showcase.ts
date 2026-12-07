@@ -8,6 +8,8 @@ export type RailPiece = Style & {
   hang: string;
   /** The same from the back, when the studio had a back photo. */
   hangBack: string;
+  /** Without a cut-out: a flat photo of the piece on white (shown blended into the rail); "" when none. */
+  flat?: string;
   /** The same design in every colour on sale, this one included ([] = one colour only). */
   colours?: RailPiece[];
 };
@@ -44,7 +46,7 @@ export async function getShowcase(piece = ""): Promise<{ rail: RailPiece[]; look
 }
 
 /** The photo a piece hangs as: its studio cut-out, else its first photo. */
-export const hangPhoto = (piece: RailPiece, side: "front" | "back" = "front") => (side === "back" && piece.hangBack) || piece.hang || piece.images?.[0] || "";
+export const hangPhoto = (piece: RailPiece, side: "front" | "back" = "front") => (side === "back" && piece.hangBack) || piece.hang || piece.flat || piece.images?.[0] || "";
 
 /** One model in the turning ring: a photo, what it is and where a tap goes. */
 export interface RingFigure {

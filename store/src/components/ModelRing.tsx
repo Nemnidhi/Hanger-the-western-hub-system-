@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { rupees } from "@/lib/format";
+import { rupees, photo } from "@/lib/format";
 import "./showcase.css";
 
 // The models standing in a ring that turns a full circle, as on a turntable: the one in front large
@@ -178,7 +178,7 @@ export function ModelRing({ figures, label, compact = false, caption = true }: {
           }}
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={figure.src} alt="" draggable={false} loading={k < 4 ? "eager" : "lazy"} />
+          <img src={photo(figure.src, 960)} alt="" draggable={false} loading={k < 4 ? "eager" : "lazy"} />
         </button>
       ))}
       <div className="mr-fog" aria-hidden="true" />

@@ -78,5 +78,28 @@ export function createMetaCatalogHandlers({ config, fetchImpl = fetch, now = () 
         }
       }
     },
+
+    /** Takes removed sizes off Meta's catalogue. */
+    async "catalog.deleteMeta"({ codes = [] } = {}) {
+      if (!config.META_CATALOG_ID || !codes.length) return;
+      const url = `${config.META_GRAPH_BASE.replace(/\/$/, "")}/${config.META_GRAPH_VERSION}/${config.META_CATALOG_ID}/items_batch`;
+      let response;
+      try {
+        response = await fetchImpl(url, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${config.WHATSAPP_ACCESS_TOKEN}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ item_type: "PRODUCT_ITEM", requests: codes.slice(0, BATCH).map((code) => ({ method: "DELETE", data: { id: code } })) }),
+          signal: AbortSignal.timeout(30_000),
+        });
+      } catch (error) {
+        throw new RetryableError(`Could not reach Meta: ${error?.message}`);
+      }
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        const message = `Meta refused the catalogue removal (HTTP ${response.status}): ${data?.error?.message || "no details"}`;
+        if (response.status === 429 || response.status >= 500) throw new RetryableError(message);
+        throw new Error(message);
+      }
+    },
   };
 }

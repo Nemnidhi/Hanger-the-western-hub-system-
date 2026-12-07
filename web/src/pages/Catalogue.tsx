@@ -159,6 +159,8 @@ function StyleDialog({ style, suppliers, locations, canStock, onClose, onSaved }
   const into = place || (locations.find((location) => location.kind === "store") || locations[0])?.code || "";
   // A new style saved once (its pieces could not be added): later saves change it instead of making it again.
   const [madeId, setMadeId] = useState("");
+  // Sizes to take off (only ones with no pieces anywhere; the server also refuses any with history).
+  const [dropping, setDropping] = useState<string[]>([]);
   const [form, setForm] = useState(() => ({
     code: style?.code || "",
     name: style?.name || "",
@@ -204,10 +206,10 @@ function StyleDialog({ style, suppliers, locations, canStock, onClose, onSaved }
   const intoId = locations.find((location) => location.code === into)?._id;
   // Every size the style will have after saving: the ones it has, then the ones being added.
   const rows = [
-    ...(style?.sizes || []).map((size) => ({ size: size.size, code: size.code, barcode: true, now: size.stock.find((row) => row.locationId === intoId)?.onHand ?? 0 })),
-    ...[...new Set(sizes)].filter((size) => !(style?.sizes || []).some((row) => row.size === size)).map((size) => ({ size, code: `${styleCode}-${size}`, barcode: false, now: 0 })),
+    ...(style?.sizes || []).map((size) => ({ size: size.size, code: size.code, barcode: true, now: size.stock.find((row) => row.locationId === intoId)?.onHand ?? 0, empty: size.stock.every((row) => !row.onHand && !row.reserved) })),
+    ...[...new Set(sizes)].filter((size) => !(style?.sizes || []).some((row) => row.size === size)).map((size) => ({ size, code: `${styleCode}-${size}`, barcode: false, now: 0, empty: false })),
   ];
-  const adding = rows.map((row) => ({ ...row, qty: qty[row.size] || 0 })).filter((row) => row.qty > 0);
+  const adding = rows.map((row) => ({ ...row, qty: dropping.includes(row.size) ? 0 : qty[row.size] || 0 })).filter((row) => row.qty > 0);
   const pieces = adding.reduce((sum, row) => sum + row.qty, 0);
 
   function body() {
@@ -236,8 +238,14 @@ function StyleDialog({ style, suppliers, locations, canStock, onClose, onSaved }
     run(async () => {
       if (pieces && !into) throw new Error("Add a store or warehouse in Settings before adding pieces.");
       if (style) {
-        await api(`/api/styles/${style._id}`, { method: "PATCH", body: { ...body(), ...(status ? { status } : {}), ...(sizes.length ? { addSizes: sizes } : {}) } });
+        if (dropping.length && dropping.length >= rows.length) throw new Error("Keep at least one size: add the right size first, then remove the others.");
+        const saved = await api<{ keptSizes?: string[] }>(`/api/styles/${style._id}`, { method: "PATCH", body: { ...body(), ...(status ? { status } : {}), ...(sizes.length ? { addSizes: sizes } : {}), ...(dropping.length ? { removeSizes: dropping } : {}) } });
+        if (saved.keptSizes?.length) {
+          setDropping([]);
+          throw new Error(`Saved, but ${saved.keptSizes.join(", ")} stayed: it has had pieces or orders, so it is kept (shown as sold out).`);
+        }
         for (const size of style.sizes) {
+          if (dropping.includes(size.size)) continue;
           const barcode = (barcodes[size.code] || "").trim();
           if (barcode && barcode !== size.barcode) await api(`/api/skus/${size.code}`, { method: "PATCH", body: { barcode } });
         }
@@ -437,11 +445,12 @@ function StyleDialog({ style, suppliers, locations, canStock, onClose, onSaved }
                   <th>{style ? "Now" : ""}</th>
                   {canStock && <th>Add pieces</th>}
                   <th>Supplier's barcode (optional)</th>
+                  {style && <th />}
                 </tr>
               </thead>
               <tbody>
                 {rows.map((row) => (
-                  <tr key={row.code}>
+                  <tr key={row.code} className={dropping.includes(row.size) ? "dropping" : ""}>
                     <td>
                       <strong>{row.size}</strong>
                     </td>
@@ -469,10 +478,26 @@ function StyleDialog({ style, suppliers, locations, canStock, onClose, onSaved }
                         <span className="muted small-text">after saving</span>
                       )}
                     </td>
+                    {style && (
+                      <td>
+                        {row.barcode && row.empty && (
+                          <button
+                            type="button"
+                            className="btn small"
+                            onClick={() => setDropping(dropping.includes(row.size) ? dropping.filter((size) => size !== row.size) : [...dropping, row.size])}
+                            title={dropping.includes(row.size) ? "Keep this size" : "Take this size off: it has no pieces anywhere"}
+                            aria-label={dropping.includes(row.size) ? `Keep size ${row.size}` : `Remove size ${row.size}`}
+                          >
+                            {dropping.includes(row.size) ? "Keep" : "Remove"}
+                          </button>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
             </table>
+            {dropping.length > 0 && <span className="small-text low-text">{dropping.join(", ")} will be taken off this piece when you save.</span>}
             <span className="muted small-text">
               {pieces
                 ? `${pieces} piece${pieces > 1 ? "s" : ""} will be added${locations.length > 1 ? ` into ${locations.find((location) => location.code === into)?.name || into}` : ""} when you save, and their price tags open to print.`
