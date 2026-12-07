@@ -61,6 +61,7 @@ export function publicStyle(style, skus, stock, now = new Date()) {
     occasion: style.attributes?.occasion || [],
     sizing: style.sizing || "true",
     pairsWith: style.pairsWith || [],
+    design: style.design || "",
     pricePaise: prices.length ? Math.min(...prices) : style.pricePaise,
     listPaise: publicMarkdown ? style.markdown.listPaise : 0,
     offPct: publicMarkdown ? style.markdown.pct : 0,

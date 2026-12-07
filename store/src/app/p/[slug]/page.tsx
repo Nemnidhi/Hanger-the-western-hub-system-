@@ -7,6 +7,8 @@ import { Gallery } from "@/components/Gallery";
 import { BuyBox } from "@/components/BuyBox";
 import { rupees, titleCase } from "@/lib/format";
 import { brandOf } from "@/lib/brand";
+import { getShowcase, ringOfPiece } from "@/lib/showcase";
+import { ModelRing } from "@/components/ModelRing";
 
 export const revalidate = 60;
 
@@ -32,6 +34,8 @@ export default async function ProductPage({ params, searchParams }: Props) {
   if (!data) notFound();
   const { style, pairs, sizeChart } = data;
   const brand = brandOf(info).name;
+  // The piece's model photos staff chose, standing in a ring that turns.
+  const look = (await getShowcase(style.code)).looks.find((row) => row.key === style.code && row.photos.length > 1);
 
   // Google's product data: one offer per size, in stock or not.
   const jsonLd = {
@@ -122,6 +126,17 @@ export default async function ProductPage({ params, searchParams }: Props) {
           </p>
         </div>
       </div>
+      {look && (
+        <section className="mr-studio" aria-label={`${style.name} on the model`}>
+          <div className="mr-studio-head">
+            <div className="eyebrow">All the way round</div>
+            <h2>
+              On <em>the model</em>
+            </h2>
+          </div>
+          <ModelRing compact caption={false} figures={ringOfPiece(look)} label={`${style.name} on the model, turning`} />
+        </section>
+      )}
       {pairs.length > 0 && (
         <section className="block" style={{ paddingTop: 0 }}>
           <div className="sec-head">

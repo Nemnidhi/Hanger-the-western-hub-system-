@@ -62,6 +62,8 @@ const schema = z.object({
   PHOTOROOM_API_BASE: z.url().default("https://image-api.photoroom.com"),
   // Photoroom's Remove Background API (the cheap basic plan): the cut-out behind the white and backdrop photos.
   PHOTOROOM_SEGMENT_BASE: z.url().default("https://sdk.photoroom.com"),
+  // The website rail shows studio cut-outs only when they are clean (auto: not with a sandbox key).
+  SHOWCASE_CUTOUTS: z.enum(["auto", "always", "never"]).default("auto"),
   // Google's Gemini image model for the AI model photos (about a third of Photoroom's price).
   GEMINI_API_KEY: optional(z.string().min(20)),
   GEMINI_API_BASE: z.url().default("https://generativelanguage.googleapis.com"),

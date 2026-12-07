@@ -23,6 +23,8 @@ export interface Style {
   occasion: string[];
   sizing: "true" | "runs_small" | "runs_large";
   pairsWith: string[];
+  /** The same design in other colours share this code ("" = one colour only). */
+  design?: string;
   pricePaise: number;
   listPaise: number;
   offPct: number;

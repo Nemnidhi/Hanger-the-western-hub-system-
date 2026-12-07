@@ -5,11 +5,15 @@ import { ProductCard } from "@/components/ProductCard";
 import { HeroLight } from "@/components/HeroLight";
 import { backdrop, occasionWords, rupees } from "@/lib/format";
 import { brandOf } from "@/lib/brand";
+import { getShowcase, ringOfLooks } from "@/lib/showcase";
+import { HeroRing } from "@/components/HeroRing";
+import { HangerRail } from "@/components/HangerRail";
+import { TryTheLook } from "@/components/TryTheLook";
 
 export const revalidate = 60;
 
 export default async function Home() {
-  const [catalog, info] = await Promise.all([getCatalog({ sort: "new" }), getInfo()]);
+  const [catalog, info, showcase] = await Promise.all([getCatalog({ sort: "new" }), getInfo(), getShowcase()]);
   const styles = catalog?.styles || [];
   const inStock = styles.filter((style) => style.inStock);
   const rail = inStock.filter((style) => style.images[0]).slice(0, 3);
@@ -19,73 +23,83 @@ export default async function Home() {
   const lookPreview = (["top", "bottom", "layer"] as const).map((part) => inStock.find((style) => style.part === part && style.images[0])).filter((style): style is (typeof inStock)[number] => Boolean(style));
   const tiers = info?.loyalty.tiers || [];
   const { name: brand, line, city, about } = brandOf(info);
+  const promises = ["New pieces every week", "Free delivery across India", "7 days size exchange", ...(info?.cod.enabled ? ["Cash on delivery"] : []), city ? `Try it on at our ${city} store` : "Try it on at our store"];
+
+  const heroText = (
+    <>
+      <h1>
+        <span className="line">
+          <span>Dressed for</span>
+        </span>
+        <span className="line">
+          <span>
+            <em>wherever tonight goes.</em>
+          </span>
+        </span>
+      </h1>
+      <p className="lead">{about || `${line} picked piece by piece at our ${city ? `${city} ` : ""}store, ready to wear from head to toe.`}</p>
+      <div className="hero-ctas">
+        <Link className="btn dark" href="/shop?sort=new">
+          Shop new in <span aria-hidden="true">→</span>
+        </Link>
+        {occasions[0] && (
+          <Link className="btn ghost" href="#moods">
+            Shop by mood
+          </Link>
+        )}
+      </div>
+      <div className="hero-meta">
+        <span>
+          <b>Free</b>delivery across India
+        </span>
+        <span>
+          <b>7 days</b>size exchange
+        </span>
+        {info?.cod.enabled && (
+          <span>
+            <b>COD</b>on most pincodes
+          </span>
+        )}
+      </div>
+    </>
+  );
 
   return (
     <>
-      <HeroLight
-        note={`${inStock.length} pieces on the rail`}
-        text={
-          <>
-            <h1>
-              <span className="line">
-                <span>Dressed for</span>
-              </span>
-              <span className="line">
-                <span>
-                  <em>wherever tonight goes.</em>
-                </span>
-              </span>
-            </h1>
-            <p className="lead">{about || `${line} picked piece by piece at our ${city ? `${city} ` : ""}store, ready to wear from head to toe.`}</p>
-            <div className="hero-ctas">
-              <Link className="btn dark" href="/shop?sort=new">
-                Shop new in <span aria-hidden="true">→</span>
-              </Link>
-              {occasions[0] && (
-                <Link className="btn ghost" href="#moods">
-                  Shop by mood
+      {showcase.looks.length > 0 ? (
+        <HeroRing note={`${inStock.length} pieces on the rail`} text={heroText} figures={ringOfLooks(showcase.looks)} />
+      ) : (
+        <HeroLight
+          note={`${inStock.length} pieces on the rail`}
+          text={heroText}
+          rail={
+            <div className="rail-stage" aria-label="On the rail now">
+              <div className="rail" />
+              <div className="rail-items">
+                {rail.map((style) => (
+                  <Link key={style.code} className="rail-item" href={`/p/${style.slug}`} style={{ "--bg": backdrop(style.code) } as CSSProperties}>
+                    <div className="hook" />
+                    <div className="photo">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={style.images[0]} alt={style.imageAlt || style.name} />
+                    </div>
+                  </Link>
+                ))}
+              </div>
+              {rail[0] && (
+                <Link className="rail-tag" href={`/p/${rail[0].slug}`}>
+                  <span className="small muted">Just in</span>
+                  <b>{rail[0].name}</b>
+                  {rupees(rail[0].pricePaise)}
                 </Link>
               )}
             </div>
-            <div className="hero-meta">
-              <span>
-                <b>Free</b>delivery across India
-              </span>
-              <span>
-                <b>7 days</b>size exchange
-              </span>
-              {info?.cod.enabled && (
-                <span>
-                  <b>COD</b>on most pincodes
-                </span>
-              )}
-            </div>
-          </>
-        }
-        rail={
-          <div className="rail-stage" aria-label="On the rail now">
-            <div className="rail" />
-            <div className="rail-items">
-              {rail.map((style) => (
-                <Link key={style.code} className="rail-item" href={`/p/${style.slug}`} style={{ "--bg": backdrop(style.code) } as CSSProperties}>
-                  <div className="hook" />
-                  <div className="photo">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={style.images[0]} alt={style.imageAlt || style.name} />
-                  </div>
-                </Link>
-              ))}
-            </div>
-            {rail[0] && (
-              <Link className="rail-tag" href={`/p/${rail[0].slug}`}>
-                <span className="small muted">Just in</span>
-                <b>{rail[0].name}</b>
-                {rupees(rail[0].pricePaise)}
-              </Link>
-            )}
-          </div>
-        }
-      />
+          }
+        />
+      )}
+
+      <HangerRail pieces={showcase.rail} promises={promises} brand={brand} />
+      {showcase.looks.length > 0 && <TryTheLook looks={showcase.looks} city={city} />}
 
       {occasions.length > 0 && (
         <section className="block moods" id="moods">

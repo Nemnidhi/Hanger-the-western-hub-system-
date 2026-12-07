@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Fraunces, Manrope } from "next/font/google";
+import { Fraunces, Inter_Tight, Manrope } from "next/font/google";
 import "./globals.css";
 import { BagProvider } from "@/lib/bag";
 import { Header } from "@/components/Header";
@@ -11,6 +11,8 @@ import { brandOf, brandColours } from "@/lib/brand";
 
 const serif = Fraunces({ subsets: ["latin"], variable: "--font-serif", style: ["normal", "italic"], display: "swap" });
 const sans = Manrope({ subsets: ["latin"], variable: "--font-sans", display: "swap" });
+// The home page showcase (the rail, Try the Look): a tight grotesk, as on a studio's lookbook.
+const grotesk = Inter_Tight({ subsets: ["latin"], variable: "--font-grotesk", weight: ["400", "500", "700", "800"], display: "swap" });
 
 export async function generateMetadata(): Promise<Metadata> {
   const info = await getInfo();
@@ -30,7 +32,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const info = await getInfo();
   const brand = brandOf(info);
   return (
-    <html lang="en-IN" className={`${serif.variable} ${sans.variable}`} style={brandColours(brand.colour)}>
+    <html lang="en-IN" className={`${serif.variable} ${sans.variable} ${grotesk.variable}`} style={brandColours(brand.colour)}>
       <body>
         <BagProvider>
           <AttributionKeeper />

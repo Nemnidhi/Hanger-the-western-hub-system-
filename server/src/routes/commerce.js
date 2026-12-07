@@ -58,6 +58,8 @@ const styleFields = {
   outfitPart: z.enum(["", "dress", "top", "bottom", "layer", "other"]).optional(),
   sizing: z.enum(["true", "runs_small", "runs_large"]).optional(),
   pairsWith: z.array(z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9-]{2,23}$/, "a style code")).max(12).optional(),
+  // The same design in other colours: one code shared by the colours of one article.
+  design: z.string().trim().toUpperCase().regex(/^([A-Z0-9][A-Z0-9-]{0,23})?$/, "letters, digits and dashes").optional(),
   // From the photo studio, editable in the catalogue.
   highlights: z.array(z.string().trim().max(80)).max(6).optional(),
   imageAlt: z.string().max(300).optional(),

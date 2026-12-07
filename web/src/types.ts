@@ -44,6 +44,7 @@ export interface Style {
   outfitPart?: "" | "dress" | "top" | "bottom" | "layer" | "other";
   sizing?: "true" | "runs_small" | "runs_large";
   pairsWith?: string[];
+  design?: string;
   highlights?: string[];
   imageAlt?: string;
   social?: { instagramCaption: string; hashtags: string[] };

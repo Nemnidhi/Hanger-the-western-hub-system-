@@ -3,7 +3,8 @@ import { RetryableError } from "../jobs/queue.js";
 
 // AI model photos through Google's Gemini image model (Nano Banana, the shop's own API key), about a
 // third of Photoroom's price per photo. Gemini gets the front (and back) photo and is asked to show
-// that exact piece worn by a model in the pose asked for, as a 4:5 JPEG. It is a general image model,
+// that exact piece worn by a model in the pose asked for, as a 4:5 JPEG on pure white (so the website
+// can stand the model in its own white studio, as in "Try the Look"). It is a general image model,
 // so staff check every photo matches the piece before it is used (the studio marks them "AI").
 
 const POSE_WORDS = {
@@ -21,7 +22,8 @@ export function modelPrompt({ pose = "standing", hasBack = false, notes = "", lo
     `The reference photo${hasBack ? "s show" : " shows"} one garment from a women's fashion boutique${hasBack ? " (first photo: the front, second: the back)" : ""}.`,
     `Create a photorealistic e-commerce fashion photo of this exact garment worn by ${look || "a young Indian woman model"}, full length, ${POSE_WORDS[pose] || POSE_WORDS.standing}.`,
     "Keep the garment exactly as in the reference: the same colour, print or pattern, fabric texture, neckline, sleeves, length, buttons, trims and fit. Do not add or remove any detail.",
-    "Plain light studio background, soft even lighting, sharp focus on the garment. Simple neutral footwear and no other clothing that hides the garment. No text, no logos, no watermark.",
+    "The whole figure from head to toe, centred, with a little white space above the head and below the feet.",
+    "A seamless pure white (#FFFFFF) studio background with nothing else in it, and only a soft contact shadow under the feet; soft even lighting, sharp focus on the garment. Simple neutral footwear and no other clothing that hides the garment. No text, no logos, no watermark.",
     notes ? `Notes from the shop about the piece: ${notes}` : "",
   ].filter(Boolean).join("\n");
 }

@@ -25,6 +25,7 @@ import { createUploadsRouter } from "./routes/uploads.js";
 import { createRazorpayWebhookRouter } from "./payments/handlers.js";
 import { createCourierWebhookRouter } from "./shipping/courier.js";
 import { createShopRouter, createFeedRouter } from "./routes/shop.js";
+import { createShowcaseRouter } from "./routes/showcase.js";
 import { createAdsRouter } from "./routes/ads.js";
 import { createInstagramRouter } from "./routes/instagram.js";
 import { createInstagramWebhookRouter } from "./instagram/instagram.js";
@@ -93,6 +94,7 @@ export function createApp({ config, logger, fetchImpl, services = createServices
   app.use(createBuyingRouter({ config }));
   app.use(createBriefRouter({ config }));
   app.use(createShopRouter({ config, services }));
+  app.use(createShowcaseRouter({ config }));
   app.use(createAdsRouter({ config, services }));
   app.use(createInstagramRouter({ config, fetchImpl: services.fetchImpl }));
 

@@ -142,6 +142,7 @@ function StyleDialog({ style, suppliers, onClose, onSaved }: { style: Style | nu
     outfitPart: style?.outfitPart || "",
     sizing: style?.sizing || "true",
     pairsWith: (style?.pairsWith || []).join(", "),
+    design: style?.design || "",
     supplierId: style?.supplierId || "",
     supplierStyleRef: style?.supplierStyleRef || "",
     hsn: style?.hsn || "",
@@ -183,6 +184,7 @@ function StyleDialog({ style, suppliers, onClose, onSaved }: { style: Style | nu
       outfitPart: form.outfitPart,
       sizing: form.sizing,
       pairsWith: form.pairsWith.split(/[\s,]+/).map((code) => code.trim().toUpperCase()).filter(Boolean).slice(0, 12),
+      design: form.design.trim().toUpperCase(),
       ...(form.supplierId ? { supplierId: form.supplierId } : {}),
       supplierStyleRef: form.supplierStyleRef.trim(),
       ...(form.hsn.trim() ? { hsn: form.hsn.trim() } : {}),
@@ -312,6 +314,11 @@ function StyleDialog({ style, suppliers, onClose, onSaved }: { style: Style | nu
           <div className="field span-2">
             <label htmlFor="pairs">Goes with (style codes, for outfit picks)</label>
             <input id="pairs" className="input" value={form.pairsWith} onChange={set("pairsWith")} placeholder="BTM-012, JKT-010" />
+          </div>
+          <div className="field">
+            <label htmlFor="design">Same design, other colours</label>
+            <input id="design" className="input" value={form.design} onChange={set("design")} placeholder="e.g. CRD-9" maxLength={24} />
+            <small className="muted">Give every colour of this article the same code; the website shows them as colour tags.</small>
           </div>
           <div className="field">
             <label htmlFor="supplier">Supplier</label>

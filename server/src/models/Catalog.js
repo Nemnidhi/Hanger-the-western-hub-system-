@@ -63,6 +63,9 @@ const styleSchema = new mongoose.Schema(
     outfitPart: { type: String, enum: ["", "dress", "top", "bottom", "layer", "other"], default: "" },
     sizing: { type: String, enum: ["true", "runs_small", "runs_large"], default: "true" },
     pairsWith: { type: [String], default: [] },
+    // The same design in other colours: styles with the same design code are one article in several
+    // colours (the website shows them as colour choices). "" = no other colours.
+    design: { type: String, default: "", trim: true, uppercase: true, maxlength: 24 },
     images: { type: [String], default: [] },
     // From the photo studio (staff can edit): short selling points, the photo's alt text for the
     // website, and the Instagram caption with its hashtags (without the #).
