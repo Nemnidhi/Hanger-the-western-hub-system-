@@ -3,6 +3,7 @@ import { api, can, type Me } from "../api";
 import { uploadPhoto } from "../photos";
 import { rupees } from "../format";
 import { Dialog, Notice, toPaise, useLoad, useRun } from "../ui";
+import { BulkUpload } from "./BulkUpload";
 import { TagDialog, type TagLine } from "./Tags";
 import type { Location, Style, Supplier } from "../types";
 
@@ -18,6 +19,7 @@ export function Catalogue({ me }: { me: Me }) {
   const [q, setQ] = useState("");
   const [editing, setEditing] = useState<Style | "new" | null>(null);
   const [tagging, setTagging] = useState<Style | null>(null);
+  const [bulk, setBulk] = useState(false);
   const styles = useLoad<{ styles: Style[] }>(`/api/styles${status ? `?status=${status}` : ""}`);
   const locations = useLoad<{ locations: Location[] }>("/api/locations");
   const suppliers = useLoad<{ suppliers: Supplier[] }>("/api/suppliers");
@@ -38,9 +40,14 @@ export function Catalogue({ me }: { me: Me }) {
       <div className="detail-head">
         <h1>{lowOnly ? "Down to the last piece" : "Catalogue"}</h1>
         {canWrite && (
-          <button className="btn primary" onClick={() => setEditing("new")}>
-            Add style
-          </button>
+          <div className="toolbar-actions">
+            <button className="btn" onClick={() => setBulk(true)}>
+              Bulk upload
+            </button>
+            <button className="btn primary" onClick={() => setEditing("new")}>
+              Add style
+            </button>
+          </div>
         )}
       </div>
       <div className="toolbar">
@@ -113,6 +120,7 @@ export function Catalogue({ me }: { me: Me }) {
         })}
       </div>
       {styles.data && !shown.length && <div className="empty">No styles here yet.</div>}
+      {bulk && <BulkUpload locations={locs} onClose={() => setBulk(false)} onDone={styles.reload} />}
       {tagging && (
         <TagDialog
           title={`Price tags · ${tagging.code} ${tagging.name}`}

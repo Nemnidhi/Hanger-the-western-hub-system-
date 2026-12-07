@@ -8,6 +8,8 @@ import { audit } from "../audit.js";
 import { httpError, parseBody, route } from "./validate.js";
 import { addSizes, createStyle, updateStyle } from "../commerce/catalog.js";
 import { nextStyleCode } from "../commerce/codes.js";
+import { IMPORT_MAX_ROWS, checkImport, runImport } from "../commerce/importStyles.js";
+import { can } from "../auth/permissions.js";
 import { adjustStock, receiveStock } from "../commerce/stock.js";
 import { purchaseMonth, purchasesCsv, recordBill } from "../commerce/purchases.js";
 import { createTransfer, ewayBillData } from "../commerce/transfers.js";
@@ -178,6 +180,20 @@ export function createCommerceRouter({ config, services }) {
     const { sizes, ...data } = body;
     const result = await withTransaction((session) => createStyle({ tenantId, data: toStyleData(data), sizes, session }));
     await audit({ req, action: "style.create", meta: { styleId: result.style._id, code: result.style.code } });
+    res.status(201).json(result);
+  }));
+
+  // Bulk upload from a spreadsheet: check first (dryRun, nothing saved), then make the drafts.
+  router.post("/api/styles/import", requireAuth(), requirePermission("catalog:write"), route(async (req, res) => {
+    const body = parseBody(z.object({ rows: z.array(z.record(z.string(), z.unknown())).min(1).max(IMPORT_MAX_ROWS, `at most ${IMPORT_MAX_ROWS} rows at a time`), location: z.string().trim().max(20).default(""), dryRun: z.boolean().default(true) }), req);
+    const hasStock = body.rows.some((row) => row.stock && typeof row.stock === "object" && Object.values(row.stock).some((qty) => Number(qty) > 0));
+    if (hasStock && !can(req.user.role, "stock:write")) throw httpError(403, "Your role cannot receive stock: leave the stock column empty.", "FORBIDDEN");
+    if (body.dryRun) {
+      const { _plan, _place, ...check } = await checkImport({ tenantId, rows: body.rows, location: body.location });
+      return res.json(check);
+    }
+    const result = await runImport({ tenantId, rows: body.rows, location: body.location, by: req.user.name });
+    await audit({ req, action: "style.import", meta: { made: result.made.length, failed: result.failed.length, skipped: result.problems, pieces: result.made.reduce((sum, row) => sum + row.pieces, 0), location: body.location } });
     res.status(201).json(result);
   }));
 
