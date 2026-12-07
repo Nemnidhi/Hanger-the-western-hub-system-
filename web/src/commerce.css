@@ -441,3 +441,12 @@ tr.clickable:hover td { background: color-mix(in srgb, var(--accent) 6%, transpa
   .bill-jump { display: flex; justify-content: space-between; align-items: center; position: sticky; bottom: max(10px, env(safe-area-inset-bottom, 0px)); margin-top: 12px; width: 100%; border: 0; border-radius: 12px; padding: 14px 18px; background: var(--accent); color: var(--accent-ink); font-size: 16px; font-weight: 600; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25); cursor: pointer; z-index: 5; }
 }
 .shots figure .btn.crop-btn { top: auto; right: auto; left: 4px; bottom: 22px; font-size: 11px; padding: 0 8px; }
+
+/* Style dialog: pieces and barcodes per size. */
+.stock-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.size-stock { width: 100%; border-collapse: collapse; }
+.size-stock th { text-align: left; font-size: 12px; font-weight: 600; color: var(--muted, #888); padding: 4px 6px; }
+.size-stock td { padding: 4px 6px; vertical-align: middle; }
+.size-stock td:first-child { width: 64px; }
+.size-stock td:nth-child(2) { width: 56px; }
+.size-stock .qty-input { width: 90px; }

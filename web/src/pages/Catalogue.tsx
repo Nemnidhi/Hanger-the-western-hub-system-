@@ -20,6 +20,8 @@ export function Catalogue({ me }: { me: Me }) {
   const [editing, setEditing] = useState<Style | "new" | null>(null);
   const [tagging, setTagging] = useState<Style | null>(null);
   const [bulk, setBulk] = useState(false);
+  // Tags for the pieces just added in the style dialog.
+  const [printing, setPrinting] = useState<{ title: string; lines: TagLine[] } | null>(null);
   const styles = useLoad<{ styles: Style[] }>(`/api/styles${status ? `?status=${status}` : ""}`);
   const locations = useLoad<{ locations: Location[] }>("/api/locations");
   const suppliers = useLoad<{ suppliers: Supplier[] }>("/api/suppliers");
@@ -128,13 +130,35 @@ export function Catalogue({ me }: { me: Me }) {
           onClose={() => setTagging(null)}
         />
       )}
-      {editing && <StyleDialog style={editing === "new" ? null : editing} suppliers={suppliers.data?.suppliers || []} onClose={() => setEditing(null)} onSaved={() => (setEditing(null), styles.reload())} />}
+      {printing && <TagDialog title={printing.title} lines={printing.lines} onClose={() => setPrinting(null)} />}
+      {editing && (
+        <StyleDialog
+          style={editing === "new" ? null : editing}
+          suppliers={suppliers.data?.suppliers || []}
+          locations={locs}
+          canStock={can(me, "stock:write")}
+          onClose={() => setEditing(null)}
+          onSaved={(added) => {
+            setEditing(null);
+            styles.reload();
+            if (added) setPrinting(added);
+          }}
+        />
+      )}
     </div>
   );
 }
 
-function StyleDialog({ style, suppliers, onClose, onSaved }: { style: Style | null; suppliers: Supplier[]; onClose: () => void; onSaved: () => void }) {
+type Added = { title: string; lines: TagLine[] };
+
+function StyleDialog({ style, suppliers, locations, canStock, onClose, onSaved }: { style: Style | null; suppliers: Supplier[]; locations: Location[]; canStock: boolean; onClose: () => void; onSaved: (added: Added | null) => void }) {
   const { busy, error, run } = useRun();
+  // Pieces to add, per size, into one location (the store by default); received when the style is saved.
+  const [qty, setQty] = useState<Record<string, number>>({});
+  const [place, setPlace] = useState("");
+  const into = place || (locations.find((location) => location.kind === "store") || locations[0])?.code || "";
+  // A new style saved once (its pieces could not be added): later saves change it instead of making it again.
+  const [madeId, setMadeId] = useState("");
   const [form, setForm] = useState(() => ({
     code: style?.code || "",
     name: style?.name || "",
@@ -176,6 +200,15 @@ function StyleDialog({ style, suppliers, onClose, onSaved }: { style: Style | nu
   }, [style, ownCode, form.category]);
   const set = (key: keyof typeof form) => (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setForm({ ...form, [key]: event.target.value });
   const sizes = form.sizes.split(/[\s,]+/).map((size) => size.trim().toUpperCase()).filter(Boolean);
+  const styleCode = (style?.code || form.code).trim().toUpperCase();
+  const intoId = locations.find((location) => location.code === into)?._id;
+  // Every size the style will have after saving: the ones it has, then the ones being added.
+  const rows = [
+    ...(style?.sizes || []).map((size) => ({ size: size.size, code: size.code, barcode: true, now: size.stock.find((row) => row.locationId === intoId)?.onHand ?? 0 })),
+    ...[...new Set(sizes)].filter((size) => !(style?.sizes || []).some((row) => row.size === size)).map((size) => ({ size, code: `${styleCode}-${size}`, barcode: false, now: 0 })),
+  ];
+  const adding = rows.map((row) => ({ ...row, qty: qty[row.size] || 0 })).filter((row) => row.qty > 0);
+  const pieces = adding.reduce((sum, row) => sum + row.qty, 0);
 
   function body() {
     const price = toPaise(form.price);
@@ -201,18 +234,35 @@ function StyleDialog({ style, suppliers, onClose, onSaved }: { style: Style | nu
 
   const save = (status?: Style["status"]) =>
     run(async () => {
+      if (pieces && !into) throw new Error("Add a store or warehouse in Settings before adding pieces.");
       if (style) {
         await api(`/api/styles/${style._id}`, { method: "PATCH", body: { ...body(), ...(status ? { status } : {}), ...(sizes.length ? { addSizes: sizes } : {}) } });
         for (const size of style.sizes) {
           const barcode = (barcodes[size.code] || "").trim();
           if (barcode && barcode !== size.barcode) await api(`/api/skus/${size.code}`, { method: "PATCH", body: { barcode } });
         }
+      } else if (madeId) {
+        await api(`/api/styles/${madeId}`, { method: "PATCH", body: { ...body(), ...(status ? { status } : {}) } });
       } else {
         if (!sizes.length) throw new Error("Give at least one size.");
-        const created = await api<{ style: { _id: string } }>("/api/styles", { method: "POST", body: { code: form.code.trim().toUpperCase(), sizes, ...body() } });
+        const created = await api<{ style: { _id: string } }>("/api/styles", { method: "POST", body: { code: styleCode, sizes, ...body() } });
+        setMadeId(created.style._id);
         if (status === "live") await api(`/api/styles/${created.style._id}`, { method: "PATCH", body: { status: "live" } });
       }
-      onSaved();
+      if (pieces) {
+        try {
+          await api("/api/stock/receive", { method: "POST", body: { location: into, items: adding.map((row) => ({ skuCode: row.code, qty: row.qty })), note: "Added in the catalogue" } });
+        } catch (problem) {
+          throw new Error(`The style is saved, but the pieces were not added: ${(problem as Error).message}`);
+        }
+        const price = toPaise(form.price);
+        onSaved({
+          title: `Price tags · ${styleCode} ${form.name.trim()} · ${pieces} new piece${pieces > 1 ? "s" : ""}`,
+          lines: adding.map((row) => ({ item: { code: row.code, name: form.name.trim(), size: row.size, pricePaise: price }, qty: row.qty })),
+        });
+        return;
+      }
+      onSaved(null);
     });
 
   async function onFiles(files: FileList | null) {
@@ -366,17 +416,68 @@ function StyleDialog({ style, suppliers, onClose, onSaved }: { style: Style | nu
           </div>
         </div>
 
-        {style && style.sizes.length > 0 && (
+        {rows.length > 0 && (
           <div className="field">
-            <label>Barcodes (scan into each box)</label>
-            <div className="barcodes">
-              {style.sizes.map((size) => (
-                <label key={size.code} className="barcode">
-                  <span>{size.size}</span>
-                  <input className="input" value={barcodes[size.code] || ""} onChange={(event) => setBarcodes({ ...barcodes, [size.code]: event.target.value })} onKeyDown={(event) => event.key === "Enter" && event.preventDefault()} aria-label={`Barcode for ${size.code}`} />
-                </label>
-              ))}
+            <div className="stock-head">
+              <label>Pieces{canStock ? " (type how many you have of each size)" : ""}</label>
+              {canStock && locations.length > 1 && (
+                <select className="input auto" value={into} onChange={(event) => setPlace(event.target.value)} aria-label="Pieces go into">
+                  {locations.map((location) => (
+                    <option key={location._id} value={location.code}>
+                      Into {location.name}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
+            <table className="size-stock">
+              <thead>
+                <tr>
+                  <th>Size</th>
+                  <th>{style ? "Now" : ""}</th>
+                  {canStock && <th>Add pieces</th>}
+                  <th>Supplier's barcode (optional)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.code}>
+                    <td>
+                      <strong>{row.size}</strong>
+                    </td>
+                    <td className="muted">{style ? row.now : ""}</td>
+                    {canStock && (
+                      <td>
+                        <input
+                          className="input qty-input"
+                          type="number"
+                          min={0}
+                          max={500}
+                          inputMode="numeric"
+                          value={qty[row.size] || ""}
+                          placeholder="0"
+                          onChange={(event) => setQty({ ...qty, [row.size]: Math.min(500, Math.max(0, Math.floor(Number(event.target.value) || 0))) })}
+                          onKeyDown={(event) => event.key === "Enter" && event.preventDefault()}
+                          aria-label={`Pieces of ${row.size} to add`}
+                        />
+                      </td>
+                    )}
+                    <td>
+                      {row.barcode ? (
+                        <input className="input" value={barcodes[row.code] || ""} onChange={(event) => setBarcodes({ ...barcodes, [row.code]: event.target.value })} onKeyDown={(event) => event.key === "Enter" && event.preventDefault()} aria-label={`Supplier's barcode for ${row.code}`} placeholder="scan, only if it has one" />
+                      ) : (
+                        <span className="muted small-text">after saving</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <span className="muted small-text">
+              {pieces
+                ? `${pieces} piece${pieces > 1 ? "s" : ""} will be added${locations.length > 1 ? ` into ${locations.find((location) => location.code === into)?.name || into}` : ""} when you save, and their price tags open to print.`
+                : "Our own price tags carry their barcode; scan a supplier's barcode only if the piece came with one."}
+            </span>
           </div>
         )}
 
