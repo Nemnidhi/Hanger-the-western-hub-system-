@@ -6,6 +6,7 @@ import { withTransaction } from "../db.js";
 import { httpError, parseBody, route } from "./validate.js";
 import * as orders from "../commerce/orders.js";
 import { schedulePicksFollowUp } from "../commerce/picksSend.js";
+import { waIdFromPhone } from "../commerce/picks.js";
 import {
   accountView,
   bagLeft,
@@ -39,6 +40,8 @@ export function createShopRouter({ config, services }) {
   const razorpayReady = Boolean(services?.razorpay);
   const secure = config.NODE_ENV === "production";
   const standIn = config.SHOP_CODE_STAND_IN && (config.NODE_ENV !== "production" || config.DEMO_MODE);
+  const reviewWaId = config.REVIEW_LOGIN_PHONE && config.REVIEW_LOGIN_CODE ? waIdFromPhone(config.REVIEW_LOGIN_PHONE) : "";
+  const review = reviewWaId ? { waId: reviewWaId, code: config.REVIEW_LOGIN_CODE } : null;
 
   const signedIn = async (req) => {
     const found = await customerFor(req, { tenantId });
@@ -109,7 +112,7 @@ export function createShopRouter({ config, services }) {
   // ---- Sign-in -------------------------------------------------------------------------------------
   router.post("/api/shop/login/code", route(async (req, res) => {
     const body = parseBody(z.object({ phone: z.string().max(20) }), req);
-    const result = await sendLoginCode({ tenantId, phone: body.phone, ip: req.ip, standIn, withTransaction });
+    const result = await sendLoginCode({ tenantId, phone: body.phone, ip: req.ip, standIn, review, withTransaction });
     res.json({ sent: true, via: result.via, ...(result.devCode ? { devCode: result.devCode } : {}) });
   }));
 
@@ -185,7 +188,7 @@ export function createShopRouter({ config, services }) {
     const attribution = body.attribution && (body.attribution.source || body.attribution.campaign || body.attribution.fbclid)
       ? { ...body.attribution, landedAt: body.attribution.landedAt ? new Date(body.attribution.landedAt) : null, ip: String(req.ip || "").slice(0, 60), userAgent: String(req.get("user-agent") || "").slice(0, 300) }
       : { ip: String(req.ip || "").slice(0, 60), userAgent: String(req.get("user-agent") || "").slice(0, 300) };
-    const order = await withTransaction((session) => placeWebsiteOrder({ tenantId, contact, items: body.items, address: body.address, method: body.method, code: body.code, redeem: body.redeem, attribution, razorpayReady, session }));
+    const order = await withTransaction((session) => placeWebsiteOrder({ tenantId, contact, items: body.items, address: body.address, method: body.method, code: body.code, redeem: body.redeem, attribution, razorpayReady, review: Boolean(reviewWaId) && contact.waId === reviewWaId, session }));
     res.status(201).json({ order: customerOrder(order, await getSettings(tenantId)) });
   }));
 

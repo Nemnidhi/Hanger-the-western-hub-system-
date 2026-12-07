@@ -107,6 +107,11 @@ const schema = z.object({
 
   // Courier booking through Shiprocket, on the brand's own Shiprocket account. Use a separate API
   // user (Shiprocket > Settings > API), not the main login. "none": tracking numbers are typed in by hand.
+  // A reviewer's sign-in (Razorpay / Meta checking the website): this one number signs in with this
+  // fixed code instead of a WhatsApp code. Its orders can only be paid online and are marked TEST.
+  // Leave both empty once the review is done.
+  REVIEW_LOGIN_PHONE: optional(z.string().trim().regex(/^[6-9]\d{9}$/, "REVIEW_LOGIN_PHONE: a 10-digit mobile number")),
+  REVIEW_LOGIN_CODE: optional(z.string().trim().regex(/^\d{6}$/, "REVIEW_LOGIN_CODE: 6 digits")),
   SHIPPING_PROVIDER: z.enum(["none", "shiprocket"]).default("none"),
   SHIPROCKET_EMAIL: optional(z.email()),
   SHIPROCKET_PASSWORD: optional(z.string().min(6)),
@@ -117,6 +122,7 @@ const schema = z.object({
 }).superRefine((value, ctx) => {
   const razorpay = [value.RAZORPAY_KEY_ID, value.RAZORPAY_KEY_SECRET, value.RAZORPAY_WEBHOOK_SECRET].filter(Boolean).length;
   if (razorpay && razorpay < 3) ctx.addIssue({ code: "custom", path: ["RAZORPAY_KEY_ID"], message: "Set all three Razorpay settings, or none" });
+  if (Boolean(value.REVIEW_LOGIN_PHONE) !== Boolean(value.REVIEW_LOGIN_CODE)) ctx.addIssue({ code: "custom", path: ["REVIEW_LOGIN_PHONE"], message: "Set both REVIEW_LOGIN_PHONE and REVIEW_LOGIN_CODE, or neither" });
   const live = value.NODE_ENV === "production" && !value.DEMO_MODE;
   if (value.DEMO_MODE && !/\/[^/?]*demo[^/?]*(\?|$)/i.test(value.MONGODB_URI)) ctx.addIssue({ code: "custom", path: ["DEMO_MODE"], message: "DEMO_MODE needs a database with demo in its name" });
   if (value.STUDIO_STAND_IN && live) ctx.addIssue({ code: "custom", path: ["STUDIO_STAND_IN"], message: "STUDIO_STAND_IN is for development only" });

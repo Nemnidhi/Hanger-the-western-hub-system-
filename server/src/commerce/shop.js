@@ -203,9 +203,10 @@ async function contactAndChat({ tenantId, waId, session }) {
 /**
  * Sends a 6-digit sign-in code to her WhatsApp: the authentication template (Settings > Website),
  * or plain text when her chat window is open. At most one a minute and 5 an hour per number, 20 an
- * hour per address. `standIn` (development only) sends nothing and returns the code.
+ * hour per address. `standIn` (development only) sends nothing and returns the code. `review`
+ * ({ waId, code }, from REVIEW_LOGIN_*): that one number's code is the fixed one and nothing is sent.
  */
-export async function sendLoginCode({ tenantId, phone, ip = "", standIn = false, withTransaction, now = new Date() }) {
+export async function sendLoginCode({ tenantId, phone, ip = "", standIn = false, review = null, withTransaction, now = new Date() }) {
   const waId = waIdFromPhone(phone);
   if (!waId) throw httpError(400, "Type your 10-digit mobile number", "BAD_PHONE");
   const hourAgo = new Date(now.getTime() - 3600_000);
@@ -214,6 +215,10 @@ export async function sendLoginCode({ tenantId, phone, ip = "", standIn = false,
   if (recent.length >= 5) throw httpError(429, "Too many codes for this number. Try again in an hour.", "TOO_MANY");
   if (ip && (await LoginCode.countDocuments({ tenantId, ip, createdAt: trusted({ $gte: hourAgo }) })) >= 20) throw httpError(429, "Too many sign-in codes from here. Try again later.", "TOO_MANY");
 
+  if (review?.waId && review.waId === waId) {
+    await LoginCode.create({ tenantId, waId, codeHash: sha(`${waId}:${review.code}`), ip: String(ip).slice(0, 64), expiresAt: new Date(now.getTime() + CODE_MS) });
+    return { sent: true, via: "review", waId };
+  }
   const settings = await getSettings(tenantId);
   const template = settings.shop?.loginTemplate;
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
@@ -330,7 +335,7 @@ export async function shopQuote({ tenantId, contact, items, code = "", redeem = 
  * (the page waits for it). COD: scored; low risk is confirmed now, medium waits for her to confirm on
  * the page, high needs online payment. Runs inside the caller's transaction.
  */
-export async function placeWebsiteOrder({ tenantId, contact, items, address, method, code = "", redeem = 0, attribution = null, razorpayReady, session, now = new Date() }) {
+export async function placeWebsiteOrder({ tenantId, contact, items, address, method, code = "", redeem = 0, attribution = null, razorpayReady, review = false, session, now = new Date() }) {
   const settings = await getSettings(tenantId, session);
   const location = await onlineLocation({ tenantId, settings, session });
   const lines = await priceLines({ tenantId, items, settings, session });
@@ -341,6 +346,9 @@ export async function placeWebsiteOrder({ tenantId, contact, items, address, met
   const itemsPaise = lines.reduce((sum, line) => sum + line.unitPaise * line.qty, 0);
   const options = paymentOptions({ totals: { totalPaise: itemsPaise } }, settings, razorpayReady);
   if (method === "prepaid" && !options.prepaidAllowed) throw httpError(409, "Online payment is not available yet. Choose cash on delivery.", "NO_PAYMENTS");
+  // The reviewer's account (REVIEW_LOGIN_*): online payment only, so an unpaid test order lapses
+  // on its own and never reaches the packing table.
+  if (review && method === "cod") throw httpError(409, "This is the review account: choose Pay online to see the payment page.", "REVIEW_PREPAID_ONLY");
   if (method === "cod" && !options.codAllowed) throw httpError(409, "Cash on delivery is not available for this order. Pay online instead.", "NO_COD");
 
   const text = String(address.address || "").trim();
@@ -358,7 +366,7 @@ export async function placeWebsiteOrder({ tenantId, contact, items, address, met
     contactId: contact._id,
     attribution: attribution || undefined,
     conversationId: conversation?._id || null,
-    customer: { name, phone: contact.waId },
+    customer: { name: review ? `TEST ${name}`.slice(0, 80) : name, phone: contact.waId },
     locationId: location._id,
     lines,
     totals: { itemsPaise, totalPaise: itemsPaise },
@@ -370,7 +378,11 @@ export async function placeWebsiteOrder({ tenantId, contact, items, address, met
     chatStep: "",
     stockState: "held",
     holdUntil: new Date(now.getTime() + settings.paymentHoldMinutes * 60_000),
-    history: [historyEntry("customer", "placed", `${lines.reduce((sum, line) => sum + line.qty, 0)} piece(s) via website`, now), historyEntry("customer", "address", `${pincode}${state.state ? `, ${state.state}` : ""}`, now)],
+    history: [
+      historyEntry("customer", "placed", `${lines.reduce((sum, line) => sum + line.qty, 0)} piece(s) via website`, now),
+      historyEntry("customer", "address", `${pincode}${state.state ? `, ${state.state}` : ""}`, now),
+      ...(review ? [historyEntry("system", "test", "TEST: placed from the review sign-in (REVIEW_LOGIN_PHONE), not a customer", now)] : []),
+    ],
   });
   if (quote?.points.used) await redeemPoints({ tenantId, contact, order, points: quote.points.used, by: "customer", session, now });
   await Contact.updateOne({ _id: contact._id }, { $set: { lastAddress: { name, address: order.shipTo.address, pincode }, ...(contact.name ? {} : name ? { name } : {}) } }, { session });

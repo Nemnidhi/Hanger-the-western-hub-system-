@@ -11,6 +11,7 @@ export function SignIn({ onSignedIn, title = "Sign in with WhatsApp" }: { onSign
   const [offers, setOffers] = useState(false);
   const [sent, setSent] = useState(false);
   const [devCode, setDevCode] = useState("");
+  const [reviewing, setReviewing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -18,8 +19,9 @@ export function SignIn({ onSignedIn, title = "Sign in with WhatsApp" }: { onSign
     setBusy(true);
     setError("");
     try {
-      const result = await shop<{ sent: boolean; devCode?: string }>("/login/code", { method: "POST", body: { phone } });
+      const result = await shop<{ sent: boolean; via?: string; devCode?: string }>("/login/code", { method: "POST", body: { phone } });
       setSent(true);
+      setReviewing(result.via === "review");
       setDevCode(result.devCode || "");
     } catch (failure) {
       setError(errorText(failure));
@@ -64,9 +66,10 @@ export function SignIn({ onSignedIn, title = "Sign in with WhatsApp" }: { onSign
       ) : (
         <form onSubmit={(event) => (event.preventDefault(), verify())} style={{ display: "grid", gap: 12 }}>
           <div className="field">
-            <label htmlFor="code">The code on your WhatsApp</label>
+            <label htmlFor="code">{reviewing ? "The review code you were given" : "The code on your WhatsApp"}</label>
             <input id="code" className="input" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))} placeholder="6 digits" style={{ letterSpacing: "0.3em", fontSize: 20 }} />
           </div>
+          {reviewing && <div className="notice">Review sign-in: no WhatsApp message is sent to this number. Orders from it can only be paid online and are marked TEST.</div>}
           {devCode && <div className="notice warn">Test mode: no WhatsApp is connected, so the code is {devCode}.</div>}
           <label className="check">
             <input type="checkbox" checked={offers} onChange={(event) => setOffers(event.target.checked)} />
