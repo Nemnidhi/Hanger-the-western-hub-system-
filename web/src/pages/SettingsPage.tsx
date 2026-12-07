@@ -268,6 +268,7 @@ function WebsiteForm({ settings, canWrite, onSaved }: { settings: Settings; canW
     supportEmail: shop.supportEmail || "",
     supportPhone: shop.supportPhone || "",
     whatsappNumber: shop.whatsappNumber || "",
+    upiId: shop.upiId || "",
     instagram: shop.instagram || "",
     grievanceName: shop.grievanceName || "",
     shippingNote: shop.shippingNote || "",
@@ -307,6 +308,10 @@ function WebsiteForm({ settings, canWrite, onSaved }: { settings: Settings; canW
           <div className="field">
             <label htmlFor="shop-wa">WhatsApp number</label>
             <input id="shop-wa" className="input" maxLength={20} value={form.whatsappNumber} onChange={set("whatsappNumber")} placeholder="91 98xxxxxxxx" />
+          </div>
+          <div className="field">
+            <label htmlFor="shop-upi">UPI ID (the counter's payment QR)</label>
+            <input id="shop-upi" className="input" maxLength={80} value={form.upiId} onChange={set("upiId")} placeholder="thehanger@okhdfc" />
           </div>
           <div className="field">
             <label htmlFor="shop-ig">Instagram handle</label>

@@ -121,16 +121,22 @@ type Engine = "gemini" | "photoroom" | "compare";
 const rs = (value: number) => `Rs ${value < 10 ? value.toFixed(1) : Math.round(value).toLocaleString("en-IN")}`;
 
 /**
- * Crops one piece out of a photo (a supplier's collage): drag a box over the piece. The crop is made at
- * the photo's full size, so nothing is blurred more than it has to be.
+ * Crops a piece out of a photo (a supplier's collage, or the front and the back side by side): drag a box
+ * over the piece. "Use, and cut another" keeps the photo open for the next piece (the back). The crop is
+ * made at the photo's full size, so nothing is blurred more than it has to be.
  */
-function CropDialog({ file, onDone, onCancel }: { file: File; onDone: (file: File) => void; onCancel: () => void }) {
-  const [url] = useState(() => URL.createObjectURL(file));
+function CropDialog({ file, onDone, onCancel, onMore }: { file: File; onDone: (file: File) => void; onCancel: () => void; onMore?: (file: File) => void }) {
+  // The photo shown while cropping: a blob: address (the staff app's CSP allows blob: images for this).
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    const made = URL.createObjectURL(file);
+    setUrl(made);
+    return () => URL.revokeObjectURL(made);
+  }, [file]);
   const image = useRef<HTMLImageElement>(null);
   const [box, setBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const start = useRef<{ x: number; y: number } | null>(null);
   const [failed, setFailed] = useState("");
-  useEffect(() => () => URL.revokeObjectURL(url), [url]);
 
   const point = (event: ReactPointerEvent) => {
     const rect = image.current!.getBoundingClientRect();
@@ -148,7 +154,8 @@ function CropDialog({ file, onDone, onCancel }: { file: File; onDone: (file: Fil
   };
   const up = () => (start.current = null);
 
-  async function use(whole: boolean) {
+  const [cut, setCut] = useState(0);
+  async function use(whole: boolean, more = false) {
     const img = image.current!;
     const scale = img.naturalWidth / img.getBoundingClientRect().width;
     const area = whole || !box || box.w < 20 || box.h < 20 ? { x: 0, y: 0, w: img.naturalWidth, h: img.naturalHeight } : { x: box.x * scale, y: box.y * scale, w: box.w * scale, h: box.h * scale };
@@ -161,28 +168,45 @@ function CropDialog({ file, onDone, onCancel }: { file: File; onDone: (file: Fil
     context.drawImage(img, area.x, area.y, area.w, area.h, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
     if (!blob) return setFailed("Could not crop this photo; try another.");
-    onDone(new File([blob], "supplier-crop.jpg", { type: "image/jpeg" }));
+    const piece = new File([blob], `crop-${cut + 1}.jpg`, { type: "image/jpeg" });
+    if (more && onMore) {
+      onMore(piece);
+      setCut((value) => value + 1);
+      setBox(null);
+      return;
+    }
+    onDone(piece);
   }
 
   return (
     <div className="dialog-backdrop" role="presentation">
       <div className="dialog crop-dialog" role="dialog" aria-modal="true" aria-label="Crop the piece">
-        <h2>Crop the piece</h2>
-        <p className="muted small-text">Drag a box around the one piece you want (the hanger photo works best). Leave out the supplier&apos;s logo, text and other pieces.</p>
+        <h2>{cut ? `Crop piece ${cut + 1}` : "Crop the piece"}</h2>
+        <p className="muted small-text">
+          Drag a box around the piece. Leave out logos, text and other pieces. Front and back in one picture? Box the front, choose <b>Use, and cut another</b>, then box the back.
+          {cut ? ` ${cut} cut so far.` : ""}
+        </p>
         <div className="crop-area" onPointerDown={down} onPointerMove={move} onPointerUp={up}>
-          <img ref={image} src={url} alt="The supplier's photo" draggable={false} />
+          {url && <img ref={image} src={url} alt="The photo to crop" draggable={false} />}
           {box && box.w > 0 && <div className="crop-box" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
         </div>
         <Notice>{failed}</Notice>
         <div className="row-actions">
           <button className="btn primary" onClick={() => use(false)} disabled={!box || box.w < 20 || box.h < 20}>
-            Use this part
+            {cut ? "Use this part, done" : "Use this part"}
           </button>
-          <button className="btn" onClick={() => use(true)}>
-            Use the whole photo
-          </button>
+          {onMore && (
+            <button className="btn" onClick={() => use(false, true)} disabled={!box || box.w < 20 || box.h < 20}>
+              Use, and cut another
+            </button>
+          )}
+          {!cut && (
+            <button className="btn" onClick={() => use(true)}>
+              Use the whole photo
+            </button>
+          )}
           <button className="btn" onClick={onCancel}>
-            Cancel
+            {cut ? "Done" : "Cancel"}
           </button>
         </div>
       </div>
@@ -219,12 +243,15 @@ function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: Studio
   const input = useRef<HTMLInputElement>(null);
   // From a supplier's catalogue photo: the piece is cropped out of the collage before upload.
   const [preorder, setPreorder] = useState(false);
-  const [cropping, setCropping] = useState<File | null>(null);
+  // Any photo can be cropped: the one being cropped (index = the photo it replaces; -1 = a new one).
+  const [cropping, setCropping] = useState<{ file: File; index: number } | null>(null);
+  // The photos as chosen (before shrinking), so a crop is cut from the full-size original.
+  const originals = useRef(new Map<string, File>());
 
   async function add(files: FileList | null) {
     if (!files?.length) return;
     if (preorder) {
-      setCropping(files[0]);
+      setCropping({ file: files[0], index: -1 });
       if (input.current) input.current.value = "";
       return;
     }
@@ -236,7 +263,11 @@ function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: Studio
     setError("");
     try {
       const urls: string[] = [];
-      for (const file of files.slice(0, 4 - photos.length)) urls.push(await uploadPhoto(file));
+      for (const file of files.slice(0, 4 - photos.length)) {
+        const url = await uploadPhoto(file);
+        originals.current.set(url, file);
+        urls.push(url);
+      }
       setPhotos((list) => [...list, ...urls].slice(0, 4));
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
@@ -244,6 +275,32 @@ function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: Studio
       setUploading(false);
       if (input.current) input.current.value = "";
     }
+  }
+
+  /** A cropped piece in place of photo `index`, or as a new photo. */
+  async function placeCrop(file: File, index: number) {
+    setUploading(true);
+    setError("");
+    try {
+      const url = await uploadPhoto(file);
+      originals.current.set(url, file);
+      setPhotos((list) => (index >= 0 && index < list.length ? list.map((item, at) => (at === index ? url : item)) : [...list, url].slice(0, 4)));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function cropPhoto(index: number) {
+    const url = photos[index];
+    let file = originals.current.get(url);
+    if (!file) {
+      const blob = await fetch(url, { credentials: "same-origin" }).then((response) => (response.ok ? response.blob() : null)).catch(() => null);
+      if (!blob) return setError("Could not open this photo to crop it.");
+      file = new File([blob], "photo.jpg", { type: blob.type || "image/jpeg" });
+    }
+    setCropping({ file, index });
   }
 
   const start = () =>
@@ -273,11 +330,18 @@ function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: Studio
       )}
       {cropping && (
         <CropDialog
-          file={cropping}
+          file={cropping.file}
           onCancel={() => setCropping(null)}
           onDone={(file) => {
+            const { index } = cropping;
             setCropping(null);
-            void upload([file]);
+            void placeCrop(file, index);
+          }}
+          // The first cut replaces the photo; each further cut is added after it (the back, a detail).
+          onMore={(file) => {
+            const { index } = cropping;
+            void placeCrop(file, index);
+            setCropping({ ...cropping, index: -1 });
           }}
         />
       )}
@@ -288,6 +352,9 @@ function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: Studio
             <figcaption className="muted small-text">{index === 0 ? "Front" : index === 1 ? "Back" : `Detail ${index - 1}`}</figcaption>
             <button className="btn small" onClick={() => setPhotos((list) => list.filter((item) => item !== url))} aria-label="Remove photo">
               ×
+            </button>
+            <button className="btn small crop-btn" onClick={() => void cropPhoto(index)} aria-label={`Crop the ${index === 0 ? "front" : index === 1 ? "back" : "detail"} photo`} title="Crop: cut the piece out, or the front and back out of one picture">
+              Crop
             </button>
           </figure>
         ))}

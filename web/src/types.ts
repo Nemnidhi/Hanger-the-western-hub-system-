@@ -185,7 +185,7 @@ export interface Settings {
   buying?: { coverDays: number; leadDays: number; minMarkupPct: number; trialDays: number; calendar: { name: string; date: string; yearly: boolean; buyWeeksBefore: number; categories: string[]; note: string }[] };
   loyalty?: { enabled: boolean; rupeesPerPoint: number; pointValuePaise: number; maxRedeemPct: number; minRedeemPoints: number; referrerPoints: number; referralDiscountPct: number; tiers: { name: string; minSpendPaise: number; multiplier: number; perk: string }[] };
   tags?: { brandLine: string; qrUrl: string; footer: string; showName: boolean; widthMm: number; heightMm: number };
-  shop?: { whatsappNumber?: string; instagram?: string; supportEmail?: string; supportPhone?: string; grievanceName?: string; shippingNote?: string; returnsNote?: string; loginTemplate?: { name?: string; language?: string } };
+  shop?: { whatsappNumber?: string; upiId?: string; instagram?: string; supportEmail?: string; supportPhone?: string; grievanceName?: string; shippingNote?: string; returnsNote?: string; loginTemplate?: { name?: string; language?: string } };
 }
 
 export type PickPart = "size" | "pair" | "colour" | "occasion" | "taste" | "push";

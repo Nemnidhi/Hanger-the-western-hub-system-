@@ -105,6 +105,8 @@ const settingsSchema = new mongoose.Schema(
     shop: {
       loginTemplate: { name: { type: String, default: "" }, language: { type: String, default: "en" } },
       whatsappNumber: { type: String, default: "" },
+      // The shop's UPI ID: the counter shows a QR with the bill's amount for the customer to scan.
+      upiId: { type: String, default: "", trim: true, lowercase: true, maxlength: 80 },
       instagram: { type: String, default: "" },
       // Shown on the website's contact and policy pages (payment gateways and the e-commerce rules
       // ask for a reachable email and phone, and a grievance officer by name).

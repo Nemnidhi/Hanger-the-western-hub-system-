@@ -39,7 +39,7 @@ export function createApp({ config, logger, fetchImpl, services = createServices
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
   // Photos customers send on Instagram (and post thumbnails) are shown straight from Meta's CDN.
-  app.use(helmet({ contentSecurityPolicy: { directives: { "img-src": ["'self'", "data:", "https://lookaside.fbsbx.com", "https://*.cdninstagram.com", "https://*.fbcdn.net"] } } }));
+  app.use(helmet({ contentSecurityPolicy: { directives: { "img-src": ["'self'", "data:", "blob:", "https://lookaside.fbsbx.com", "https://*.cdninstagram.com", "https://*.fbcdn.net"] } } }));
 
   app.use((req, res, next) => {
     req.id = req.get("x-request-id") || randomUUID();

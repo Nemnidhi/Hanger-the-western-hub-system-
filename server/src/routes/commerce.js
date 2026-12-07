@@ -556,6 +556,7 @@ export function createCommerceRouter({ config, services }) {
           .object({
             loginTemplate: templateRef.optional(),
             whatsappNumber: z.string().trim().max(20).optional(),
+            upiId: z.union([z.literal(""), z.string().trim().toLowerCase().regex(/^[a-z0-9._-]{2,256}@[a-z][a-z0-9.-]{1,64}$/, "a UPI ID like thehanger@okhdfc")]).optional(),
             instagram: z.string().trim().max(60).optional(),
             supportEmail: z.union([z.literal(""), z.email().max(120)]).optional(),
             supportPhone: z.union([z.literal(""), z.string().trim().regex(/^\+?[\d\s-]{10,16}$/, "a phone number")]).optional(),
