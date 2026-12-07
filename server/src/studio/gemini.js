@@ -7,23 +7,34 @@ import { RetryableError } from "../jobs/queue.js";
 // can stand the model in its own white studio, as in "Try the Look"). It is a general image model,
 // so staff check every photo matches the piece before it is used (the studio marks them "AI").
 
+// Poses with some life in them (a lookbook, not a passport photo), each keeping the garment in view.
 const POSE_WORDS = {
-  standing: "standing straight, facing the camera, arms relaxed",
-  "34turn": "turned three-quarters to the side, looking at the camera",
-  walkingforward: "walking towards the camera mid-stride",
-  handinpocket: "one hand on the hip, relaxed",
-  overtheshoulder: "looking back over the shoulder",
-  powerstance: "a confident stance, feet apart",
-  back: "seen from behind, showing the back of the garment",
+  standing: "standing tall and at ease, weight on one leg, shoulders relaxed, one hand lightly at her side and the other resting near the hip, facing the camera",
+  "34turn": "turned three-quarters to the side with an easy, confident posture, looking at the camera",
+  walkingforward: "walking towards the camera mid-stride with energy, arms moving naturally",
+  handinpocket: "one hand on the hip, the other relaxed, a confident, playful stance",
+  overtheshoulder: "turned away and looking back over the shoulder with a smile",
+  powerstance: "a strong, confident stance, feet apart, chin slightly up",
+  back: "seen from behind, showing the back of the garment, head turned slightly to the side",
 };
 
-export function modelPrompt({ pose = "standing", hasBack = false, notes = "", look = "" }) {
+// Who wears it, when the shop has not described its own model (Settings > Photo studio > Model look).
+const DEFAULT_LOOK =
+  "a stylish, confident young Indian woman model with a warm, natural smile and lively eyes, polished fresh makeup (defined eyes and brows, soft blush, a rosy-nude lip), glowing healthy skin, and softly styled hair (open soft waves, or a sleek low bun for formal pieces)";
+
+/** When the supplier's picture shows the design in several colours: which one to make. */
+const colourLine = (colour) => (colour ? `The reference may show this design in several colours: show only the ${colour} version, exactly as that one looks in the reference.` : "");
+
+export function modelPrompt({ pose = "standing", hasBack = false, notes = "", look = "", colour = "" }) {
   return [
     `The reference photo${hasBack ? "s show" : " shows"} one garment from a women's fashion boutique${hasBack ? " (first photo: the front, second: the back)" : ""}.`,
-    `Create a photorealistic e-commerce fashion photo of this exact garment worn by ${look || "a young Indian woman model"}, full length, ${POSE_WORDS[pose] || POSE_WORDS.standing}.`,
-    "Keep the garment exactly as in the reference: the same colour, print or pattern, fabric texture, neckline, sleeves, length, buttons, trims and fit. Do not add or remove any detail.",
+    colourLine(colour),
+    `Create a photorealistic, high-end fashion e-commerce photo, the kind a premium Indian fashion label puts on its website, of this exact garment worn by ${look || DEFAULT_LOOK}, full length, ${POSE_WORDS[pose] || POSE_WORDS.standing}.`,
+    `Keep the garment exactly as in the reference: the same colour${colour ? ` (${colour})` : ""}, print or pattern, fabric texture, neckline, sleeves, length, buttons, trims and fit. Do not add or remove any detail.`,
+    "The model looks alive and engaging, not stiff or blank: a natural expression, relaxed hands, good posture. Small tasteful earrings are fine; stylish footwear that suits the outfit. Nothing else that hides the garment.",
     "The whole figure from head to toe, centred, with a little white space above the head and below the feet.",
-    "A seamless pure white (#FFFFFF) studio background with nothing else in it, and only a soft contact shadow under the feet; soft even lighting, sharp focus on the garment. Simple neutral footwear and no other clothing that hides the garment. No text, no logos, no watermark.",
+    "Bright, clean high-key studio lighting: a large soft key light from the front-side with gentle fill, a subtle rim light separating the model from the background, flattering light on the face. Crisp, vibrant and true-to-life colour, good contrast, never grey, flat or washed out.",
+    "A seamless pure white (#FFFFFF) studio background with nothing else in it, and only a soft contact shadow under the feet; sharp focus on the garment and the face. No text, no logos, no watermark.",
     notes ? `Notes from the shop about the piece: ${notes}` : "",
   ].filter(Boolean).join("\n");
 }
@@ -34,7 +45,7 @@ const PART_WORDS = {
 };
 
 /** The prompt for a product photo with no model: one part of a set on its own, or a close-up. */
-export function productPrompt({ part = "top", hasBack = false, notes = "" }) {
+export function productPrompt({ part = "top", hasBack = false, notes = "", colour = "" }) {
   const reference = `The reference photo${hasBack ? "s show" : " shows"} clothing from a women's fashion boutique${hasBack ? " (first photo: the front, second: the back)" : ""}, photographed by the shop on a hanger or laid flat.`;
   const keep = "Keep everything exactly as in the reference: the same colour and shade, print or pattern, fabric texture and knit, buttons, braid, embroidery, trims, pockets, collar, zip and proportions. Do not add, remove or restyle any detail.";
   const lines = part === "detail"
@@ -51,6 +62,7 @@ export function productPrompt({ part = "top", hasBack = false, notes = "" }) {
         keep,
         "No model, no hanger, no clips, no hands, no visible mannequin, nothing else from the reference photo. Accurate colour under soft even studio light. No text, no logos, no watermark.",
       ];
+  if (colour) lines.splice(1, 0, colourLine(colour));
   if (notes) lines.push(`Notes from the shop about the piece: ${notes}`);
   return lines.join("\n");
 }
@@ -73,12 +85,12 @@ export function geminiFromConfig(config, fetchImpl = fetch) {
   return {
     name: "gemini",
     /** Returns { buffer, mediaType } for one model photo from `images` ([front, back?]). */
-    model({ images, pose, notes = "", look = "" }) {
-      return generate(modelPrompt({ pose, hasBack: images.length > 1, notes, look }), images);
+    model({ images, pose, notes = "", look = "", colour = "" }) {
+      return generate(modelPrompt({ pose, hasBack: images.length > 1, notes, look, colour }), images);
     },
     /** A product photo with no model: part "top" / "bottom" of a set on its own, or "detail" (a close-up). */
-    product({ images, part = "top", notes = "" }) {
-      return generate(productPrompt({ part, hasBack: images.length > 1, notes }), images);
+    product({ images, part = "top", notes = "", colour = "" }) {
+      return generate(productPrompt({ part, hasBack: images.length > 1, notes, colour }), images);
     },
   };
 

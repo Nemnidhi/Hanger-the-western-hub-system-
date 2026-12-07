@@ -5,6 +5,8 @@ import { getSettings, Sku, Style, StudioJob } from "../models/index.js";
 import { enqueue, RetryableError } from "../jobs/queue.js";
 import { withTransaction } from "../db.js";
 import { createStyle, updateStyle } from "../commerce/catalog.js";
+import { nextStyleCode } from "../commerce/codes.js";
+import { CATEGORIES } from "./copywriter.js";
 import { GENERATED_KINDS, MODEL_POSES } from "./photoroom.js";
 import { composeOnColour } from "./compose.js";
 
@@ -149,9 +151,14 @@ const keyOf = (output) => output.key || output.kind;
  */
 export function studioPlan({ sources = 1, extras = {} }) {
   const back = sources > 1;
-  const plan = [{ kind: "white", key: "white", source: 0, label: back ? "Clean white, front" : "Clean white" }];
-  if (back) plan.push({ kind: "white", key: "white-back", source: 1, label: "Clean white, back" });
-  plan.push({ kind: "studio", key: "studio", source: 0, label: "Brand backdrop" });
+  const plan = [];
+  // plain: false leaves out the cut-out photos (white, backdrop): a supplier's catalogue picture is a
+  // collage with their watermark, so only the AI photos made from it are worth having.
+  if (extras.plain !== false) {
+    plan.push({ kind: "white", key: "white", source: 0, label: back ? "Clean white, front" : "Clean white" });
+    if (back) plan.push({ kind: "white", key: "white-back", source: 1, label: "Clean white, back" });
+    plan.push({ kind: "studio", key: "studio", source: 0, label: "Brand backdrop" });
+  }
   const engine = ["gemini", "photoroom", "compare"].includes(extras.modelEngine) ? extras.modelEngine : "gemini";
   if (extras.model && engine === "compare") {
     plan.push({ kind: "model", key: "model-gemini", source: 0, pose: "standing", engine: "gemini", label: "On a model: Gemini" });
@@ -176,13 +183,15 @@ export function studioPlan({ sources = 1, extras = {} }) {
 }
 
 /** Starts a studio job: the photos staff uploaded, their notes, and which extra AI shots they want. */
-export async function startStudioJob({ tenantId, config, services, sources, notes = "", extras = {}, styleId = null, preorder = false, by = "", now = new Date() }) {
+export async function startStudioJob({ tenantId, config, services, sources, notes = "", extras = {}, styleId = null, preorder = false, draft = null, by = "", now = new Date() }) {
   for (const url of sources) {
     const media = mediaFile(config, url);
     if (!media || !(await stat(media.file).catch(() => null))) throw fail(400, "Upload the photos here first (they must be the shop's own uploads).", "BAD_SOURCE");
   }
   if (styleId && !(await Style.exists({ _id: styleId, tenantId }))) throw fail(404, "Style not found", "NOT_FOUND");
   const plan = studioPlan({ sources: sources.length, extras });
+  if (draft && styleId) throw fail(400, "A bulk-import piece makes its own new style", "BAD_DRAFT");
+  if (draft && !plan.some((shot) => routeFor(shot, services))) throw fail(409, "Choose at least one AI photo (model or product): the supplier's picture itself is not used.", "NO_PHOTOS");
   const copyReady = Boolean(services.copywriter);
   // The monthly limit: a job that would take the month past it is refused before anything is paid for.
   const limit = (await getSettings(tenantId)).studio?.monthlyLimit || 0;
@@ -197,6 +206,7 @@ export async function startStudioJob({ tenantId, config, services, sources, note
     const [job] = await StudioJob.create(
       [{
         tenantId, sources, notes, styleId, preorder, createdBy: by,
+        ...(draft ? { draft: { sizes: draft.sizes, colour: draft.colour || "", design: draft.design || "", state: "waiting" } } : {}),
         outputs: plan.map((shot) => {
           const ready = Boolean(routeFor(shot, services));
           return { ...shot, generated: GENERATED_KINDS.has(shot.kind), status: ready ? "queued" : "skipped", error: ready ? "" : "Photo service not connected" };
@@ -217,11 +227,18 @@ export async function retryStudioJob({ tenantId, services, job }) {
   const again = job.outputs.filter((output) => (output.status === "failed" || output.status === "skipped") && routeFor(output, services));
   const keys = again.map(keyOf);
   const copyAgain = job.copyStatus === "failed" || (job.copyStatus === "skipped" && services.copywriter);
-  if (!keys.length && !copyAgain) throw fail(409, "Nothing to try again", "NOTHING_TO_RETRY");
+  const draftAgain = job.draft?.state === "failed" && !job.appliedTo;
+  if (!keys.length && !copyAgain && !draftAgain) throw fail(409, "Nothing to try again", "NOTHING_TO_RETRY");
+  if (!keys.length && !copyAgain) {
+    await StudioJob.updateOne({ _id: job._id, tenantId, "draft.state": "failed" }, { $set: { "draft.state": "waiting", "draft.error": "" } });
+    await makeDraftStyle({ tenantId, jobId: job._id });
+    return StudioJob.findOne({ _id: job._id, tenantId });
+  }
   return withTransaction(async (session) => {
     const fresh = await StudioJob.findOne({ _id: job._id, tenantId }).session(session);
     for (const output of fresh.outputs) if (keys.includes(keyOf(output))) Object.assign(output, { status: "queued", error: "" });
     if (copyAgain) Object.assign(fresh, { copyStatus: "queued", copyError: "" });
+    if (draftAgain) Object.assign(fresh.draft, { state: "waiting", error: "" });
     await fresh.save({ session });
     for (const output of again) await enqueue("studio.image", { jobId: String(fresh._id), kind: output.kind, key: keyOf(output) }, { maxAttempts: MAX_ATTEMPTS, session });
     if (copyAgain) await enqueue("studio.copy", { jobId: String(fresh._id) }, { maxAttempts: MAX_ATTEMPTS, session });
@@ -282,8 +299,8 @@ export function createStudioHandlers({ config, services }) {
           const images = [await readSource(config, job.sources[0])];
           if (job.sources[1]) images.push(await readSource(config, job.sources[1]));
           made = output.kind === "product"
-            ? await studioGemini.product({ images, part: output.part || "top", notes: job.notes })
-            : await studioGemini.model({ images, pose: output.pose || "standing", notes: job.notes, look: settings.studio?.modelLook || "" });
+            ? await studioGemini.product({ images, part: output.part || "top", notes: job.notes, colour: job.draft?.colour || "" })
+            : await studioGemini.model({ images, pose: output.pose || "standing", notes: job.notes, look: settings.studio?.modelLook || "", colour: job.draft?.colour || "" });
         } else {
           made = await studioImages.render({ image: source, kind: output.kind, backdrop: settings.studio?.backdrop, pose: output.pose || "standing" });
         }
@@ -296,6 +313,8 @@ export function createStudioHandlers({ config, services }) {
       } catch (error) {
         await recordFailure({ tenantId, jobId, index, error, attempt: queued?.attempts ?? MAX_ATTEMPTS });
         if (error instanceof RetryableError) throw error;
+      } finally {
+        if (job?.draft) await makeDraftStyle({ tenantId, jobId });
       }
     },
 
@@ -314,12 +333,14 @@ export function createStudioHandlers({ config, services }) {
         const sizes = style ? (await Sku.find({ tenantId, styleId: style._id }).lean()).map((sku) => sku.size) : [];
         const { usage, ...copy } = await copywriter.write({
           images,
-          context: { brandName: settings.brandName, city: settings.brand?.city || "", line: settings.brand?.line || "", voice: settings.studio?.voice, hashtags: settings.studio?.hashtags || [], notes: job.preorder ? [job.notes, PREORDER_NOTE].filter(Boolean).join("\n") : job.notes, styleName: style?.name || "", price: style ? rupees(style.pricePaise) : "", sizes },
+          context: { brandName: settings.brandName, city: settings.brand?.city || "", line: settings.brand?.line || "", voice: settings.studio?.voice, hashtags: settings.studio?.hashtags || [], notes: [job.notes, job.draft?.colour ? `Write about the ${job.draft.colour} one only (the photo may show the design in other colours too).` : "", job.preorder ? PREORDER_NOTE : ""].filter(Boolean).join("\n"), styleName: style?.name || "", price: style ? rupees(style.pricePaise) : "", sizes },
         });
         await StudioJob.updateOne({ _id: jobId, tenantId }, { $set: { copy, copyStatus: "done", copyError: "", copyCostUsd: copyCostUsd(usage, usage?.model || config.STUDIO_COPY_MODEL) } });
       } catch (error) {
         await recordFailure({ tenantId, jobId, error, attempt: queued?.attempts ?? MAX_ATTEMPTS });
         if (error instanceof RetryableError) throw error;
+      } finally {
+        if (job?.draft) await makeDraftStyle({ tenantId, jobId });
       }
     },
   };
@@ -344,6 +365,7 @@ export async function applyStudioJob({ tenantId, job, styleId, newStyle, images,
     ...(fields.category ? { category: fields.category } : {}),
     ...(fields.description !== undefined ? { description: fields.description } : {}),
     ...(fields.outfitPart !== undefined ? { outfitPart: fields.outfitPart } : {}),
+    ...(fields.design ? { design: fields.design } : {}),
     ...(fields.highlights ? { highlights: fields.highlights } : {}),
     ...(fields.altText !== undefined ? { imageAlt: fields.altText } : {}),
     ...(fields.instagramCaption !== undefined || fields.hashtags ? { social: { instagramCaption: fields.instagramCaption || "", hashtags: fields.hashtags || [] } } : {}),
@@ -373,6 +395,62 @@ export async function applyStudioJob({ tenantId, job, styleId, newStyle, images,
     await StudioJob.updateOne({ _id: job._id, tenantId }, { $set: { appliedTo: style._id, appliedAt: new Date() } }, { session });
     return style;
   });
+}
+
+// The photos a bulk-import draft takes, best first: models, then product shots, then the rest.
+const DRAFT_ORDER = { model: 0, product: 1, ghost: 2, white: 3, studio: 4 };
+const clip = (value, max) => String(value || "").trim().slice(0, max);
+
+/**
+ * A bulk-import job's draft style, made once every part is finished (done, failed or skipped): the next
+ * code in the copy's category, the write-up and Instagram caption, the AI photos (never the supplier's
+ * own picture), the sizes asked for and a Rs 1 placeholder price, so it cannot go live until staff set
+ * the price. The "waiting" -> "making" claim makes sure two parts finishing together make one style.
+ */
+export async function makeDraftStyle({ tenantId, jobId }) {
+  const job = await StudioJob.findOne({ _id: jobId, tenantId });
+  if (!job?.draft || job.draft.state !== "waiting" || job.appliedTo) return null;
+  if (job.copyStatus === "queued" || job.outputs.some((output) => output.status === "queued")) return null;
+  const claimed = await StudioJob.updateOne({ _id: jobId, tenantId, "draft.state": "waiting" }, { $set: { "draft.state": "making" } });
+  if (!claimed.modifiedCount) return null;
+  try {
+    const images = job.outputs
+      .filter((output) => output.status === "done" && output.url)
+      .sort((a, b) => (DRAFT_ORDER[a.kind] ?? 9) - (DRAFT_ORDER[b.kind] ?? 9))
+      .map((output) => output.url)
+      .slice(0, 10);
+    if (!images.length) throw fail(409, "No photo was made for this piece; try again or make it by hand.", "NO_IMAGES");
+    const copy = job.copy || {};
+    const category = CATEGORIES.includes(copy.category) ? copy.category : "other";
+    const word = (value) => clip(value, 60);
+    const fields = {
+      category,
+      ...(copy.name ? { name: clip(copy.name, 120) } : {}),
+      description: clip(copy.websiteDescription, 2000),
+      outfitPart: ["", "dress", "top", "bottom", "layer", "other"].includes(copy.outfitPart) ? copy.outfitPart : "",
+      highlights: (copy.highlights || []).map((line) => clip(line, 80)).filter(Boolean).slice(0, 6),
+      altText: clip(copy.altText, 300),
+      instagramCaption: clip(copy.instagramCaption, 2200),
+      hashtags: (copy.hashtags || []).map((tag) => String(tag).replace(/^#/, "").trim()).filter((tag) => /^[\p{L}\p{N}_]{1,60}$/u.test(tag)).slice(0, 30),
+      design: job.draft.design || "",
+      attributes: { colour: word(job.draft.colour || copy.colour), fabric: word(copy.fabricLooksLike), pattern: word(copy.pattern), fit: word(copy.fit), neckline: word(copy.neckline), sleeve: word(copy.sleeve), occasion: (copy.occasion || []).map(word).filter(Boolean).slice(0, 6) },
+    };
+    let style;
+    // Another piece may take the same next code at the same moment: then take the one after.
+    for (let attempt = 0; !style; attempt += 1) {
+      const code = await nextStyleCode({ tenantId, category });
+      try {
+        style = await applyStudioJob({ tenantId, job, newStyle: { code, sizes: job.draft.sizes.length ? job.draft.sizes : ["FREE"], pricePaise: 100 }, images, fields: { ...fields, name: fields.name || code } });
+      } catch (error) {
+        if (error.code !== "DUPLICATE_CODE" || attempt >= 4) throw error;
+      }
+    }
+    await StudioJob.updateOne({ _id: jobId, tenantId }, { $set: { "draft.state": "made", "draft.styleId": style._id, "draft.error": "" } });
+    return style;
+  } catch (error) {
+    await StudioJob.updateOne({ _id: jobId, tenantId }, { $set: { "draft.state": "failed", "draft.error": clip(error.message || error, 300) } });
+    return null;
+  }
 }
 
 export const isObjectId = (value) => mongoose.isValidObjectId(value);

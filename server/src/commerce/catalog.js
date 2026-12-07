@@ -89,6 +89,8 @@ export async function updateStyle({ style, changes, session }) {
     if (status === "live" && !style.liveAt) style.liveAt = new Date();
   }
   if (style.status === "live" && !style.images.length) throw httpError(409, "Add at least one photo before putting a style live.", "NO_IMAGES");
+  // A piece from the bulk import starts at a Rs 1 placeholder: it cannot go live until it has a real price.
+  if (status === "live" && style.pricePaise <= 100) throw httpError(409, "Set the selling price before putting this piece live.", "NO_PRICE");
   await style.save({ session });
   const set = { metaDirty: true };
   if (changes.pricePaise) set.pricePaise = changes.pricePaise;

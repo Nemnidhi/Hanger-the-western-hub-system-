@@ -453,3 +453,10 @@ tr.clickable:hover td { background: color-mix(in srgb, var(--accent) 6%, transpa
 .size-stock tr.dropping td { opacity: 0.45; text-decoration: line-through; }
 .size-stock tr.dropping td:last-child { opacity: 1; text-decoration: none; }
 .low-text { display: block; color: var(--danger, #b3261e); }
+.import-rows { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; max-height: 60vh; overflow-y: auto; }
+.import-rows li { display: flex; gap: 8px; align-items: center; border: 1px solid var(--border); border-radius: 8px; padding: 4px; }
+.import-rows li.off { opacity: 0.5; }
+.import-rows img { width: 48px; height: 60px; object-fit: cover; border-radius: 6px; flex: none; }
+.import-row-body { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.import-row-actions { display: flex; gap: 4px; align-items: center; flex: none; }
+.import-add { aspect-ratio: auto; padding: 12px; margin-bottom: 8px; position: relative; }

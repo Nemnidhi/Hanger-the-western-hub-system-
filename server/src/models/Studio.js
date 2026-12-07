@@ -71,6 +71,25 @@ const studioJobSchema = new mongoose.Schema(
     copyCostUsd: { type: Number, default: 0 },
     // Made from a supplier's catalogue photo, before the pieces arrive: the style it makes is a pre-order.
     preorder: { type: Boolean, default: false },
+    // Bulk import from a supplier's pictures: when every part is made, the job makes a draft style by
+    // itself (state waiting -> making -> made, or failed) with these sizes and a placeholder Rs 1 price;
+    // staff then set the price, quantity, sizes and colour in the catalogue before it goes live.
+    draft: {
+      type: new mongoose.Schema(
+        {
+          sizes: { type: [String], default: [] },
+          // A picture showing the design in several colours makes one piece per colour: this one's colour,
+          // and the design code they share (the website shows them as colour choices of one piece).
+          colour: { type: String, default: "", maxlength: 40 },
+          design: { type: String, default: "", maxlength: 24 },
+          state: { type: String, enum: ["waiting", "making", "made", "failed"], default: "waiting" },
+          styleId: { type: ObjectId, ref: "Style", default: null },
+          error: { type: String, default: "" },
+        },
+        { _id: false },
+      ),
+      default: null,
+    },
     appliedTo: { type: ObjectId, ref: "Style", default: null },
     appliedAt: { type: Date, default: null },
     createdBy: { type: String, default: "" },
@@ -81,7 +100,8 @@ studioJobSchema.index({ tenantId: 1, createdAt: -1 });
 
 /** "working" while any part is queued, else "ready" (some parts may have failed or been skipped). */
 studioJobSchema.virtual("status").get(function status() {
-  return this.copyStatus === "queued" || this.outputs.some((output) => output.status === "queued") ? "working" : "ready";
+  const making = this.draft && ["waiting", "making"].includes(this.draft.state);
+  return making || this.copyStatus === "queued" || this.outputs.some((output) => output.status === "queued") ? "working" : "ready";
 });
 studioJobSchema.set("toJSON", { virtuals: true });
 

@@ -31,7 +31,7 @@ export function createStudioRouter({ config, services }) {
   }));
 
   router.get("/api/studio/jobs", requireAuth(), requirePermission("catalog:read"), route(async (req, res) => {
-    const jobs = await StudioJob.find({ tenantId }).sort({ createdAt: -1 }).limit(40);
+    const jobs = await StudioJob.find({ tenantId }).sort({ createdAt: -1 }).limit(80);
     res.json({ jobs: jobs.map((job) => job.toJSON()), ready: await studioStatus({ tenantId, config, services }) });
   }));
 
@@ -52,13 +52,24 @@ export function createStudioRouter({ config, services }) {
         extras: z
           .object({ model: z.boolean().default(false), modelCount: z.number().int().min(0).max(6).default(1), modelEngine: z.enum(["gemini", "photoroom", "compare"]).optional(), ghost: z.boolean().default(false), separates: z.boolean().default(false), detail: z.boolean().default(false) })
           .default({ model: false, modelCount: 1, ghost: false }),
+        // plain: false = no cut-out photos (white, backdrop), for a supplier's collage.
+        plain: z.boolean().default(true),
+        // Bulk import from a supplier's pictures: make the draft style by itself when the photos are done.
+        // colour + design: one of several colours shown in the same picture, each its own piece.
+        draft: z
+          .object({
+            sizes: z.array(z.string().trim().toUpperCase().regex(/^[A-Z0-9]{1,12}$/, "a size in letters and digits only, like M, XL, 32 or FREE")).min(1).max(15),
+            colour: z.string().trim().max(40).default(""),
+            design: z.string().trim().toUpperCase().regex(/^([A-Z0-9][A-Z0-9-]{0,23})?$/, "a design code: letters, digits and dashes").default(""),
+          })
+          .optional(),
       }),
       req,
     );
     const settings = await getSettings(tenantId);
-    const extras = { ...body.extras, modelEngine: body.extras.modelEngine || settings.studio?.modelEngine || "gemini" };
-    const job = await startStudioJob({ tenantId, config, services, sources: body.images, notes: body.notes, extras, styleId: body.styleId || null, preorder: body.preorder, by: req.user?.name || "" });
-    await audit({ req, action: "studio.start", meta: { studioJobId: job._id, photos: body.images.length, extras: body.extras } });
+    const extras = { ...body.extras, plain: body.plain, modelEngine: body.extras.modelEngine || settings.studio?.modelEngine || "gemini" };
+    const job = await startStudioJob({ tenantId, config, services, sources: body.images, notes: body.notes, extras, styleId: body.styleId || null, preorder: body.preorder, draft: body.draft || null, by: req.user?.name || "" });
+    await audit({ req, action: "studio.start", meta: { studioJobId: job._id, photos: body.images.length, extras: body.extras, plain: body.plain, draft: Boolean(body.draft) } });
     res.status(201).json({ job: job.toJSON() });
   }));
 

@@ -57,12 +57,13 @@ export function Studio({ me }: { me: Me }) {
       <div className="studio-grid">
         <div className="studio-side">
           {canWrite && <NewPiece styles={styles.data?.styles || []} ready={ready} onStarted={(job) => (list.reload(), choose(job._id))} />}
+          {canWrite && <SupplierImport ready={ready} onStarted={list.reload} />}
           <section className="card">
             <h2>Recent</h2>
             {jobs.length === 0 && <p className="muted small-text">Nothing yet. Start with a photo of a piece.</p>}
             <ul className="studio-list">
               {jobs.map((job) => {
-                const thumb = job.outputs.find((output) => output.kind === "white" && output.url)?.url || job.sources[0];
+                const thumb = job.outputs.find((output) => output.kind === "white" && output.url)?.url || job.outputs.find((output) => output.kind === "model" && output.url)?.url || job.sources[0];
                 return (
                   <li key={job._id}>
                     <button className={job._id === openId ? "on" : ""} onClick={() => choose(job._id)}>
@@ -70,7 +71,7 @@ export function Studio({ me }: { me: Me }) {
                       <span>
                         <strong>{job.copy?.name || "New piece"}</strong>
                         <span className="muted small-text">
-                          {ago(job.createdAt)} · {job.status === "working" ? "making…" : job.appliedTo ? "applied" : "ready to check"}
+                          {ago(job.createdAt)} · {job.status === "working" ? "making…" : job.draft?.state === "made" ? "draft piece made" : job.draft?.state === "failed" ? "draft not made" : job.appliedTo ? "applied" : "ready to check"}
                         </span>
                       </span>
                     </button>
@@ -438,6 +439,235 @@ function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: Studio
   );
 }
 
+/** One supplier picture in the bulk import: the picture, the parts cut from it (none = the whole picture). */
+interface ImportItem {
+  id: number;
+  file: File;
+  preview: string;
+  cuts: File[];
+  set: boolean;
+  /** The colours this picture shows the design in ("" = one piece): each becomes its own piece. */
+  colours: string;
+  /** How many of its pieces were started (one per colour). */
+  done: number;
+  state: "" | "starting" | "started" | "failed";
+  error: string;
+}
+
+/**
+ * Many pieces at once from a supplier's catalogue pictures (unzip the WhatsApp export, choose them all).
+ * Each picture becomes its own studio job with AI model photos and the write-up, and, when done, a draft
+ * piece in the catalogue at a Rs 1 placeholder price; staff set the price, quantity, sizes and colour
+ * there before it goes live. The supplier's picture itself is never put on the piece.
+ */
+function SupplierImport({ ready, onStarted }: { ready: StudioReady | undefined; onStarted: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [items, setItems] = useState<ImportItem[]>([]);
+  const [shots, setShots] = useState(2);
+  const [detail, setDetail] = useState(false);
+  const [sizes, setSizes] = useState("S, M, L, XL");
+  const [preorder, setPreorder] = useState(false);
+  const [cropping, setCropping] = useState<number | null>(null);
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState("");
+  const nextId = useRef(1);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => () => items.forEach((item) => URL.revokeObjectURL(item.preview)), []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const gemini = ready?.prices?.gemini ?? null;
+  const waiting = items.filter((item) => item.state !== "started");
+  const each = gemini == null ? 0 : (shots + (detail ? 1 : 0)) * gemini + (ready?.prices?.copy ?? 0);
+  const pieceCount = (item: ImportItem) => Math.max(1, colourList(item.colours).length) - item.done;
+  const pieces = waiting.reduce((sum, item) => sum + pieceCount(item), 0);
+  const total = waiting.reduce((sum, item) => sum + pieceCount(item) * (each + (item.set && gemini != null ? 2 * gemini : 0)), 0);
+  const limit = ready?.monthlyLimit || 0;
+  const spent = ready?.spentThisMonth || 0;
+  const sizeList = [...new Set(sizes.split(/[\s,]+/).map((size) => size.trim().toUpperCase()).filter(Boolean))];
+  const badSize = sizeList.find((size) => !/^[A-Z0-9]{1,12}$/.test(size));
+
+  function add(files: FileList | null) {
+    const chosen = [...(files || [])].filter((file) => ["image/jpeg", "image/png", "image/webp"].includes(file.type));
+    if (!chosen.length) return;
+    setItems((list) => [...list, ...chosen.map((file) => ({ id: nextId.current++, file, preview: URL.createObjectURL(file), cuts: [], set: false, colours: "", done: 0, state: "" as const, error: "" }))].slice(0, 100));
+    if (input.current) input.current.value = "";
+  }
+  const change = (id: number, patch: Partial<ImportItem>) => setItems((list) => list.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+  const remove = (id: number) =>
+    setItems((list) => {
+      const gone = list.find((item) => item.id === id);
+      if (gone) URL.revokeObjectURL(gone.preview);
+      return list.filter((item) => item.id !== id);
+    });
+
+  async function startAll() {
+    if (badSize) return setError(`"${badSize}" is not a size: use letters and digits, like S, M, XL, 32 or FREE.`);
+    if (!sizeList.length) return setError("Give at least one size (FREE for free size).");
+    if (limit > 0 && spent + total > limit) return setError(`This would pass this month's studio limit (${rs(spent)} spent of ${rs(limit)}, these about ${rs(total)}). Fewer model photos, fewer pictures, or raise the limit in Settings.`);
+    setError("");
+    setRunning(true);
+    try {
+      for (const item of items) {
+        if (item.state === "started") continue;
+        change(item.id, { state: "starting", error: "" });
+        try {
+          const images: string[] = [];
+          for (const file of (item.cuts.length ? item.cuts : [item.file]).slice(0, 2)) images.push(await uploadPhoto(file));
+          // Several colours of one design: one piece each, sharing a design code so the website shows
+          // them as colour choices of one piece.
+          const colours = colourList(item.colours);
+          const design = colours.length > 1 ? `SUP-${Date.now().toString(36).toUpperCase()}${item.id}`.slice(0, 24) : "";
+          let done = item.done;
+          for (const colour of (colours.length ? colours : [""]).slice(item.done)) {
+            const notes = colour
+              ? `This is the ${colour} one of this design; the picture may show it in other colours too.`
+              : item.cuts.length
+                ? ""
+                : "This is a supplier's catalogue collage that may show the same design several times and in several colours: use the main, largest piece only, in its colour.";
+            await api<{ job: StudioJob }>("/api/studio/jobs", {
+              method: "POST",
+              body: { images, notes, preorder, plain: false, extras: { model: shots > 0, modelCount: shots, modelEngine: "gemini", ghost: false, separates: item.set, detail }, draft: { sizes: sizeList, colour, design } },
+            });
+            done += 1;
+            change(item.id, { done });
+          }
+          change(item.id, { state: "started" });
+        } catch (failure) {
+          change(item.id, { state: "failed", error: failure instanceof Error ? failure.message : String(failure) });
+          // The monthly limit stops the rest too.
+          if (failure instanceof Error && /limit/i.test(failure.message)) break;
+        }
+      }
+    } finally {
+      setRunning(false);
+      onStarted();
+    }
+  }
+
+  if (!open) {
+    return (
+      <section className="card">
+        <h2>Many pieces from supplier pictures</h2>
+        <p className="muted small-text">Unzip the supplier&apos;s catalogue, choose all the pictures: each becomes a draft piece with AI model photos, the write-up and the Instagram caption. Set the price, quantity, sizes and colour later in Catalogue.</p>
+        <button className="btn" onClick={() => setOpen(true)} disabled={gemini == null}>
+          {gemini == null ? "Needs Gemini connected" : "Start a bulk import"}
+        </button>
+      </section>
+    );
+  }
+
+  const cropItem = items.find((item) => item.id === cropping);
+  return (
+    <section className="card supplier-import">
+      <div className="detail-head">
+        <h2>Many pieces from supplier pictures</h2>
+        <button className="btn small" onClick={() => setOpen(false)} disabled={running}>
+          Close
+        </button>
+      </div>
+      <Notice tone="warn">Use only pictures the supplier allows you to use, never pieces with another brand&apos;s logo (Chanel, Gucci&hellip;). The AI photos are made from the picture: check each matches the real piece before putting it live.</Notice>
+      {cropItem && (
+        <CropDialog
+          file={cropItem.file}
+          onCancel={() => setCropping(null)}
+          onDone={(file) => {
+            change(cropItem.id, { cuts: [...cropItem.cuts.slice(0, 1), file].slice(-2), state: cropItem.state === "failed" ? "" : cropItem.state });
+            setCropping(null);
+          }}
+          // The first cut is the front, the next the back.
+          onMore={(file) => {
+            setItems((list) => list.map((item) => (item.id === cropItem.id ? { ...item, cuts: [...item.cuts, file].slice(0, 2) } : item)));
+          }}
+        />
+      )}
+      <ul className="import-rows">
+        {items.map((item) => {
+          const locked = item.state === "started" || running || item.done > 0;
+          return (
+            <li key={item.id} className={item.state === "started" ? "off" : ""}>
+              <img src={item.cuts.length ? cutPreview(item) : item.preview} alt="" />
+              <div className="import-row-body">
+                <input
+                  className="input"
+                  value={item.colours}
+                  onChange={(event) => change(item.id, { colours: event.target.value })}
+                  placeholder="Colours, if several: white, grey, black"
+                  aria-label="The colours this picture shows the piece in"
+                  disabled={locked}
+                />
+                <span className="muted small-text">
+                  {item.state === "started" ? `Started: ${Math.max(1, colourList(item.colours).length)} piece${colourList(item.colours).length > 1 ? "s" : ""}` : item.state === "starting" ? "Starting…" : item.state === "failed" ? `Failed: ${item.error}` : `${Math.max(1, colourList(item.colours).length)} piece${colourList(item.colours).length > 1 ? "s" : ""}`}
+                  {item.cuts.length ? ` · ${item.cuts.length} cut${item.cuts.length > 1 ? "s" : ""}` : " · whole picture"}
+                </span>
+              </div>
+              {!locked && (
+                <div className="import-row-actions">
+                  <label className="check">
+                    <input type="checkbox" checked={item.set} onChange={(event) => change(item.id, { set: event.target.checked })} /> Set
+                  </label>
+                  <button className="btn small" onClick={() => (change(item.id, { cuts: [] }), setCropping(item.id))} title="Box the one piece (front; then 'Use, and cut another' for the back)">
+                    Crop
+                  </button>
+                  <button className="btn small" onClick={() => remove(item.id)} aria-label="Leave this picture out">
+                    ×
+                  </button>
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <label className="shot-add import-add">
+        <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={(event) => add(event.target.files)} />
+        <span>{items.length ? "+ More pictures" : "+ Choose the pictures"}</span>
+      </label>
+      <p className="muted small-text">
+        <b>Colours</b>: the same piece in several colours in one picture? Type them (white, grey, black): each colour becomes its own piece, shown on the website as colour choices of one design. <b>Crop</b> the one piece if the picture mixes different designs. <b>Set</b>: a co-ord, also the top and the bottom on their own. × leaves a picture out.
+      </p>
+      <div className="row wrap">
+        <div className="field">
+          <label htmlFor="import-shots">Model photos each</label>
+          <select id="import-shots" className="input auto" value={shots} onChange={(event) => setShots(Number(event.target.value))}>
+            {[1, 2, 3, 4].map((count) => (
+              <option key={count} value={count}>
+                {count}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="import-sizes">Sizes (change later)</label>
+          <input id="import-sizes" className="input" value={sizes} onChange={(event) => setSizes(event.target.value)} placeholder="S, M, L, XL or FREE" />
+        </div>
+      </div>
+      <label className="check">
+        <input type="checkbox" checked={detail} onChange={(event) => setDetail(event.target.checked)} /> Also a close-up of the design and fabric
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={preorder} onChange={(event) => setPreorder(event.target.checked)} /> The pieces are not in the shop yet (pre-order: &quot;Coming soon&quot; on the website)
+      </label>
+      <p className="muted small-text">
+        {waiting.length} picture{waiting.length === 1 ? "" : "s"}, {pieces} piece{pieces === 1 ? "" : "s"}: about <strong>{rs(total)}</strong> ({rs(each)} a piece{items.some((item) => item.set) ? ", sets more" : ""}). {limit > 0 ? `This month: ${rs(spent)} of ${rs(limit)}.` : `This month so far: ${rs(spent)}.`} Pieces appear in Catalogue as drafts as they finish.
+      </p>
+      <Notice>{error}</Notice>
+      <button className="btn primary" onClick={() => void startAll()} disabled={running || !waiting.length}>
+        {running ? `Starting… ${items.filter((item) => item.state === "started").length} of ${items.length} pictures` : `Make ${pieces} draft piece${pieces === 1 ? "" : "s"}`}
+      </button>
+      {items.some((item) => item.state === "failed") && <Notice>{items.filter((item) => item.state === "failed").map((item) => item.error).filter((value, index, all) => all.indexOf(value) === index).join(" ")}</Notice>}
+    </section>
+  );
+}
+
+/** "white, grey / Black" -> ["white", "grey", "black"]. */
+const colourList = (text: string) => [...new Set(text.split(/[,/;]+/).map((colour) => colour.trim().toLowerCase()).filter(Boolean))].slice(0, 8);
+
+// A thumbnail of a picture's first cut, made once per file.
+const cutUrls = new WeakMap<File, string>();
+function cutPreview(item: ImportItem) {
+  const file = item.cuts[0];
+  if (!cutUrls.has(file)) cutUrls.set(file, URL.createObjectURL(file));
+  return cutUrls.get(file)!;
+}
+
 interface Draft {
   name: string;
   category: string;
@@ -514,7 +744,7 @@ function JobView({ job, styles, canWrite, canEditStyles, onChanged, usdInr }: { 
     setPicked((list) => (list.includes(url) ? list.filter((item) => item !== url) : [...list, url]));
   };
   const toCheck = job.copy?.toCheck || [];
-  const canRetry = job.outputs.some((output) => output.status === "failed" || output.status === "skipped") || job.copyStatus === "failed" || job.copyStatus === "skipped";
+  const canRetry = job.outputs.some((output) => output.status === "failed" || output.status === "skipped") || job.copyStatus === "failed" || job.copyStatus === "skipped" || (job.draft?.state === "failed" && !job.appliedTo);
   const tags = draft.hashtags.split(/[\s,]+/).map((tag) => tag.replace(/^#/, "").trim()).filter(Boolean);
 
   async function copyText(label: string, text: string) {
@@ -559,6 +789,12 @@ function JobView({ job, styles, canWrite, canEditStyles, onChanged, usdInr }: { 
 
   return (
     <div className="studio-job">
+      {job.draft?.state === "made" && (
+        <Notice tone="warn">
+          From the bulk import: this made a draft piece{job.copy?.name ? ` (${job.copy.name})` : ""} at a Rs 1 placeholder price. In <a href="#catalogue">Catalogue</a>, set its selling price, quantity, sizes and colour, check the AI photos match the real piece, then put it live.
+        </Notice>
+      )}
+      {job.draft?.state === "failed" && <Notice>The draft piece was not made: {job.draft.error} Try again, or make it from the photos below.</Notice>}
       {job.preorder && (
         <Notice tone="warn">
           Pre-order from a supplier&apos;s photo: the style it makes shows &quot;Coming soon &ndash; DM to reserve&quot; on the website and cannot be bought until its stock is received. Check the AI photos match what the supplier will send.

@@ -330,3 +330,72 @@ test("a pre-order from a supplier's photo: a draft marked pre-order, 'Coming soo
   assert.equal(shown.preorder, false);
   assert.equal(shown.inStock, true);
 });
+
+test("bulk import from a supplier's pictures: each picture becomes a draft piece by itself, which cannot go live at the placeholder price", async () => {
+  await api("/api/settings", { method: "PATCH", body: { studio: { hashtags: ["TheHangerIndore"] } } });
+  const photos = [await upload(baseUrl, api), await upload(baseUrl, api)];
+  // Without an AI photo there is nothing to use: the supplier's own picture is never put on the piece.
+  const none = await api("/api/studio/jobs", { method: "POST", body: { images: [photos[0]], plain: false, draft: { sizes: ["FREE"] } } });
+  assert.equal(none.status, 409, JSON.stringify(none.data));
+
+  const ids = [];
+  for (const photo of photos) {
+    const started = await api("/api/studio/jobs", { method: "POST", body: { images: [photo], plain: false, extras: { model: true, modelCount: 2 }, draft: { sizes: ["s", "M", "L"] } } });
+    assert.equal(started.status, 201, JSON.stringify(started.data));
+    assert.deepEqual(started.data.job.outputs.map((output) => output.kind), ["model", "model"], "no cut-out photos of a collage");
+    ids.push(started.data.job._id);
+  }
+  // One model photo fails for good: the piece is still made from what was made.
+  behaviour.imageFailures.model = { times: 1, error: Object.assign(new Error("declined"), { permanent: true }) };
+  await drain(app.handlers, { now });
+
+  const styles = await Style.find({ tenantId: config.TENANT_ID }).sort({ code: 1 }).lean();
+  assert.deepEqual(styles.map((style) => style.code), ["DRS-001", "DRS-002"], "the next free code in the copy's category, one each");
+  for (const style of styles) {
+    assert.equal(style.status, "draft");
+    assert.equal(style.pricePaise, 100);
+    assert.equal(style.name, "Satin slip dress");
+    assert.equal(style.description, "A wine slip dress cut on the bias.");
+    assert.equal(style.attributes.colour, "wine");
+    assert.match(style.social.instagramCaption, /Date night/);
+    assert.ok(style.images.length >= 1 && style.images.every((url) => url.includes("/media/studio-")), "only the AI photos");
+    assert.ok(!style.images.some((url) => photos.includes(url)));
+    assert.deepEqual((await Sku.find({ styleId: style._id }).lean()).map((sku) => sku.size).sort(), ["L", "M", "S"]);
+  }
+  for (const id of ids) {
+    const { job } = (await api(`/api/studio/jobs/${id}`)).data;
+    assert.equal(job.status, "ready");
+    assert.equal(job.draft.state, "made");
+    assert.ok(job.appliedTo);
+  }
+  // A second pass (a part finishing late) does not make another style.
+  const { makeDraftStyle } = await import("../src/studio/studio.js");
+  assert.equal(await makeDraftStyle({ tenantId: config.TENANT_ID, jobId: ids[0] }), null);
+  assert.equal(await Style.countDocuments({ tenantId: config.TENANT_ID }), 2);
+
+  const style = styles[0];
+  const early = await api(`/api/styles/${style._id}`, { method: "PATCH", body: { status: "live" } });
+  assert.equal(early.status, 409);
+  assert.match(early.data.error?.message || JSON.stringify(early.data), /selling price/);
+  const priced = await api(`/api/styles/${style._id}`, { method: "PATCH", body: { price: 1899, status: "live" } });
+  assert.equal(priced.status, 200, JSON.stringify(priced.data));
+});
+
+test("bulk import: one picture showing a design in three colours makes three pieces, one per colour, grouped as one design", async () => {
+  const photo = await upload(baseUrl, api);
+  for (const colour of ["white", "grey", "black"]) {
+    const started = await api("/api/studio/jobs", { method: "POST", body: { images: [photo], plain: false, extras: { model: true, modelCount: 1 }, draft: { sizes: ["FREE"], colour, design: "sup-abc1" } } });
+    assert.equal(started.status, 201, JSON.stringify(started.data));
+  }
+  await drain(app.handlers, { now });
+  const styles = await Style.find({ tenantId: config.TENANT_ID }).sort({ code: 1 }).lean();
+  assert.equal(styles.length, 3);
+  assert.deepEqual(styles.map((style) => style.attributes.colour).sort(), ["black", "grey", "white"], "the colour asked for, not the write-up's guess");
+  assert.ok(styles.every((style) => style.design === "SUP-ABC1"));
+  // The write-up was told which colour to write about.
+  const notes = behaviour.calls.filter((call) => call.context).map((call) => call.context.notes);
+  assert.ok(["white", "grey", "black"].every((colour) => notes.some((line) => line.includes(`the ${colour} one only`))), JSON.stringify(notes));
+  const { modelPrompt } = await import("../src/studio/gemini.js");
+  assert.match(modelPrompt({ colour: "grey" }), /show only the grey version/);
+  assert.doesNotMatch(modelPrompt({}), /several colours/);
+});

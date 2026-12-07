@@ -334,6 +334,8 @@ export interface StudioJob {
   copyStatus: PartStatus;
   copyCostUsd?: number;
   preorder?: boolean;
+  /** Bulk import from a supplier's pictures: the draft style the job makes by itself. */
+  draft?: { sizes: string[]; state: "waiting" | "making" | "made" | "failed"; styleId: string | null; error: string } | null;
   copyError: string;
   copy: StudioCopy | null;
   appliedTo: string | null;
