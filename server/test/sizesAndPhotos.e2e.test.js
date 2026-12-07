@@ -105,7 +105,9 @@ test("without a clean cut-out the rail hangs the flat photos (a co-ord's top ove
   await mkdir(dir, { recursive: true });
   const piece = (colour, height) => sharp({ create: { width: 1000, height: 1200, channels: 3, background: "#ffffff" } }).composite([{ input: { create: { width: 600, height, channels: 3, background: colour } }, left: 200, top: 100 }]).jpeg().toBuffer();
   await writeFile(path.join(dir, "rail-top.jpg"), await piece("#c8a27a", 700));
-  await writeFile(path.join(dir, "rail-bottom.jpg"), await piece("#b08860", 1000));
+  // The bottom on an off-white backdrop with darker corners (as Gemini sometimes makes it): cleared to white.
+  const shaded = await sharp({ create: { width: 1000, height: 1200, channels: 3, background: "#f3efe9" } }).composite([{ input: { create: { width: 600, height: 1000, channels: 3, background: "#1f2d5c" } }, left: 200, top: 100 }]).jpeg().toBuffer();
+  await writeFile(path.join(dir, "rail-bottom.jpg"), shaded);
   const url = (name) => `https://staff.hanger.test/media/${name}`;
   const { style, skus } = await withTransaction((session) => createStyle({ tenantId, data: { code: "CRD-050", name: "Knit set", category: "co-ords", pricePaise: 300000, images: [url("rail-model.jpg"), url("rail-top.jpg"), url("rail-bottom.jpg")] }, sizes: ["FREE"], session }));
   await Style.updateOne({ _id: style._id }, { $set: { status: "live", liveAt: new Date() } });
@@ -125,8 +127,12 @@ test("without a clean cut-out the rail hangs the flat photos (a co-ord's top ove
   const railed = out.rail.find((row) => row.code === "CRD-050");
   assert.ok(railed, JSON.stringify(out.rail.map((row) => row.code)));
   assert.equal(railed.hang, "");
-  assert.equal(railed.flat, `https://staff.hanger.test/media/studio-${job._id}-set.jpg`);
-  const made = await sharp(path.join(dir, `studio-${job._id}-set.jpg`)).metadata();
+  assert.equal(railed.flat, `https://staff.hanger.test/media/studio-${job._id}-set-v2.jpg`);
+  const made = await sharp(path.join(dir, `studio-${job._id}-set-v2.jpg`)).metadata();
   assert.equal(made.width, 900);
   assert.ok(made.height > 900, "the top and the bottom, one over the other");
+  // The off-white backdrop came off: the corners of the picture are white.
+  const { data, info } = await sharp(path.join(dir, `studio-${job._id}-set-v2.jpg`)).raw().toBuffer({ resolveWithObject: true });
+  const at = (x, y) => [...data.subarray((y * info.width + x) * 3, (y * info.width + x) * 3 + 3)];
+  for (const [x, y] of [[0, info.height - 1], [info.width - 1, info.height - 1], [150, info.height - 2]]) assert.ok(at(x, y).every((value) => value >= 245), `white at ${x},${y}: ${at(x, y)}`);
 });

@@ -58,11 +58,53 @@ async function railImage(config, jobId, n) {
   return (await exists(out)) ? url : "";
 }
 
+// Paints a product photo's backdrop white: spreads in from the edges through pale, nearly colourless
+// pixels that change only a little from one to the next (a plain or softly shaded backdrop), and stops
+// at the piece (a camel or cream piece has colour; an edge is a bigger step). Already on white: as is.
+async function onWhite(file, width) {
+  const { data, info } = await sharp(file).removeAlpha().resize({ width }).raw().toBuffer({ resolveWithObject: true });
+  const { width: w, height: h } = info;
+  const image = () => sharp(data, { raw: { width: w, height: h, channels: 3 } }).png().toBuffer();
+  const white = (i) => data[i * 3] >= 250 && data[i * 3 + 1] >= 250 && data[i * 3 + 2] >= 250;
+  if ([0, w - 1, (h - 1) * w, h * w - 1].every(white)) return image();
+  const pale = (i) => {
+    const r = data[i * 3];
+    const g = data[i * 3 + 1];
+    const b = data[i * 3 + 2];
+    return r + g + b >= 3 * 165 && Math.max(r, g, b) - Math.min(r, g, b) <= 26;
+  };
+  const near = (a, b) => Math.abs(data[a * 3] - data[b * 3]) <= 7 && Math.abs(data[a * 3 + 1] - data[b * 3 + 1]) <= 7 && Math.abs(data[a * 3 + 2] - data[b * 3 + 2]) <= 7;
+  const seen = new Uint8Array(w * h);
+  const queue = new Int32Array(w * h);
+  let head = 0;
+  let tail = 0;
+  const seed = (i) => {
+    if (!seen[i] && pale(i)) {
+      seen[i] = 1;
+      queue[tail++] = i;
+    }
+  };
+  for (let x = 0; x < w; x++) (seed(x), seed((h - 1) * w + x));
+  for (let y = 0; y < h; y++) (seed(y * w), seed(y * w + w - 1));
+  while (head < tail) {
+    const i = queue[head++];
+    const x = i % w;
+    for (const n of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i >= w ? i - w : -1, i < w * (h - 1) ? i + w : -1]) {
+      if (n >= 0 && !seen[n] && pale(n) && near(i, n)) {
+        seen[n] = 1;
+        queue[tail++] = n;
+      }
+    }
+  }
+  for (let i = 0; i < w * h; i++) if (seen[i]) data[i * 3] = data[i * 3 + 1] = data[i * 3 + 2] = 255;
+  return image();
+}
+
 // A co-ord without a cut-out: its "top alone" over its "bottom alone", one photo on white, made once
-// as studio-<job>-set.jpg, so the rail shows the whole set and not just the top.
+// as studio-<job>-set-v2.jpg, so the rail shows the whole set and not just the top.
 async function setImage(config, jobId, topUrl, bottomUrl) {
   const dir = path.resolve(config.UPLOAD_DIR);
-  const name = `studio-${jobId}-set.jpg`;
+  const name = `studio-${jobId}-set-v2.jpg`;
   const out = path.join(dir, name);
   const url = `${mediaBase(config)}/media/${name}`;
   if (await exists(out)) return url;
@@ -72,7 +114,7 @@ async function setImage(config, jobId, topUrl, bottomUrl) {
   if (!making.has(out)) {
     const tmp = `${out}.${process.pid}.tmp`;
     const width = 900;
-    const trimmed = async (file, size) => sharp(await sharp(file).trim({ background: "#ffffff", threshold: 28 }).toBuffer()).resize({ width: size }).toBuffer({ resolveWithObject: true });
+    const trimmed = async (file, size) => sharp(await sharp(await onWhite(file, Math.round(size * 1.15))).trim({ background: "#ffffff", threshold: 10 }).toBuffer()).resize({ width: size }).toBuffer({ resolveWithObject: true });
     const work = Promise.all([trimmed(topFile, width), trimmed(bottomFile, Math.round(width * 0.62))])
       .then(([top, bottom]) => {
         const overlap = Math.round(top.info.height * 0.12);
