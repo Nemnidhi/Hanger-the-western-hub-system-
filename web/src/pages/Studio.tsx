@@ -649,6 +649,13 @@ function SupplierImport({ ready, onStarted }: { ready: StudioReady | undefined; 
         <div className="field">
           <label htmlFor="import-sizes">Sizes (change later)</label>
           <input id="import-sizes" className="input" value={sizes} onChange={(event) => setSizes(event.target.value)} placeholder="S, M, L, XL or FREE" />
+          <div className="chips">
+            {[["Free size", "FREE"], ["S-XL", "S, M, L, XL"], ["XS-XL", "XS, S, M, L, XL"], ["S-XXL", "S, M, L, XL, XXL"]].map(([label, list]) => (
+              <button type="button" key={label} className={`chip${sizes === list ? " on" : ""}`} onClick={() => setSizes(list)}>
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
       <label className="check">

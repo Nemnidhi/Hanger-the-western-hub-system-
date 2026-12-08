@@ -421,6 +421,21 @@ function StyleDialog({ style, suppliers, locations, canStock, onClose, onSaved }
                 ))}
               </div>
             )}
+            {style && !(style.sizes.length === 1 && /^(FREE(SIZE)?|FS|ONESIZE|OS)$/i.test(style.sizes[0].size)) && (
+              <div className="chips">
+                {/* One tap: adds Free size and takes off the sizes that never had a piece (on Save). */}
+                <button
+                  type="button"
+                  className="chip"
+                  onClick={() => {
+                    setForm({ ...form, sizes: "FREE" });
+                    setDropping(style.sizes.filter((size) => size.size !== "FREE" && size.stock.every((row) => !row.onHand && !row.reserved)).map((size) => size.size));
+                  }}
+                >
+                  Free size only
+                </button>
+              </div>
+            )}
           </div>
         </div>
 

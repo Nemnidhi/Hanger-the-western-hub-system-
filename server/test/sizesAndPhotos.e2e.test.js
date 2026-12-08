@@ -136,3 +136,13 @@ test("without a clean cut-out the rail hangs the flat photos (a co-ord's top ove
   const at = (x, y) => [...data.subarray((y * info.width + x) * 3, (y * info.width + x) * 3 + 3)];
   for (const [x, y] of [[0, info.height - 1], [info.width - 1, info.height - 1], [150, info.height - 2]]) assert.ok(at(x, y).every((value) => value >= 245), `white at ${x},${y}: ${at(x, y)}`);
 });
+
+test("Free size only: one save adds FREE and takes off the sizes that never had a piece", async () => {
+  const tenantId = config.TENANT_ID;
+  await Settings.create({ tenantId, brandName: "The Hanger" });
+  const { style } = await withTransaction((session) => createStyle({ tenantId, data: { code: "DRS-090", name: "Knit dress", category: "dresses", pricePaise: 100 }, sizes: ["S", "M", "L", "XL"], session }));
+  const owner = await login("owner");
+  const result = await owner(`/api/styles/${style._id}`, { method: "PATCH", body: { addSizes: ["FREE"], removeSizes: ["S", "M", "L", "XL"] } });
+  assert.equal(result.status, 200, JSON.stringify(result.data));
+  assert.deepEqual((await Sku.find({ styleId: style._id }).lean()).map((sku) => sku.size), ["FREE"]);
+});
