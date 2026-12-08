@@ -168,7 +168,7 @@ export function ModelRing({ figures, label, compact = false, caption = true }: {
         <button
           key={figure.key}
           type="button"
-          className="mr-figure"
+          className={`mr-figure${figure.clear ? " cut" : ""}`}
           ref={(element) => void (nodes.current[k] = element)}
           style={{ width: figH * 0.8, height: figH }}
           aria-label={k !== front ? `Turn to ${figure.title}` : figure.href === here ? figure.title : `See ${figure.title}`}
@@ -179,7 +179,7 @@ export function ModelRing({ figures, label, compact = false, caption = true }: {
           }}
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={photo(figure.src, 960)} srcSet={photoSet(figure.src)} sizes={`${Math.round(figH * 0.8)}px`} alt="" draggable={false} loading={k < 4 ? "eager" : "lazy"} />
+          <img src={photo(figure.clear || figure.src, 960)} srcSet={photoSet(figure.clear || figure.src)} sizes={`${Math.round(figH * 0.8)}px`} alt="" draggable={false} loading={k < 4 ? "eager" : "lazy"} />
         </button>
       ))}
       <div className="mr-fog" aria-hidden="true" />

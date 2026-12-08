@@ -23,9 +23,11 @@ export interface Look {
   /** The model photo the look stands in (a full-length studio photo staff chose). */
   figure: string;
   photos: string[];
+  /** For a model photo: its see-through copy (the studio backdrop cleared), when one is ready. */
+  clears?: Record<string, string>;
   pieces: RailPiece[];
   /** On a piece's own page: the same design's other colours with their model photos. */
-  colours?: { code: string; name: string; slug: string; colour: string; pricePaise: number; photos: string[] }[];
+  colours?: { code: string; name: string; slug: string; colour: string; pricePaise: number; photos: string[]; clears?: Record<string, string> }[];
 }
 
 const API = (process.env.HANGER_API_URL || "http://localhost:4200").replace(/\/$/, "");
@@ -58,6 +60,36 @@ export const hangPhoto = (piece: RailPiece, side: "front" | "back" = "front") =>
  */
 export const seeThrough = (piece: RailPiece) => Boolean(piece.hang || piece.clear);
 
+/** One rail of the wall: a category's pieces, under a sign. */
+export interface RailSection {
+  key: string;
+  label: string;
+  href: string;
+  pieces: RailPiece[];
+}
+
+/**
+ * The rail split into sections by category, as a shop hangs its wall: in the order the rail already
+ * has (the first piece's category first), each keeping its own order. A category with a single piece
+ * goes on a last "More" rail rather than hang on its own.
+ */
+export function railSections(pieces: RailPiece[]): RailSection[] {
+  const byKey = new Map<string, RailPiece[]>();
+  for (const piece of pieces) {
+    const key = piece.category || "other";
+    byKey.set(key, [...(byKey.get(key) || []), piece]);
+  }
+  const label = (key: string) => key.charAt(0).toUpperCase() + key.slice(1);
+  const sections: RailSection[] = [];
+  const more: RailPiece[] = [];
+  for (const [key, rows] of byKey) {
+    if (rows.length > 1 && key !== "other") sections.push({ key, label: label(key), href: `/shop?category=${encodeURIComponent(key)}`, pieces: rows });
+    else more.push(...rows);
+  }
+  if (more.length) sections.push({ key: "more", label: sections.length ? "More" : "The rail", href: "/shop", pieces: more });
+  return sections;
+}
+
 /** One model in the turning ring: a photo, what it is and where a tap goes. */
 export interface RingFigure {
   key: string;
@@ -65,6 +97,8 @@ export interface RingFigure {
   title: string;
   href: string;
   pricePaise?: number;
+  /** A see-through copy of the photo: stands solid in front of the others instead of blending. */
+  clear?: string;
 }
 
 const MIN_FIGURES = 7;
@@ -86,7 +120,7 @@ export function fillRing(figures: RingFigure[], extra: (index: number, round: nu
 
 /** The hero's ring: every look, then their other model photos, until the ring is full. */
 export function ringOfLooks(looks: Look[]): RingFigure[] {
-  const figureOf = (look: Look, photo: string): RingFigure => ({ key: `${look.key}:${photo}`, src: photo, title: look.title, href: `/p/${look.pieces[0]?.slug || look.key.toLowerCase()}`, pricePaise: look.pieces[0]?.pricePaise });
+  const figureOf = (look: Look, photo: string): RingFigure => ({ key: `${look.key}:${photo}`, src: photo, clear: look.clears?.[photo] || undefined, title: look.title, href: `/p/${look.pieces[0]?.slug || look.key.toLowerCase()}`, pricePaise: look.pieces[0]?.pricePaise });
   return fillRing(
     looks.map((look) => figureOf(look, look.figure)),
     (index, round) => {
@@ -101,8 +135,8 @@ export function ringOfLooks(looks: Look[]): RingFigure[] {
  * away from its own page), round and round.
  */
 export function ringOfPiece(look: Look): RingFigure[] {
-  const own = { title: look.title, href: `/p/${look.pieces[0]?.slug || look.key.toLowerCase()}`, pricePaise: look.pieces[0]?.pricePaise, photos: look.photos };
-  const others = (look.colours || []).filter((row) => row.photos.length).map((row) => ({ title: `${row.name}${row.colour ? ` · ${row.colour}` : ""}`, href: `/p/${row.slug}`, pricePaise: row.pricePaise, photos: row.photos }));
+  const own = { title: look.title, href: `/p/${look.pieces[0]?.slug || look.key.toLowerCase()}`, pricePaise: look.pieces[0]?.pricePaise, photos: look.photos, clears: look.clears };
+  const others = (look.colours || []).filter((row) => row.photos.length).map((row) => ({ title: `${row.name}${row.colour ? ` · ${row.colour}` : ""}`, href: `/p/${row.slug}`, pricePaise: row.pricePaise, photos: row.photos, clears: row.clears }));
   const groups = [own, ...others];
   // Turn by turn: this colour's first photo, each other colour's first, then the second photos, and so on.
   const figures: RingFigure[] = [];
@@ -110,7 +144,7 @@ export function ringOfPiece(look: Look): RingFigure[] {
   for (let round = 0; round < longest; round++) {
     for (const group of groups) {
       const photo = group.photos[round];
-      if (photo) figures.push({ key: photo, src: photo, title: group.title, href: group.href, pricePaise: group.pricePaise });
+      if (photo) figures.push({ key: photo, src: photo, clear: group.clears?.[photo] || undefined, title: group.title, href: group.href, pricePaise: group.pricePaise });
     }
   }
   return fillRing(figures, (index) => figures[index]);

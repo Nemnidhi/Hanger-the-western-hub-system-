@@ -2,19 +2,19 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import { hangPhoto, seeThrough, type RailPiece } from "@/lib/showcase";
+import { hangPhoto, railSections, seeThrough, type RailPiece, type RailSection } from "@/lib/showcase";
 import { useBag } from "@/lib/bag";
 import { rupees, sizeWithWord, sizeShort, photo } from "@/lib/format";
 import { colourPaint, inkOn } from "@/lib/colours";
 import "./showcase.css";
 
-// The rail: the pieces in stock hanging side by side on one chrome rail against a studio wall, as in
-// the store. Brushing past them with the mouse (or a finger) sets them swinging; a tap pulls one off
+// The rail: the pieces in stock hanging side by side on chrome rails against a studio wall, as in
+// the store: a rail for each category, with its sign (or, with `layout="one"`, all on a single rail). Brushing past them with the mouse (or a finger) sets them swinging; a tap pulls one off
 // the rail into the middle, where its price tag and size tags hang beside it and the rest of the rail
 // goes soft behind. Below, a band of the shop's promises runs past.
 
 type Side = "front" | "back";
-const MAX = 32;
+const MAX = 36;
 
 function useWidth<T extends HTMLElement>() {
   const ref = useRef<T>(null);
@@ -30,9 +30,29 @@ function useWidth<T extends HTMLElement>() {
   return [ref, width] as const;
 }
 
-export function HangerRail({ pieces, promises, brand }: { pieces: RailPiece[]; promises: string[]; brand: string }) {
-  const list = useMemo(() => pieces.slice(0, MAX), [pieces]);
+export function HangerRail({
+  pieces,
+  promises,
+  brand,
+  layout = "wall",
+  title,
+  fit = false,
+}: {
+  pieces: RailPiece[];
+  promises: string[];
+  brand: string;
+  /** "wall": a rail per category, side by side; "one": every piece on one rail. */
+  layout?: "wall" | "one";
+  /** A heading for this rail in place of "The rail" (one category's rail among several). */
+  title?: { label: string; href: string };
+  /** The wall only as tall as the pieces (rails one under another), taller while a piece is off. */
+  fit?: boolean;
+}) {
+  const sections = useMemo<RailSection[]>(() => (layout === "wall" ? railSections(pieces.slice(0, MAX)) : [{ key: "all", label: "", href: "", pieces: pieces.slice(0, MAX) }]), [pieces, layout]);
+  const list = useMemo(() => sections.flatMap((section) => section.pieces), [sections]);
+  const groupOf = useMemo(() => sections.flatMap((section, group) => section.pieces.map(() => group)), [sections]);
   const n = list.length;
+  const scrollRef = useRef<HTMLDivElement>(null);
   const [stageRef, width] = useWidth<HTMLDivElement>();
   const swings = useRef<(HTMLSpanElement | null)[]>([]);
   const photos = useRef<(HTMLImageElement | null)[]>([]);
@@ -54,17 +74,35 @@ export function HangerRail({ pieces, promises, brand }: { pieces: RailPiece[]; p
   const { add } = useBag();
 
   // Where each piece hangs: packed close as on a real rail, parted round the one under the pointer.
+  // Rails of a wall stand apart by a gap; the pieces share one spacing so every rail looks alike.
   const phone = width < 700;
   const itemW = phone ? Math.max(104, Math.min(150, width * 0.34)) : Math.min(212, Math.max(150, width * 0.165));
-  const step = n > 1 ? Math.max(itemW * (phone ? 0.42 : 0.3), Math.min(itemW * 0.68, (width * 0.78 - itemW) / (n - 1))) : 0;
-  const strip = step * Math.max(0, n - 1) + itemW;
+  const rails = sections.length;
+  const gapW = rails > 1 ? itemW * (phone ? 0.85 : 0.7) : 0;
+  const steps = n - rails;
+  const step = steps > 0 ? Math.max(itemW * (phone ? 0.42 : 0.3), Math.min(itemW * 0.68, (width * 0.78 - rails * itemW - (rails - 1) * gapW) / steps)) : 0;
+  const offsets: number[] = [];
+  let run = 0;
+  for (const section of sections) {
+    section.pieces.forEach((_, k) => offsets.push(run + k * step));
+    run += (section.pieces.length - 1) * step + itemW + gapW;
+  }
+  const strip = run - gapW;
   const inner = Math.max(width, strip + (phone ? 48 : 160));
   const left0 = (inner - strip) / 2;
   const railW = Math.min(inner - 24, Math.max(strip + (phone ? 40 : 150), width * 0.72));
+  // Each rail of a wall reaches just past its pieces (turned on the rail, a piece shows narrower than
+  // its box, more so with a mouse than on a phone).
+  const reach = itemW * (phone ? 0.44 : 0.34) + (phone ? 14 : 22);
+  const tubes = sections.map((section, group) => {
+    const first = left0 + (offsets[groupOf.indexOf(group)] ?? 0) + itemW / 2 - reach;
+    const length = (section.pieces.length - 1) * step + reach * 2;
+    return rails > 1 ? { left: first, width: length } : { left: (inner - railW) / 2, width: railW };
+  });
   const push = Math.max(0, itemW * 0.7 - step) + 8;
-  const centres = useMemo(() => list.map((_, index) => left0 + index * step + itemW / 2), [list, left0, step, itemW]);
+  const centres = useMemo(() => list.map((_, index) => left0 + (offsets[index] ?? 0) + itemW / 2), [list, left0, offsets, itemW]);
   const shift = (index: number) => {
-    if (hover === null || index === hover) return 0;
+    if (hover === null || index === hover || groupOf[index] !== groupOf[hover]) return 0;
     const away = Math.abs(index - hover);
     return Math.sign(index - hover) * push * ([1, 0.5, 0.22][away - 1] ?? 0);
   };
@@ -195,17 +233,43 @@ export function HangerRail({ pieces, promises, brand }: { pieces: RailPiece[]; p
   };
 
   return (
-    <section className="hr" aria-label="The rail">
-      <h2 className="visually-hidden">The rail: every piece in stock</h2>
+    <section className={`hr${title ? " titled" : ""}`} aria-label={title ? title.label : "The rail"}>
+      <h2 className="visually-hidden">{title ? `${title.label}: on the rail` : "The rail: every piece in stock"}</h2>
       <div className="hr-top">
-        <span>
-          The rail <b>{String(n).padStart(2, "0")}</b>
-        </span>
+        {title ? (
+          <Link href={title.href} className="hr-title">
+            {title.label} <b>{String(n).padStart(2, "0")}</b> <span aria-hidden="true">→</span>
+          </Link>
+        ) : (
+          <span>
+            The rail <b>{String(n).padStart(2, "0")}</b>
+          </span>
+        )}
         <span className="hr-hint">{phone ? "Swipe the rail · tap a piece" : "Brush past the rail · click a piece to take it off"}</span>
       </div>
+      {rails > 1 && inner > width + 24 && (
+        <nav className="hr-sections" aria-label="Rails">
+          {sections.map((section, group) => (
+            <button
+              key={section.key}
+              type="button"
+              onClick={() => {
+                setSwiped(true);
+                scrollRef.current?.scrollTo({ left: Math.max(0, tubes[group].left - 12), behavior: "smooth" });
+              }}
+            >
+              {section.label} <b>{section.pieces.length}</b>
+            </button>
+          ))}
+        </nav>
+      )}
 
-      <div className={`hr-stage${focus !== null ? " focus" : ""}${leaving ? " leaving" : ""}`} ref={stageRef}>
-        <div className="hr-scroll" onScroll={swiped ? undefined : (event) => event.currentTarget.scrollLeft > 24 && setSwiped(true)}>
+      <div
+        className={`hr-stage${fit ? " fit" : ""}${focus !== null ? " focus" : ""}${leaving ? " leaving" : ""}`}
+        ref={stageRef}
+        style={fit ? ({ "--fit": `${Math.round((phone ? 78 : 98) + itemW * 2.2 + (phone ? 36 : 64))}px` } as CSSProperties) : undefined}
+      >
+        <div className="hr-scroll" ref={scrollRef} onScroll={swiped ? undefined : (event) => event.currentTarget.scrollLeft > 24 && setSwiped(true)}>
           <div
             className="hr-items"
             style={{ width: inner, "--item": `${itemW}px` } as CSSProperties}
@@ -215,16 +279,24 @@ export function HangerRail({ pieces, promises, brand }: { pieces: RailPiece[]; p
               setHover(null);
             }}
           >
-            <div className="hr-tube" style={{ width: railW, left: (inner - railW) / 2 }} aria-hidden="true">
-              <i className="hr-mount" />
-              <i className="hr-mount end" />
-            </div>
+            {tubes.map((tube, group) => (
+              <div key={sections[group].key} className="hr-tube" style={{ width: tube.width, left: tube.left }} aria-hidden="true">
+                <i className="hr-mount" />
+                <i className="hr-mount end" />
+              </div>
+            ))}
+            {rails > 1 &&
+              sections.map((section, group) => (
+                <Link key={section.key} href={section.href} className="hr-sign" style={{ left: tubes[group].left + (phone ? 14 : 28) }} tabIndex={focus === null ? 0 : -1}>
+                  {section.label} <b>{section.pieces.length}</b>
+                </Link>
+              ))}
             {list.map((row, index) => (
               <button
                 key={row.code}
                 type="button"
                 className={`hr-piece${seeThrough(row) ? "" : " blend"}${focus === index ? " picked" : ""}${hover === index ? " near" : ""}`}
-                style={{ left: left0 + index * step + shift(index), zIndex: hover === index ? 60 : 20 + (index % 3) }}
+                style={{ left: left0 + (offsets[index] ?? 0) + shift(index), zIndex: hover === index ? 60 : 20 + (index % 3) }}
                 onPointerEnter={() => focus === null && setHover(index)}
                 onFocus={() => focus === null && setHover(index)}
                 onBlur={() => setHover(null)}

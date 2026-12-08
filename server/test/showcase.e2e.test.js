@@ -168,7 +168,7 @@ test("see-through copies: the white backdrop and its shadow go, a cream piece st
   const room = Buffer.alloc(width * height * 3);
   for (let i = 0; i < room.length; i++) room[i] = (i * 37) % 200;
   await sharp(room, { raw: { width, height, channels: 3 } }).jpeg().toFile(busy);
-  const made = [path.join(dir, "clear-v2-test-cream-piece.png"), path.join(dir, "clear-v2-test-busy-room.png.none")];
+  const made = [path.join(dir, "clear-v2-test-cream-piece.png"), path.join(dir, "clear-v2-test-busy-room.png.none"), path.join(dir, "frame-v1-test-cream-piece.png")];
   try {
     const media = (name) => `${mediaBase(config)}/media/${name}`;
     assert.equal(await clearImage(config, media("test-cream-piece.jpg"), { wait: false }), "", "a request only starts the work");
@@ -190,9 +190,36 @@ test("see-through copies: the white backdrop and its shadow go, a cream piece st
     assert.ok(Math.abs(data[middle] - 237) <= 6 && Math.abs(data[middle + 2] - 214) <= 6, "its colour as it was");
     assert.equal(await clearImage(config, media("test-cream-piece.jpg"), { wait: false }), url, "made once, then served");
 
+    // For the ring (a model photo): the same, but in the photo's whole frame, so it stands where the photo stood.
+    assert.equal(await clearImage(config, media("test-cream-piece.jpg"), { frame: true }), media("frame-v1-test-cream-piece.png"));
+    const framed = await sharp(made[2]).raw().toBuffer({ resolveWithObject: true });
+    assert.deepEqual([framed.info.width, framed.info.height], [600, 800], "the whole frame kept");
+    assert.equal(framed.data[3], 0, "its corner (the backdrop) cleared");
+    const centre = (400 * 600 + 300) * 4 + 3;
+    assert.equal(framed.data[centre], 255, "the piece solid");
+
     assert.equal(await clearImage(config, media("test-busy-room.jpg")), "", "no plain backdrop: the website keeps the blend");
     await access(made[1]);
   } finally {
     for (const file of [photo, busy, ...made]) await rm(file, { force: true });
   }
+});
+
+test("the rail hangs up to 12 of each category, so a new batch of one kind never pushes another off", async () => {
+  const tenantId = config.TENANT_ID;
+  await Settings.create({ tenantId, brandName: "The Hanger", onlineLocationCode: "ONL" });
+  const [online] = await Location.create([{ tenantId, code: "ONL", name: "Online", kind: "warehouse", address: "Indore", pincode: "452001", invoicePrefix: "IN1" }]);
+  await withTransaction(async (session) => {
+    // The dress is the oldest: newest first, a single rail of 18 would have left it off.
+    const rows = [["DRS-001", "dresses"], ...Array.from({ length: 20 }, (_, n) => [`CRD-${String(n + 1).padStart(3, "0")}`, "co-ords"])];
+    for (const [code, category] of rows) {
+      const result = await createStyle({ tenantId, data: { code, name: code, category, pricePaise: 199900, images: [`https://img.test/${code}.jpg`] }, sizes: ["FREE"], session });
+      Object.assign(result.style, { status: "live", liveAt: new Date() });
+      await result.style.save({ session });
+      await receiveStock({ tenantId, locationId: online._id, items: [{ sku: result.skus[0], qty: 1 }], by: "test", session });
+    }
+  });
+  const { rail } = await showcase({ tenantId, config });
+  assert.equal(rail.filter((piece) => piece.category === "co-ords").length, 12);
+  assert.ok(rail.some((piece) => piece.code === "DRS-001"), "the dress keeps its place");
 });

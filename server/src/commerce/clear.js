@@ -1,0 +1,169 @@
+import { rename, writeFile } from "node:fs/promises";
+import sharp from "sharp";
+
+// The see-through copy itself (see clearImage in showcase.js). It runs on its own thread
+// (clear-worker.js): the flood fills are plain loops that would hold the shop's requests for
+// seconds at a time on the server's one processor.
+// With `frame` the copy keeps the photo's whole frame (a model photo in the ring stands where the
+// photo stood); without it, it is trimmed to the piece.
+export async function makeClear(file, out, none, { frame = false } = {}) {
+  const { data, info } = await sharp(file).rotate().removeAlpha().resize({ width: 900, withoutEnlargement: true }).raw().toBuffer({ resolveWithObject: true });
+  const { width: w, height: h } = info;
+  const at = (i, c) => data[i * 3 + c];
+  const lo = (i) => Math.min(at(i, 0), at(i, 1), at(i, 2));
+  const chroma = (i) => Math.max(at(i, 0), at(i, 1), at(i, 2)) - lo(i);
+  // Only the studio white itself: a cream, ivory or off-white piece sits below this (its brightest
+  // channel may reach 250, its weakest stays lower), so the clearing stops at its edge and never
+  // walks into it through small steps, as the looser "pale" rule of onWhite does.
+  const pale = (i) => lo(i) >= 246 && chroma(i) <= 6;
+  const near = (a, b) => Math.abs(at(a, 0) - at(b, 0)) <= 4 && Math.abs(at(a, 1) - at(b, 1)) <= 4 && Math.abs(at(a, 2) - at(b, 2)) <= 4;
+  const clear = new Uint8Array(w * h);
+  const queue = new Int32Array(w * h);
+  const neighbours = (i) => {
+    const x = i % w;
+    return [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i >= w ? i - w : -1, i < w * (h - 1) ? i + w : -1];
+  };
+  // 1. The backdrop, from the edges in.
+  let tail = 0;
+  const seed = (i) => {
+    if (!clear[i] && pale(i)) (clear[i] = 1), (queue[tail++] = i);
+  };
+  for (let x = 0; x < w; x++) (seed(x), seed((h - 1) * w + x));
+  for (let y = 0; y < h; y++) (seed(y * w), seed(y * w + w - 1));
+  for (let head = 0; head < tail; head++) {
+    const i = queue[head];
+    for (const n of neighbours(i)) if (n >= 0 && !clear[n] && pale(n) && near(i, n)) (clear[n] = 1), (queue[tail++] = n);
+  }
+  // 1b. A floor that shades softly to grey, and a soft floor shadow: from what is cleared, on through
+  // colourless pixels that change hardly at all from one to the next. A piece's edge is a sharp step and
+  // a cream piece has colour, so neither is crossed.
+  // Smooth, too: a floor or a shadow has no texture over a few pixels, where knit or woven fabric does.
+  const smooth = (i, r = 2, most = 5) => {
+    const x = i % w;
+    const y = (i - x) / w;
+    let min = 255;
+    let max = 0;
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        const xx = x + dx;
+        const yy = y + dy;
+        if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+        const v = lo(yy * w + xx);
+        if (v < min) min = v;
+        if (v > max) max = v;
+      }
+    }
+    return max - min <= most;
+  };
+  const soft = (i) => lo(i) >= 200 && chroma(i) <= 6 && smooth(i);
+  const gentle = (a, b) => Math.abs(at(a, 0) - at(b, 0)) <= 2 && Math.abs(at(a, 1) - at(b, 1)) <= 2 && Math.abs(at(a, 2) - at(b, 2)) <= 2;
+  for (let head = 0; head < tail; head++) {
+    const i = queue[head];
+    for (const n of neighbours(i)) if (n >= 0 && !clear[n] && soft(n) && gentle(i, n)) (clear[n] = 1), (queue[tail++] = n);
+  }
+  // 1c. Shaded backdrop next to the piece and the core of a floor shadow: grey with no colour at all,
+  // where even a cream or ivory piece has a little. A pure white piece is grey with no colour too: if
+  // this would take away a large part of what is left, it is the piece, and the step is undone.
+  const before = tail;
+  // (smooth here too, over a smaller patch: the lit edge of an ivory piece can be as grey, but it is never flat)
+  // A shadow can also fall off steeply, but evenly: a ramp with no bumps along it.
+  const ramp = (i) => {
+    const x = i % w;
+    if (x < 1 || x >= w - 1 || i < w || i >= w * (h - 1)) return false;
+    return Math.abs(lo(i - 1) + lo(i + 1) - 2 * lo(i)) <= 3 && Math.abs(lo(i - w) + lo(i + w) - 2 * lo(i)) <= 3;
+  };
+  const grey = (i) => lo(i) >= 150 && chroma(i) <= 4 && (smooth(i, 1, 6) || ramp(i));
+  const close = (a, b) => Math.abs(lo(a) - lo(b)) <= 6;
+  for (let head = 0; head < tail; head++) {
+    const i = queue[head];
+    for (const n of neighbours(i)) if (n >= 0 && !clear[n] && grey(n) && close(i, n)) (clear[n] = 1), (queue[tail++] = n);
+  }
+  if (tail - before > (w * h - before) * 0.2) {
+    for (let k = before; k < tail; k++) clear[queue[k]] = 0;
+    tail = before;
+  }
+  let cleared = tail;
+  // A photo whose edges are not a plain backdrop (a room, a street): leave it to the blend.
+  if (cleared < w * h * 0.2) {
+    await writeFile(none, "");
+    return;
+  }
+  // 2. Enclosed gaps (between a sleeve and the body, between the legs): backdrop grey that no step above
+  // could reach, if big enough to be a gap and not so big it could be a grey piece itself.
+  const seen = new Uint8Array(w * h);
+  const minGap = Math.round(w * h * 0.0015);
+  const maxGap = Math.round(w * h * 0.06);
+  for (let start = 0; start < w * h; start++) {
+    if (clear[start] || seen[start] || !grey(start)) continue;
+    let n0 = 0;
+    seen[start] = 1;
+    queue[n0++] = start;
+    for (let head = 0; head < n0; head++) {
+      const i = queue[head];
+      for (const n of neighbours(i)) if (n >= 0 && !seen[n] && !clear[n] && grey(n) && close(i, n)) (seen[n] = 1), (queue[n0++] = n);
+    }
+    if (n0 < minGap || n0 > maxGap) continue;
+    for (let k = 0; k < n0; k++) clear[queue[k]] = 1;
+    cleared += n0;
+  }
+  // 3. The edge. Its pixels are part piece, part white backdrop (a light rim on the wall if kept as they
+  // are): each takes the colour of the piece just inside it, and shows as much as it is not white.
+  // Against a piece too pale to tell from the white, the edge is just pulled in a pixel.
+  const far = new Uint8Array(w * h).fill(255);
+  let n1 = 0;
+  for (let i = 0; i < w * h; i++) if (clear[i]) (far[i] = 0), (queue[n1++] = i);
+  for (let head = 0; head < n1; head++) {
+    const i = queue[head];
+    if (far[i] >= 3) continue;
+    for (const n of neighbours(i)) if (n >= 0 && far[n] === 255) (far[n] = far[i] + 1), (queue[n1++] = n);
+  }
+  const alpha = Buffer.alloc(w * h, 255);
+  const colour = Buffer.from(data);
+  for (let i = 0; i < w * h; i++) {
+    if (clear[i]) {
+      alpha[i] = 0;
+      continue;
+    }
+    if (far[i] > 2) continue;
+    const x = i % w;
+    const y = (i - x) / w;
+    const inside = [0, 0, 0];
+    let count = 0;
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const xx = x + dx;
+        const yy = y + dy;
+        if (xx < 0 || yy < 0 || xx >= w || yy >= h || far[yy * w + xx] <= 2) continue;
+        for (let c = 0; c < 3; c++) inside[c] += at(yy * w + xx, c);
+        count++;
+      }
+    }
+    const piece = inside.map((sum) => sum / Math.max(count, 1));
+    const telling = [0, 1, 2].filter((c) => 255 - piece[c] >= 24);
+    if (!count || !telling.length) {
+      if (far[i] === 1) alpha[i] = 0;
+      continue;
+    }
+    const share = telling.reduce((sum, c) => sum + (255 - at(i, c)) / (255 - piece[c]), 0) / telling.length;
+    // (mostly piece: kept whole, or the lighter bumps of a pale knit would read as part white)
+    if (share >= 0.75) continue;
+    alpha[i] = Math.round(255 * Math.max(0, share));
+    for (let c = 0; c < 3; c++) colour[i * 3 + c] = Math.round(piece[c]);
+  }
+  // 4. Within three pixels of the cut, what is still light and grey (a backdrop rim, the edge of a
+  // shadow) fades out by how light it is; colour and anything darker stay as they are.
+  for (let i = 0; i < w * h; i++) {
+    if (far[i] > 0 && far[i] <= 3 && chroma(i) <= 8 && lo(i) >= 220) alpha[i] = Math.min(alpha[i], Math.max(0, (252 - lo(i)) * 8));
+  }
+  // (blur hands back three channels: keep one, or the rows no longer line up with the photo)
+  // Softened inwards only: spread outwards, it would show the cleared white pixels as a faint rim.
+  const edge = await sharp(alpha, { raw: { width: w, height: h, channels: 1 } }).blur(0.6).extractChannel(0).raw().toBuffer();
+  for (let i = 0; i < w * h; i++) edge[i] = Math.min(edge[i], alpha[i]);
+  const tmp = `${out}.${process.pid}.tmp`;
+  await sharp(colour, { raw: { width: w, height: h, channels: 3 } })
+    .joinChannel(edge, { raw: { width: w, height: h, channels: 1 } })
+    .png()
+    .toBuffer()
+    .then((png) => (frame ? sharp(png) : sharp(png).trim({ threshold: 1 })).resize({ height: 1100, withoutEnlargement: true }).png({ compressionLevel: 9 }).toFile(tmp))
+    .then(() => rename(tmp, out));
+}
