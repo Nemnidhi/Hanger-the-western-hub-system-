@@ -10,7 +10,7 @@ import type { Style, StudioCopy, StudioJob, StudioKind, StudioReady } from "../t
 // apply it to a style.
 
 const KIND_LABEL: Record<StudioKind, string> = { white: "Clean white", studio: "Brand backdrop", model: "On a model (AI)", ghost: "Ghost mannequin (AI)", product: "Product photo (AI)" };
-const DEFAULT_EXTRAS = { model: true, modelCount: 2, ghost: false, separates: false, detail: false };
+const DEFAULT_EXTRAS = { model: true, modelCount: 2, ghost: false, separates: false, detail: false, piece: false };
 const CATEGORIES = ["dresses", "tops", "shirts", "t-shirts", "trousers", "jeans", "skirts", "shorts", "co-ords", "jumpsuits", "jackets", "cardigans", "shrugs", "other"];
 const ago = (iso: string) => {
   const minutes = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
@@ -226,7 +226,7 @@ function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: Studio
   const chosenEngine: Engine = engine || ready?.modelEngine || (ready?.gemini ? "gemini" : "photoroom");
   const shots = extras.model ? extras.modelCount : 0;
   const suggested = suggestShots(ready, { price: Number(price) || 0, pieces: Number(pieces) || 0, photos: photos.length, engine: chosenEngine });
-  const productShots = (extras.separates ? 2 : 0) + (extras.detail ? 1 : 0);
+  const productShots = (extras.separates ? 2 : 0) + (extras.detail ? 1 : 0) + (extras.piece ? 1 : 0);
   const estimate = studioEstimate(ready, { photos: photos.length || 1, shots, engine: chosenEngine }) + productShots * (ready?.prices?.gemini ?? 0);
   const limit = ready?.monthlyLimit || 0;
   const spent = ready?.spentThisMonth || 0;
@@ -306,7 +306,7 @@ function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: Studio
 
   const start = () =>
     run(async () => {
-      const body = { images: photos, notes: notes.trim(), extras: { model: shots > 0 || chosenEngine === "compare", modelCount: shots, modelEngine: chosenEngine, ghost: extras.ghost, separates: extras.separates, detail: extras.detail }, preorder, ...(styleId ? { styleId } : {}) };
+      const body = { images: photos, notes: notes.trim(), extras: { model: shots > 0 || chosenEngine === "compare", modelCount: shots, modelEngine: chosenEngine, ghost: extras.ghost, separates: extras.separates, detail: extras.detail, piece: extras.piece }, preorder, ...(styleId ? { styleId } : {}) };
       const { job } = await api<{ job: StudioJob }>("/api/studio/jobs", { method: "POST", body });
       setPhotos([]);
       setNotes("");
@@ -429,6 +429,9 @@ function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: Studio
           <label className="check">
             <input type="checkbox" checked={extras.detail} onChange={(event) => setExtras({ ...extras, detail: event.target.checked })} /> Close-up of the design and fabric ({rs(ready.prices.gemini)})
           </label>
+          <label className="check">
+            <input type="checkbox" checked={extras.piece} onChange={(event) => setExtras({ ...extras, piece: event.target.checked })} /> The piece alone, no model, for the website&apos;s rail ({rs(ready.prices.gemini)})
+          </label>
         </>
       )}
       <Notice>{error}</Notice>
@@ -465,6 +468,8 @@ function SupplierImport({ ready, onStarted }: { ready: StudioReady | undefined; 
   const [items, setItems] = useState<ImportItem[]>([]);
   const [shots, setShots] = useState(2);
   const [detail, setDetail] = useState(false);
+  // The piece on its own (no model): the website's rail hangs only that, never a model photo.
+  const [alone, setAlone] = useState(true);
   const [sizes, setSizes] = useState("S, M, L, XL");
   const [preorder, setPreorder] = useState(false);
   const [cropping, setCropping] = useState<number | null>(null);
@@ -479,7 +484,7 @@ function SupplierImport({ ready, onStarted }: { ready: StudioReady | undefined; 
   const each = gemini == null ? 0 : (shots + (detail ? 1 : 0)) * gemini + (ready?.prices?.copy ?? 0);
   const pieceCount = (item: ImportItem) => Math.max(1, colourList(item.colours).length) - item.done;
   const pieces = waiting.reduce((sum, item) => sum + pieceCount(item), 0);
-  const total = waiting.reduce((sum, item) => sum + pieceCount(item) * (each + (item.set && gemini != null ? 2 * gemini : 0)), 0);
+  const total = waiting.reduce((sum, item) => sum + pieceCount(item) * (each + (gemini != null ? (item.set ? 2 : alone ? 1 : 0) * gemini : 0)), 0);
   const limit = ready?.monthlyLimit || 0;
   const spent = ready?.spentThisMonth || 0;
   const sizeList = [...new Set(sizes.split(/[\s,]+/).map((size) => size.trim().toUpperCase()).filter(Boolean))];
@@ -537,7 +542,7 @@ function SupplierImport({ ready, onStarted }: { ready: StudioReady | undefined; 
                 : "This is a supplier's catalogue collage that may show the same design several times and in several colours: use the main, largest piece only, in its colour.";
             await api<{ job: StudioJob }>("/api/studio/jobs", {
               method: "POST",
-              body: { images, notes, preorder, plain: false, extras: { model: shots > 0, modelCount: shots, modelEngine: "gemini", ghost: false, separates: item.set, detail }, draft: { sizes: sizeList, colour, design } },
+              body: { images, notes, preorder, plain: false, extras: { model: shots > 0, modelCount: shots, modelEngine: "gemini", ghost: false, separates: item.set, detail, piece: alone && !item.set }, draft: { sizes: sizeList, colour, design } },
             });
             done += 1;
             change(item.id, { done });
@@ -659,6 +664,9 @@ function SupplierImport({ ready, onStarted }: { ready: StudioReady | undefined; 
         </div>
       </div>
       <label className="check">
+        <input type="checkbox" checked={alone} onChange={(event) => setAlone(event.target.checked)} /> The piece alone, no model (the website&apos;s rail hangs only this; sets get their top and bottom instead)
+      </label>
+      <label className="check">
         <input type="checkbox" checked={detail} onChange={(event) => setDetail(event.target.checked)} /> Also a close-up of the design and fabric
       </label>
       <label className="check">
@@ -776,6 +784,9 @@ function JobView({ job, styles, canWrite, canEditStyles, onChanged, usdInr }: { 
   }
 
   const retry = () => run(async () => (await api(`/api/studio/jobs/${job._id}/retry`, { method: "POST", body: {} }), onChanged()));
+  // The website's rail hangs only a photo of the piece alone: a piece with only model photos is left off.
+  const hasAlone = job.outputs.some((output) => output.status !== "failed" && (output.kind === "ghost" || output.kind === "white" || (output.kind === "product" && output.part !== "detail")));
+  const makeAlone = () => run(async () => (await api(`/api/studio/jobs/${job._id}/piece`, { method: "POST", body: {} }), onChanged()));
 
   const apply = () =>
     run(async () => {
@@ -826,6 +837,11 @@ function JobView({ job, styles, canWrite, canEditStyles, onChanged, usdInr }: { 
           {canWrite && canRetry && job.status === "ready" && (
             <button className="btn small" onClick={retry} disabled={busy}>
               Try failed parts again
+            </button>
+          )}
+          {canWrite && !hasAlone && job.status === "ready" && (
+            <button className="btn small" onClick={makeAlone} disabled={busy} title="One Gemini photo of the piece on an invisible mannequin, no model. The website's rail hangs only this kind of photo.">
+              Make the piece alone (for the rail)
             </button>
           )}
         </div>

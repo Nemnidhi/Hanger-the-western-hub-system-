@@ -50,10 +50,13 @@
 
 .hr-piece { position: absolute; top: 98px; width: var(--item); padding: 0; border: 0; background: none; cursor: pointer; display: flex; flex-direction: column; align-items: center; transition: left 0.6s var(--ease), filter 0.65s var(--ease), opacity 0.65s var(--ease); }
 .hr-piece.blend { mix-blend-mode: darken; }
-.hr-swing { position: relative; display: block; width: 100%; height: calc(var(--item) * 2.2); transform-origin: 50% 5px; will-change: transform; }
+.hr-swing { position: relative; display: block; width: 100%; height: calc(var(--item) * 2.2); transform-origin: 50% 5px; will-change: transform; perspective: 900px; }
 .hr-swing img { width: 100%; height: 100%; object-fit: contain; object-position: 50% 0; filter: drop-shadow(0 22px 18px rgba(40, 30, 24, 0.2)) drop-shadow(0 2px 3px rgba(40, 30, 24, 0.12)); pointer-events: none; user-select: none; transition: transform 0.55s var(--ease), filter 0.55s var(--ease); transform-origin: 50% 0; }
 .hr-piece.blend .hr-swing img { filter: none; -webkit-mask-image: linear-gradient(180deg, #000 86%, transparent); mask-image: linear-gradient(180deg, #000 86%, transparent); }
-.hr-piece.near .hr-swing img { transform: scale(1.06); filter: drop-shadow(0 34px 26px rgba(40, 30, 24, 0.26)) drop-shadow(0 2px 3px rgba(40, 30, 24, 0.12)); }
+/* On the rail each piece hangs side-on, as on a real rail; brushed (or tabbed to), it turns to face you. */
+.hr-swing img { transform: rotateY(64deg); }
+@media (hover: none) { .hr-swing img { transform: rotateY(36deg); } }
+.hr-piece.near .hr-swing img, .hr-piece:focus-visible .hr-swing img { transform: rotateY(0deg) scale(1.06); filter: drop-shadow(0 34px 26px rgba(40, 30, 24, 0.26)) drop-shadow(0 2px 3px rgba(40, 30, 24, 0.12)); }
 .hr-piece.blend.near .hr-swing img { filter: none; }
 .hr-label { margin-top: 14px; display: grid; justify-items: center; gap: 3px; font-size: 12.5px; letter-spacing: 0.02em; white-space: nowrap; opacity: 0; transform: translateY(8px); transition: opacity 0.35s, transform 0.45s var(--ease); pointer-events: none; }
 .hr-label span { max-width: 220px; overflow: hidden; text-overflow: ellipsis; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
@@ -309,16 +312,20 @@
    backdrop and nothing between a figure and the wall may start its own stacking context. */
 .mr { position: relative; width: 100%; height: 100%; touch-action: pan-y; user-select: none; -webkit-user-select: none; cursor: grab; }
 .mr:active { cursor: grabbing; }
-.mr-floor { position: absolute; left: 50%; bottom: 2%; width: 74%; height: 16%; transform: translateX(-50%); background: radial-gradient(50% 50% at 50% 50%, rgba(60, 50, 40, 0.16), rgba(60, 50, 40, 0) 70%); pointer-events: none; }
+.mr-floor { position: absolute; left: 50%; bottom: 2%; width: 74%; height: 16%; transform: translateX(-50%); background: radial-gradient(50% 50% at 50% 50%, rgba(60, 50, 40, 0.12), rgba(60, 50, 40, 0) 70%); pointer-events: none; }
 .mr-figure { position: absolute; left: 50%; bottom: 4%; padding: 0; margin: 0; border: 0; background: none; cursor: inherit; transform-origin: 50% 100%; mix-blend-mode: darken; will-change: transform, filter, opacity; -webkit-tap-highlight-color: transparent; }
-.mr-figure img { display: block; width: 100%; height: 100%; object-fit: contain; object-position: 50% 100%; pointer-events: none;
+.mr-figure img { display: block; width: 100%; height: 100%; object-fit: contain; object-position: 50% 100%; pointer-events: none; filter: brightness(1.07) contrast(1.04) saturate(1.08);
   -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 20%, #000 80%, transparent 100%), linear-gradient(180deg, transparent 0%, #000 10%, #000 95%, transparent 100%);
   -webkit-mask-composite: source-in;
   mask-image: linear-gradient(90deg, transparent 0%, #000 20%, #000 80%, transparent 100%), linear-gradient(180deg, transparent 0%, #000 10%, #000 95%, transparent 100%);
   mask-composite: intersect; }
 .mr-figure:focus-visible { outline: none; }
 .mr-figure:focus-visible img { outline: 2px solid var(--wine); outline-offset: -2px; }
-.mr-fog { position: absolute; inset: 0; z-index: 101; pointer-events: none; background: linear-gradient(90deg, var(--fog) 0%, rgba(228, 225, 220, 0) 13%, rgba(228, 225, 220, 0) 87%, var(--fog) 100%), linear-gradient(180deg, var(--fog) 0%, rgba(228, 225, 220, 0) 26%); }
+/* The model photos' backdrop (off-white, ~228-245) is taken out with "darken" against the studio, which
+   also dims anything in a photo lighter than the studio. So each photo is lifted a little (brighter,
+   more colour: its backdrop goes above ~244) and the studio is a light warm tone just under that: the
+   backdrop still vanishes, and light clothes and faces stay bright instead of greyed. */
+.mr-fog { position: absolute; inset: 0; z-index: 101; pointer-events: none; background: linear-gradient(90deg, var(--fog) 0%, rgba(238, 235, 231, 0) 11%, rgba(238, 235, 231, 0) 89%, var(--fog) 100%), linear-gradient(180deg, var(--fog) 0%, rgba(238, 235, 231, 0) 18%); }
 .mr-caption { position: absolute; left: 50%; bottom: 1.5%; z-index: 102; display: inline-flex; align-items: center; gap: 14px; max-width: calc(100% - 32px); padding: 9px 10px 9px 20px; border-radius: 999px; background: rgba(250, 249, 247, 0.82); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); box-shadow: 0 8px 26px rgba(40, 30, 20, 0.12); color: #141416; text-decoration: none; font-family: var(--font-grotesk), var(--font-sans), system-ui, sans-serif; transform: translateX(-50%); animation: mr-in 0.5s var(--ease) both; }
 .mr-title { font-weight: 700; font-size: 13px; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .mr-price { font-size: 14px; color: #55504c; white-space: nowrap; }
@@ -328,7 +335,7 @@
 .mr.compact { height: clamp(420px, 62vh, 620px); }
 
 /* The home page's hero with the ring */
-.hero.hero-ring { --fog: #e4e1dc; background: radial-gradient(52% 64% at 66% 58%, #ebe8e4 0%, var(--fog) 74%); height: clamp(620px, 88vh, 860px); }
+.hero.hero-ring { --fog: #eeebe7; background: radial-gradient(52% 64% at 66% 58%, #f4f2ef 0%, var(--fog) 74%); height: clamp(620px, 88vh, 860px); }
 .hero.hero-ring::before { display: none; }
 .hero-ring-stage { position: absolute; top: 0; bottom: 0; left: 30%; right: 0; }
 .hero-ring-text { position: relative; z-index: 110; height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; pointer-events: none; }
@@ -337,7 +344,7 @@
 .hero-ring h1 { font-size: clamp(44px, 5.6vw, 88px); }
 .hero-ring .greet { background: rgba(250, 249, 247, 0.7); }
 @media (max-width: 760px) {
-  .hero.hero-ring { height: auto; display: flex; flex-direction: column; background: radial-gradient(80% 50% at 50% 78%, #ebe8e4 0%, var(--fog) 74%); }
+  .hero.hero-ring { height: auto; display: flex; flex-direction: column; background: radial-gradient(80% 50% at 50% 78%, #f4f2ef 0%, var(--fog) 74%); }
   .hero-ring-text { order: 1; height: auto; padding-top: 28px; }
   .hero-ring-text > * { max-width: 100%; }
   .hero-ring h1 { font-size: clamp(40px, 11vw, 56px); margin: 18px 0 14px; }
@@ -347,7 +354,7 @@
 }
 
 /* A piece's own page: its model photos in a ring */
-.mr-studio { --fog: #e4e1dc; position: relative; isolation: isolate; margin: 8px 0 56px; border-radius: 22px; overflow: hidden; background: radial-gradient(60% 70% at 50% 64%, #ebe8e4 0%, var(--fog) 76%); }
+.mr-studio { --fog: #eeebe7; position: relative; isolation: isolate; margin: 8px 0 56px; border-radius: 22px; overflow: hidden; background: radial-gradient(60% 70% at 50% 64%, #f4f2ef 0%, var(--fog) 76%); }
 .mr-studio-head { position: absolute; top: 22px; left: 26px; z-index: 110; pointer-events: none; }
 .mr-studio-head h2 { margin: 4px 0 0; font-size: clamp(26px, 3vw, 38px); }
 @media (max-width: 700px) {

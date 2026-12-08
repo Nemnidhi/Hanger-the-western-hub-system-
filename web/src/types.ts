@@ -330,7 +330,7 @@ export interface StudioJob {
   sources: string[];
   notes: string;
   styleId: string | null;
-  outputs: { kind: StudioKind; key?: string; label?: string; source?: number; engine?: string; costUsd?: number; status: PartStatus; url: string; generated: boolean; error: string }[];
+  outputs: { kind: StudioKind; key?: string; label?: string; source?: number; part?: string; engine?: string; costUsd?: number; status: PartStatus; url: string; generated: boolean; error: string }[];
   copyStatus: PartStatus;
   copyCostUsd?: number;
   preorder?: boolean;

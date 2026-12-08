@@ -40,6 +40,7 @@ export function modelPrompt({ pose = "standing", hasBack = false, notes = "", lo
 }
 
 const PART_WORDS = {
+  piece: "the WHOLE piece exactly as sold (every garment of it: a dress, a jacket, or a set's top and bottom together, the top above the bottom)",
   top: "only the TOP (the upper garment: jacket, shirt, top or kurta). Leave out the bottom completely",
   bottom: "only the BOTTOM (the lower garment: trousers, skirt, shorts or palazzo). Leave out the top completely",
 };

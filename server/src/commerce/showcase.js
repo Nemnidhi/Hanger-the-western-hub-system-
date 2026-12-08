@@ -158,10 +158,10 @@ async function studioPhotos({ tenantId, config, styles }) {
     // the clean white, or a co-ord's top on its own), never a model photo.
     if (!entry.flat) {
       const picked = (job.outputs || []).filter((output) => output.status === "done" && output.url && chosen.includes(output.url) && (output.source ?? 0) === 0);
-      const rank = (output) => (output.kind === "ghost" ? 0 : output.kind === "white" ? 1 : output.kind === "product" && output.part === "top" ? 2 : 9);
+      const rank = (output) => (output.kind === "ghost" ? 0 : output.kind === "product" && output.part === "piece" ? 1 : output.kind === "white" ? 2 : output.kind === "product" && output.part === "top" ? 3 : 9);
       const best = picked.filter((output) => rank(output) < 9).sort((a, b) => rank(a) - rank(b))[0];
       const bottom = picked.find((output) => output.kind === "product" && output.part === "bottom");
-      if (best?.kind === "product" && bottom) entry.flat = (await setImage(config, job._id, best.url, bottom.url)) || best.url;
+      if (best?.kind === "product" && best.part === "top" && bottom) entry.flat = (await setImage(config, job._id, best.url, bottom.url)) || best.url;
       else if (best) entry.flat = best.url;
     }
     for (const output of job.outputs || []) {
@@ -196,8 +196,15 @@ export async function showcase({ tenantId, config, only = "" }) {
     return { ...withPhotos(style, photos.get(style.code)), colours: colours.length > 1 ? colours.map((row) => withPhotos(row, photos.get(row.code))) : [] };
   };
 
-  // The rail: pieces with a hanger cut-out first (they hang best), newest first within each.
+  // The rail: pieces with a hanger cut-out first (they hang best), newest first within each. Never a
+  // model photo: a piece made in the studio hangs only with a photo of the piece alone (a cut-out, ghost,
+  // clean white or the piece-alone shot); one with only model photos stays off until it has one. A piece
+  // with photos from elsewhere (no studio job) hangs its first photo.
   const rail = only ? [] : [...onSale]
+    .filter((style) => {
+      const found = photos.get(style.code);
+      return !found || Boolean(found.hang || found.flat);
+    })
     .sort((a, b) => Number(Boolean(photos.get(b.code)?.hang)) - Number(Boolean(photos.get(a.code)?.hang)))
     .slice(0, RAIL_MAX)
     .map(piece);

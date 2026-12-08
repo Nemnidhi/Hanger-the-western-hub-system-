@@ -399,3 +399,57 @@ test("bulk import: one picture showing a design in three colours makes three pie
   assert.match(modelPrompt({ colour: "grey" }), /show only the grey version/);
   assert.doesNotMatch(modelPrompt({}), /several colours/);
 });
+
+test("the rail never hangs a model photo: a piece with only model photos stays off until its piece-alone photo is made, then hangs that", async () => {
+  const jpeg = await sharp({ create: { width: 400, height: 500, channels: 3, background: "#777777" } }).jpeg().toBuffer();
+  const parts = [];
+  const services = {
+    ...createServices(config),
+    studioImages: fakeImages,
+    studioGemini: {
+      name: "gemini",
+      async model() { return { buffer: jpeg, mediaType: "image/jpeg" }; },
+      async product({ part }) { parts.push(part); return { buffer: jpeg, mediaType: "image/jpeg" }; },
+    },
+    copywriter: fakeCopywriter,
+  };
+  app.server.close();
+  app = start(services);
+  baseUrl = await listen(app.server);
+  const client = apiClient(baseUrl);
+  client.setCookie(api.cookie());
+  const { showcase } = await import("../src/commerce/showcase.js");
+  const { receiveStock } = await import("../src/commerce/stock.js");
+
+  // A bulk-import piece with only model photos, put live with stock.
+  const photo = await upload(baseUrl, client);
+  const started = await client("/api/studio/jobs", { method: "POST", body: { images: [photo], plain: false, extras: { model: true, modelCount: 1, modelEngine: "gemini" }, draft: { sizes: ["FREE"] } } });
+  assert.equal(started.status, 201, JSON.stringify(started.data));
+  await drain(app.handlers, { now });
+  const style = await Style.findOne({ tenantId: config.TENANT_ID });
+  const store = await Location.create({ tenantId: config.TENANT_ID, code: "HST1", name: "MG Road Store", kind: "store", address: "Indore", pincode: "452001", invoicePrefix: "HST1" });
+  const [sku] = await Sku.find({ styleId: style._id });
+  await withTransaction((session) => receiveStock({ tenantId: config.TENANT_ID, locationId: store._id, items: [{ sku, qty: 2 }], by: "test", session }));
+  assert.equal((await client(`/api/styles/${style._id}`, { method: "PATCH", body: { price: 1999, status: "live" } })).status, 200);
+  let out = await showcase({ tenantId: config.TENANT_ID, config });
+  assert.ok(!out.rail.some((row) => row.code === style.code), "no model photo on the rail");
+  assert.ok(out.looks.some((look) => look.key === style.code), "the model still stands in the looks");
+
+  // Staff ask for the piece alone: one Gemini product shot of the whole piece, added to the piece's photos.
+  const asked = await client(`/api/studio/jobs/${started.data.job._id}/piece`, { method: "POST", body: {} });
+  assert.equal(asked.status, 200, JSON.stringify(asked.data));
+  assert.equal((await client(`/api/studio/jobs/${started.data.job._id}/piece`, { method: "POST", body: {} })).status, 409, "not twice");
+  await drain(app.handlers, { now });
+  assert.deepEqual(parts, ["piece"]);
+  const after = await Style.findById(style._id).lean();
+  const pieceUrl = after.images.at(-1);
+  assert.match(pieceUrl, /product-piece/);
+  out = await showcase({ tenantId: config.TENANT_ID, config });
+  const railed = out.rail.find((row) => row.code === style.code);
+  assert.ok(railed, "on the rail now");
+  assert.equal(railed.flat, pieceUrl);
+
+  // The bulk import can ask for it from the start.
+  const second = await client("/api/studio/jobs", { method: "POST", body: { images: [photo], plain: false, extras: { model: true, modelCount: 1, modelEngine: "gemini", piece: true }, draft: { sizes: ["FREE"] } } });
+  assert.deepEqual(second.data.job.outputs.map((output) => output.key), ["model", "product-piece"]);
+});

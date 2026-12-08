@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { rupees, photo } from "@/lib/format";
+import { rupees, photo, photoSet } from "@/lib/format";
 import "./showcase.css";
 
 // The models standing in a ring that turns a full circle, as on a turntable: the one in front large
@@ -82,8 +82,9 @@ export function ModelRing({ figures, label, compact = false, caption = true }: {
         const scale = 0.46 + 0.54 * Math.pow(near, 1.2);
         const lift = (1 - near) * size.h * 0.13;
         element.style.transform = `translateX(calc(-50% + ${(across * radius).toFixed(1)}px)) translateY(${(-lift).toFixed(1)}px) scale(${scale.toFixed(4)})`;
-        element.style.filter = near > 0.97 ? "none" : `blur(${(Math.pow(1 - near, 1.3) * 9).toFixed(2)}px)`;
-        element.style.opacity = (0.28 + 0.72 * Math.pow(near, 0.8)).toFixed(3);
+        // The ones going round the back: a little soft and pale, never ghostly.
+        element.style.filter = near > 0.97 ? "none" : `blur(${(Math.pow(1 - near, 1.6) * 3.5).toFixed(2)}px)`;
+        element.style.opacity = (0.55 + 0.45 * Math.pow(near, 0.9)).toFixed(3);
         element.style.zIndex = String(Math.round(near * 100));
       }
       if (best !== shown) {
@@ -178,7 +179,7 @@ export function ModelRing({ figures, label, compact = false, caption = true }: {
           }}
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={photo(figure.src, 960)} alt="" draggable={false} loading={k < 4 ? "eager" : "lazy"} />
+          <img src={photo(figure.src, 960)} srcSet={photoSet(figure.src)} sizes={`${Math.round(figH * 0.8)}px`} alt="" draggable={false} loading={k < 4 ? "eager" : "lazy"} />
         </button>
       ))}
       <div className="mr-fog" aria-hidden="true" />

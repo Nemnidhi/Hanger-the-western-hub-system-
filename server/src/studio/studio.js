@@ -142,6 +142,7 @@ export async function studioStatus({ tenantId, config, services }) {
 }
 
 const keyOf = (output) => output.key || output.kind;
+export const PIECE_SHOT = { kind: "product", key: "product-piece", source: 0, part: "piece", engine: "gemini", label: "The piece alone (for the rail)" };
 
 /**
  * The photos a job makes. The first upload is the front, the second (if any) the back: a clean white
@@ -179,6 +180,8 @@ export function studioPlan({ sources = 1, extras = {} }) {
     plan.push({ kind: "product", key: "product-bottom", source: 0, part: "bottom", engine: "gemini", label: "The bottom alone" });
   }
   if (extras.detail) plan.push({ kind: "product", key: "product-detail", source: 0, part: "detail", engine: "gemini", label: "Close-up: design and fabric" });
+  // The piece on its own (an invisible mannequin, no model): what the website's rail hangs.
+  if (extras.piece) plan.push(PIECE_SHOT);
   return plan;
 }
 
@@ -219,6 +222,30 @@ export async function startStudioJob({ tenantId, config, services, sources, note
     for (const shot of plan) if (routeFor(shot, services)) await enqueue("studio.image", { jobId: String(job._id), kind: shot.kind, key: shot.key }, { maxAttempts: MAX_ATTEMPTS, session });
     if (copyReady) await enqueue("studio.copy", { jobId: String(job._id) }, { maxAttempts: MAX_ATTEMPTS, session });
     return job;
+  });
+}
+
+/**
+ * Adds the piece-alone photo to a job that has none (or whose one failed): one Gemini product shot of the
+ * whole piece, for the website's rail. Within the month's studio limit.
+ */
+export async function addPieceShot({ tenantId, config, services, job, now = new Date() }) {
+  if (!routeFor(PIECE_SHOT, services)) throw fail(409, "The piece-alone photo needs Gemini connected.", "NOT_CONNECTED");
+  const existing = job.outputs.find((output) => keyOf(output) === PIECE_SHOT.key);
+  if (existing && existing.status !== "failed") throw fail(409, existing.status === "done" ? "This piece already has its piece-alone photo." : "The piece-alone photo is being made.", "ALREADY");
+  const limit = (await getSettings(tenantId)).studio?.monthlyLimit || 0;
+  if (limit > 0) {
+    const spent = inr(await studioSpendUsd({ tenantId, now }), config);
+    if (spent + inr(estimateUsd([PIECE_SHOT], { config, services, copy: false }), config) > limit) throw fail(409, `This month's photo studio limit of Rs ${limit.toLocaleString("en-IN")} would be passed. Raise the limit in Settings.`, "STUDIO_LIMIT");
+  }
+  return withTransaction(async (session) => {
+    const fresh = await StudioJob.findOne({ _id: job._id, tenantId }).session(session);
+    const at = fresh.outputs.findIndex((output) => keyOf(output) === PIECE_SHOT.key);
+    if (at >= 0) Object.assign(fresh.outputs[at], { status: "queued", error: "" });
+    else fresh.outputs.push({ ...PIECE_SHOT, generated: true, status: "queued" });
+    await fresh.save({ session });
+    await enqueue("studio.image", { jobId: String(fresh._id), kind: PIECE_SHOT.kind, key: PIECE_SHOT.key }, { maxAttempts: MAX_ATTEMPTS, session });
+    return fresh;
   });
 }
 
@@ -309,7 +336,14 @@ export function createStudioHandlers({ config, services }) {
         const dir = path.resolve(config.UPLOAD_DIR);
         await mkdir(dir, { recursive: true });
         await writeFile(path.join(dir, name), made.buffer);
-        await StudioJob.updateOne({ _id: jobId, tenantId }, { $set: { [`outputs.${index}.status`]: "done", [`outputs.${index}.url`]: `${mediaBase(config)}/media/${name}`, [`outputs.${index}.error`]: "", [`outputs.${index}.costUsd`]: costUsd } });
+        const url = `${mediaBase(config)}/media/${name}`;
+        await StudioJob.updateOne({ _id: jobId, tenantId }, { $set: { [`outputs.${index}.status`]: "done", [`outputs.${index}.url`]: url, [`outputs.${index}.error`]: "", [`outputs.${index}.costUsd`]: costUsd } });
+        // The piece alone asked for later, for a piece already made: it goes on the piece's photos (last),
+        // so the website's rail can hang it.
+        if (key === PIECE_SHOT.key && job.appliedTo) {
+          const placed = await Style.updateOne({ _id: job.appliedTo, tenantId, images: mongoose.trusted({ $ne: url }), "images.9": mongoose.trusted({ $exists: false }) }, { $push: { images: url } });
+          if (placed.modifiedCount) await Sku.updateMany({ tenantId, styleId: job.appliedTo }, { $set: { metaDirty: true } });
+        }
       } catch (error) {
         await recordFailure({ tenantId, jobId, index, error, attempt: queued?.attempts ?? MAX_ATTEMPTS });
         if (error instanceof RetryableError) throw error;

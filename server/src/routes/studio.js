@@ -6,7 +6,7 @@ import { can } from "../auth/permissions.js";
 import { audit } from "../audit.js";
 import { StudioJob, getSettings } from "../models/index.js";
 import { httpError, parseBody, route } from "./validate.js";
-import { applyStudioJob, retryStudioJob, startStudioJob, studioStatus } from "../studio/studio.js";
+import { addPieceShot, applyStudioJob, retryStudioJob, startStudioJob, studioStatus } from "../studio/studio.js";
 import { CATEGORIES } from "../studio/copywriter.js";
 
 // The photo studio for the staff app: start a job from uploaded photos, follow it, try failed parts
@@ -50,7 +50,7 @@ export function createStudioRouter({ config, services }) {
         // images: the front first, then the back. modelCount: how many AI model shots (0-6); modelEngine:
         // who makes them ("compare": one Gemini and one Photoroom shot, to choose between them).
         extras: z
-          .object({ model: z.boolean().default(false), modelCount: z.number().int().min(0).max(6).default(1), modelEngine: z.enum(["gemini", "photoroom", "compare"]).optional(), ghost: z.boolean().default(false), separates: z.boolean().default(false), detail: z.boolean().default(false) })
+          .object({ model: z.boolean().default(false), modelCount: z.number().int().min(0).max(6).default(1), modelEngine: z.enum(["gemini", "photoroom", "compare"]).optional(), ghost: z.boolean().default(false), separates: z.boolean().default(false), detail: z.boolean().default(false), piece: z.boolean().default(false) })
           .default({ model: false, modelCount: 1, ghost: false }),
         // plain: false = no cut-out photos (white, backdrop), for a supplier's collage.
         plain: z.boolean().default(true),
@@ -71,6 +71,13 @@ export function createStudioRouter({ config, services }) {
     const job = await startStudioJob({ tenantId, config, services, sources: body.images, notes: body.notes, extras, styleId: body.styleId || null, preorder: body.preorder, draft: body.draft || null, by: req.user?.name || "" });
     await audit({ req, action: "studio.start", meta: { studioJobId: job._id, photos: body.images.length, extras: body.extras, plain: body.plain, draft: Boolean(body.draft) } });
     res.status(201).json({ job: job.toJSON() });
+  }));
+
+  // The piece on its own (no model), for the website's rail, added to a piece already made.
+  router.post("/api/studio/jobs/:jobId/piece", requireAuth(), requirePermission("catalog:write", "studio:use"), route(async (req, res) => {
+    const job = await addPieceShot({ tenantId, config, services, job: await loadJob(req) });
+    await audit({ req, action: "studio.piece", meta: { studioJobId: job._id } });
+    res.json({ job: job.toJSON() });
   }));
 
   router.post("/api/studio/jobs/:jobId/retry", requireAuth(), requirePermission("catalog:write", "studio:use"), route(async (req, res) => {
