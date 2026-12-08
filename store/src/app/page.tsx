@@ -5,7 +5,7 @@ import { ProductCard } from "@/components/ProductCard";
 import { HeroLight } from "@/components/HeroLight";
 import { backdrop, occasionWords, rupees, photo } from "@/lib/format";
 import { brandOf } from "@/lib/brand";
-import { getShowcase, ringOfLooks } from "@/lib/showcase";
+import { getShowcase, railSections, ringOfLooks } from "@/lib/showcase";
 import { HeroRing } from "@/components/HeroRing";
 import { HangerRail } from "@/components/HangerRail";
 import { TryTheLook } from "@/components/TryTheLook";
@@ -116,7 +116,10 @@ export default async function Home() {
         />
       )}
 
-      <HangerRail pieces={showcase.rail} promises={promises} brand={brand} />
+      {/* Option 3 (saved): a rail per category, one under another, each with its own title. */}
+      {railSections(showcase.rail).map((section, index, all) => (
+        <HangerRail key={section.key} layout="one" fit title={{ label: section.label, href: section.href }} pieces={section.pieces} promises={index === all.length - 1 ? promises : []} brand={brand} />
+      ))}
       {showcase.looks.length > 0 && <TryTheLook looks={showcase.looks} city={city} />}
 
       {occasions.length > 0 && (
