@@ -8,7 +8,7 @@ import { BuyBox } from "@/components/BuyBox";
 import { rupees, titleCase } from "@/lib/format";
 import { brandOf } from "@/lib/brand";
 import { getShowcase, ringCount, ringOfPiece } from "@/lib/showcase";
-import { ModelRing } from "@/components/ModelRing";
+import { ReadMore } from "@/components/ReadMore";
 
 export const revalidate = 60;
 
@@ -34,7 +34,7 @@ export default async function ProductPage({ params, searchParams }: Props) {
   if (!data) notFound();
   const { style, pairs, sizeChart } = data;
   const brand = brandOf(info).name;
-  // The piece's model photos staff chose, standing in a ring that turns.
+  // The piece's model photos staff chose, standing in a ring that turns: the gallery's first slide.
   const look = (await getShowcase(style.code)).looks.find((row) => row.key === style.code && ringCount(row) > 1);
 
   // Google's product data: one offer per size, in stock or not.
@@ -78,7 +78,7 @@ export default async function ProductPage({ params, searchParams }: Props) {
         <Link href="/shop">Shop</Link> / <Link href={`/shop?category=${encodeURIComponent(style.category)}`}>{titleCase(style.category)}</Link> / {style.name}
       </nav>
       <div className="pdp">
-        <Gallery code={style.code} images={style.images} alt={style.imageAlt || style.name} name={style.name} />
+        <Gallery code={style.code} images={style.images} alt={style.imageAlt || style.name} name={style.name} ring={look ? ringOfPiece(look) : undefined} />
         <div>
           <div className="eyebrow">
             {titleCase(style.category)}
@@ -113,30 +113,22 @@ export default async function ProductPage({ params, searchParams }: Props) {
               </div>
             )}
           </div>
-          {style.description && <p>{style.description}</p>}
-          {style.highlights.length > 0 && (
-            <ul className="highlights">
-              {style.highlights.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
-          )}
-          <p className="small muted">
-            {[style.fabric && `Fabric: ${style.fabric}`, style.fit && `Fit: ${style.fit}`, style.pattern && `Pattern: ${style.pattern}`, `Style code ${style.code}`].filter(Boolean).join(" · ")}
-          </p>
+          {style.description && <ReadMore text={style.description} />}
+          <details className="pdp-more">
+            <summary>Fabric, fit &amp; details</summary>
+            {style.highlights.length > 0 && (
+              <ul className="highlights">
+                {style.highlights.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            )}
+            <p className="small muted">
+              {[style.fabric && `Fabric: ${style.fabric}`, style.fit && `Fit: ${style.fit}`, style.pattern && `Pattern: ${style.pattern}`, `Style code ${style.code}`].filter(Boolean).join(" · ")}
+            </p>
+          </details>
         </div>
       </div>
-      {look && (
-        <section className="mr-studio" aria-label={`${style.name} on the model`}>
-          <div className="mr-studio-head">
-            <div className="eyebrow">All the way round</div>
-            <h2>
-              On <em>the model</em>
-            </h2>
-          </div>
-          <ModelRing compact caption={false} figures={ringOfPiece(look)} label={`${style.name} on the model, turning`} />
-        </section>
-      )}
       {pairs.length > 0 && (
         <section className="block" style={{ paddingTop: 0 }}>
           <div className="sec-head">

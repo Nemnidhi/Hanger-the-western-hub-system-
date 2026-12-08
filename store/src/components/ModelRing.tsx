@@ -82,9 +82,14 @@ export function ModelRing({ figures, label, compact = false, caption = true }: {
         const scale = 0.46 + 0.54 * Math.pow(near, 1.2);
         const lift = (1 - near) * size.h * 0.13;
         element.style.transform = `translateX(calc(-50% + ${(across * radius).toFixed(1)}px)) translateY(${(-lift).toFixed(1)}px) scale(${scale.toFixed(4)})`;
-        // The ones going round the back: a little soft and pale, never ghostly.
-        element.style.filter = near > 0.97 ? "none" : `blur(${(Math.pow(1 - near, 1.6) * 3.5).toFixed(2)}px)`;
-        element.style.opacity = (0.55 + 0.45 * Math.pow(near, 0.9)).toFixed(3);
+        // The ones going round the back: a little soft and paler, as if further into the studio's
+        // fog, but always solid. Fading them see-through let the models behind show through their
+        // clothes, white and cream pieces worst of all.
+        const far = 1 - near;
+        element.style.filter =
+          near > 0.97
+            ? "none"
+            : `blur(${(Math.pow(far, 1.6) * 3.5).toFixed(2)}px) brightness(${(1 + 0.12 * far).toFixed(3)}) contrast(${(1 - 0.3 * far).toFixed(3)}) saturate(${(1 - 0.3 * far).toFixed(3)})`;
         element.style.zIndex = String(Math.round(near * 100));
       }
       if (best !== shown) {

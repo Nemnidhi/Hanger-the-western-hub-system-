@@ -344,3 +344,14 @@ footer.site .foot-join { color: var(--wine); font-weight: 600; }
 .policy dt { color: var(--muted); }
 .policy dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 560px) { .policy dl { grid-template-columns: 1fr; gap: 2px; } .policy dd { margin-bottom: 10px; } }
+
+/* A piece's description: three lines, then "Read more"; fabric and fit fold away */
+.read-more p { margin: 18px 0 4px; }
+.read-more p.clamped { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.read-more-btn { padding: 0; border: 0; background: none; font: inherit; font-size: 14px; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; color: var(--ink); }
+.pdp-more { margin: 18px 0 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.pdp-more summary { display: flex; justify-content: space-between; align-items: center; padding: 14px 0; font-weight: 600; font-size: 14px; cursor: pointer; list-style: none; }
+.pdp-more summary::-webkit-details-marker { display: none; }
+.pdp-more summary::after { content: "+"; font-size: 20px; font-weight: 400; transition: transform 0.25s; }
+.pdp-more[open] summary::after { transform: rotate(45deg); }
+.pdp-more > :last-child { margin-bottom: 14px; }
