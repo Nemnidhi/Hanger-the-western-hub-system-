@@ -33,21 +33,25 @@ export interface Look {
 const API = (process.env.HANGER_API_URL || "http://localhost:4200").replace(/\/$/, "");
 
 /** The home page's rail and looks; with a style code, only that piece's look (for its own page). */
-export async function getShowcase(piece = ""): Promise<{ rail: RailPiece[]; looks: Look[] }> {
+export async function getShowcase(piece = ""): Promise<{ rail: RailPiece[]; looks: Look[]; hero: Look[] }> {
   try {
     const response = await fetch(`${API}/api/shop/showcase${piece ? `?piece=${encodeURIComponent(piece)}` : ""}`, { next: { revalidate: 60 } });
     if (!response.ok) throw new Error(`API ${response.status}`);
-    const data = (await response.json()) as { rail?: RailPiece[]; looks?: Look[] };
+    const data = (await response.json()) as { rail?: RailPiece[]; looks?: Look[]; hero?: Look[] };
     // A copy cached from before an update can have another shape: keep only whole pieces.
     const whole = (piece: RailPiece) => Boolean(piece && Array.isArray(piece.images) && Array.isArray(piece.sizes));
     const rail = (data.rail || []).filter(whole);
-    const looks = (data.looks || [])
-      .map((look) => ({ ...look, figure: look.figure || look.photos?.[0] || "", photos: look.photos?.length ? look.photos : [look.figure].filter(Boolean), pieces: (look.pieces || []).filter(whole) }))
-      .filter((look) => look.figure && look.pieces.length);
-    return { rail, looks };
+    const tidy = (rows: Look[] = []) =>
+      rows
+        .map((look) => ({ ...look, figure: look.figure || look.photos?.[0] || "", photos: look.photos?.length ? look.photos : [look.figure].filter(Boolean), pieces: (look.pieces || []).filter(whole) }))
+        .filter((look) => look.figure && look.pieces.length);
+    const looks = tidy(data.looks);
+    // The hero's ring (staff picks, then the newest, at most HERO_MAX); from an older API, the first looks.
+    const hero = data.hero ? tidy(data.hero) : looks.slice(0, HERO_MAX);
+    return { rail, looks, hero };
   } catch (error) {
     console.error("storefront API /api/shop/showcase", error);
-    return { rail: [], looks: [] };
+    return { rail: [], looks: [], hero: [] };
   }
 }
 
@@ -103,9 +107,11 @@ export interface RingFigure {
 
 const MIN_FIGURES = 7;
 const MAX_FIGURES = 12;
+/** The home page's ring holds at most this many models, so they stand apart (the server picks which). */
+export const HERO_MAX = 8;
 
 /** Enough figures for a full ring: every look first, then their other photos, then again. */
-export function fillRing(figures: RingFigure[], extra: (index: number, round: number) => RingFigure | null): RingFigure[] {
+export function fillRing(figures: RingFigure[], extra: (index: number, round: number) => RingFigure | null, max = MAX_FIGURES): RingFigure[] {
   if (!figures.length) return [];
   const out = [...figures];
   for (let round = 1; out.length < MIN_FIGURES && round < 12; round++) {
@@ -114,11 +120,11 @@ export function fillRing(figures: RingFigure[], extra: (index: number, round: nu
       if (next) out.push({ ...next, key: `${next.key}~${round}` });
     }
   }
-  return out.slice(0, MAX_FIGURES);
+  return out.slice(0, max);
 }
 
 
-/** The hero's ring: every look, then their other model photos, until the ring is full. */
+/** The hero's ring: every look, then their other model photos, until the ring is full (HERO_MAX at most). */
 export function ringOfLooks(looks: Look[]): RingFigure[] {
   const figureOf = (look: Look, photo: string): RingFigure => ({ key: `${look.key}:${photo}`, src: photo, clear: look.clears?.[photo] || undefined, title: look.title, href: `/p/${look.pieces[0]?.slug || look.key.toLowerCase()}`, pricePaise: look.pieces[0]?.pricePaise });
   return fillRing(
@@ -127,6 +133,7 @@ export function ringOfLooks(looks: Look[]): RingFigure[] {
       const look = looks[index];
       return figureOf(look, look.photos[round % look.photos.length] || look.figure);
     },
+    HERO_MAX,
   );
 }
 

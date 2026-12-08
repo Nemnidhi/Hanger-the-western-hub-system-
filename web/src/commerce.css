@@ -466,3 +466,23 @@ tr.clickable:hover td { background: color-mix(in srgb, var(--accent) 6%, transpa
 .import-row-body { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .import-row-actions { display: flex; gap: 4px; align-items: center; flex: none; }
 .import-add { aspect-ratio: auto; padding: 12px; margin-bottom: 8px; position: relative; }
+
+/* Settings > Home page ring: the picked pieces in order, and every piece that can stand in the ring */
+.hero-picks { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; margin-bottom: 14px; }
+.hero-picks-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.hero-order { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.hero-order li { display: flex; align-items: center; gap: 10px; padding: 4px; border-radius: 8px; }
+.hero-order li.gone { opacity: 0.6; }
+.hero-order-n { width: 22px; text-align: center; font-weight: 700; }
+.hero-order img, .hero-order-none { width: 36px; height: 48px; object-fit: cover; object-position: top; border-radius: 6px; background: var(--border); flex: none; }
+.hero-order-name { display: grid; flex: 1; min-width: 0; font-size: 13px; }
+.hero-order-name b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero-order-tools { display: flex; gap: 4px; }
+.hero-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.hero-option { position: relative; display: grid; gap: 2px; padding: 6px; border: 2px solid var(--border); border-radius: var(--radius); background: var(--surface); text-align: left; cursor: pointer; font: inherit; color: var(--text); }
+.hero-option img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; object-position: top; border-radius: 6px; }
+.hero-option.on { border-color: var(--accent); }
+.hero-option:disabled { opacity: 0.45; cursor: not-allowed; }
+.hero-option-name { font-size: 12px; font-weight: 600; line-height: 1.2; }
+.hero-option small { font-size: 11px; color: var(--muted, #777); }
+.hero-option-n { position: absolute; top: 10px; left: 10px; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-weight: 700; font-size: 12px; }

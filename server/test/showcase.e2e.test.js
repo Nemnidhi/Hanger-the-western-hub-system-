@@ -262,3 +262,47 @@ test("a model photo on a warm grey backdrop with a textured floor of its own is 
     for (const file of [photo, made]) await rm(file, { force: true });
   }
 });
+
+test("the hero ring: at most 8, staff picks first in their order, a sold-out pick drops out, the newest fill", async () => {
+  const tenantId = config.TENANT_ID;
+  const media = (name) => `${mediaBase(config)}/media/${name}`;
+  await Settings.create({ tenantId, brandName: "The Hanger", onlineLocationCode: "ONL" });
+  const [online] = await Location.create([{ tenantId, code: "ONL", name: "Online", kind: "warehouse", address: "Indore", pincode: "452001", invoicePrefix: "IN1" }]);
+  // Twelve dresses with model photos, DRS-01 the oldest and DRS-12 the newest; DRS-03 is sold out.
+  const codes = Array.from({ length: 12 }, (_, index) => `DRS-${String(index + 1).padStart(2, "0")}`);
+  const made = {};
+  await withTransaction(async (session) => {
+    for (const [index, code] of codes.entries()) {
+      const result = await createStyle({ tenantId, data: { code, name: `Dress ${code}`, category: "dresses", pricePaise: 199900, images: [media(`${code}-model-1.jpg`)] }, sizes: ["M"], session });
+      Object.assign(result.style, { status: "live", liveAt: new Date(Date.now() - (codes.length - index) * 60000) });
+      await result.style.save({ session });
+      made[code] = result;
+    }
+    const stocked = codes.filter((code) => code !== "DRS-03");
+    await receiveStock({ tenantId, locationId: online._id, items: stocked.map((code) => ({ sku: made[code].skus[0], qty: 1 })), by: "test", session });
+  });
+  for (const code of codes) {
+    await StudioJob.create({ tenantId, sources: [media(`${code}-front.jpg`)], outputs: [{ kind: "model", key: "model-1", status: "done", url: media(`${code}-model-1.jpg`), generated: true }], copyStatus: "done", appliedTo: made[code].style._id, appliedAt: new Date() });
+  }
+  const api = apiClient(baseUrl);
+
+  // Nothing picked: the 8 newest in stock.
+  let home = await showcase({ tenantId, config });
+  assert.deepEqual(home.hero.map((look) => look.key), ["DRS-12", "DRS-11", "DRS-10", "DRS-09", "DRS-08", "DRS-07", "DRS-06", "DRS-05"]);
+  assert.equal(home.looks.length, 11, "Try the look keeps every look (12 at most), not the ring's 8");
+
+  // Staff pick three (one sold out): the two in stock lead, in the staff's order, then the newest.
+  await Settings.updateOne({ tenantId }, { $set: { "shop.heroRing": ["DRS-01", "DRS-03", "DRS-04"] } });
+  home = await showcase({ tenantId, config });
+  assert.deepEqual(home.hero.map((look) => look.key), ["DRS-01", "DRS-04", "DRS-12", "DRS-11", "DRS-10", "DRS-09", "DRS-08", "DRS-07"]);
+
+  // The public endpoint carries it; the picker's list needs a staff sign-in and lists the 11 in stock.
+  const { status, data } = await api("/api/shop/showcase");
+  assert.equal(status, 200);
+  assert.equal(data.hero.length, 8);
+  assert.equal((await api("/api/showcase/hero-options")).status, 401);
+  const { heroOptions } = await import("../src/commerce/showcase.js");
+  const options = await heroOptions({ tenantId, config });
+  assert.equal(options.length, 11);
+  assert.deepEqual(options[0], { code: "DRS-12", name: "Dress DRS-12", category: "dresses", pricePaise: 199900, photo: media("DRS-12-model-1.jpg") });
+});

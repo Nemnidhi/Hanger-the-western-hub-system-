@@ -85,7 +85,7 @@ export default async function Home() {
   return (
     <>
       {showcase.looks.length > 0 ? (
-        <HeroRing note={`${inStock.length} ${inStock.length === 1 ? "piece" : "pieces"} on the rail`} text={heroText} figures={ringOfLooks(showcase.looks)} />
+        <HeroRing note={`${inStock.length} ${inStock.length === 1 ? "piece" : "pieces"} on the rail`} text={heroText} figures={ringOfLooks(showcase.hero)} />
       ) : (
         <HeroLight
           note={`${inStock.length} ${inStock.length === 1 ? "piece" : "pieces"} on the rail`}

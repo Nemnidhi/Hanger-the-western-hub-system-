@@ -580,6 +580,7 @@ export function createCommerceRouter({ config, services }) {
             grievanceName: z.string().trim().max(80).optional(),
             storeHours: z.string().trim().max(120).optional(),
             heroFirst: z.array(z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{2,30}$/, "a style code like DRS-006")).max(20).optional(),
+            heroRing: z.array(z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{2,30}$/, "a style code like DRS-006")).max(8, "at most 8 pieces in the ring").optional(),
             shippingNote: z.string().trim().max(300).optional(),
             returnsNote: z.string().trim().max(300).optional(),
             sizeCharts: z.array(z.object({ name: z.string().trim().min(1).max(60), categories: z.array(z.string().trim().toLowerCase().max(40)).max(20), unit: z.string().trim().max(20).default("inches"), columns: z.array(z.string().trim().max(20)).min(2).max(8), rows: z.array(z.array(z.string().trim().max(12)).max(8)).max(20), note: z.string().trim().max(200).default("") })).max(10).optional(),

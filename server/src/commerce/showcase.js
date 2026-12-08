@@ -18,6 +18,8 @@ import { mediaBase, mediaFile } from "../studio/studio.js";
 const RAIL_PER_CATEGORY = 12;
 const RAIL_MAX = 36;
 const LOOKS_MAX = 12;
+// The home page's ring of models: at most this many, so they stand apart instead of crowding.
+export const HERO_MAX = 8;
 const PIECES_MAX = 3;
 const trusted = (filter) => mongoose.trusted(filter);
 
@@ -261,7 +263,9 @@ async function addFrames(config, rows) {
 export async function showcase({ tenantId, config, only = "" }) {
   const { styles } = await shopCatalog({ tenantId, sort: "new" });
   // The pieces staff chose to lead the home page come first, in their order; the rest stay newest first.
-  const first = ((await getSettings(tenantId)).shop?.heroFirst || []).map((code) => String(code).toUpperCase());
+  const shop = (await getSettings(tenantId)).shop || {};
+  const first = (shop.heroFirst || []).map((code) => String(code).toUpperCase());
+  const newest = new Map(styles.map((style, index) => [style.code, index]));
   const rank = (style) => (first.includes(style.code) ? first.indexOf(style.code) : first.length);
   const onSale = styles.filter((style) => (style.inStock || style.preorder) && style.images.length).sort((a, b) => rank(a) - rank(b));
   const mine = only ? onSale.find((style) => style.code === only) : null;
@@ -297,13 +301,13 @@ export async function showcase({ tenantId, config, only = "" }) {
     .map(piece);
 
   // The looks: a piece in stock with a model photo staff chose, and what it pairs with (in stock).
-  const looks = [];
+  const allLooks = [];
   for (const style of onSale) {
     const models = photos.get(style.code)?.models || [];
     if (only && style.code !== only) continue;
     if (!style.inStock || !models.length) continue;
     const partners = style.pairsWith.map((code) => byCode.get(code)).filter((row) => row && row.inStock && row.code !== style.code);
-    looks.push({
+    allLooks.push({
       key: style.code,
       title: style.name,
       occasion: style.occasion[0] || "",
@@ -313,10 +317,33 @@ export async function showcase({ tenantId, config, only = "" }) {
       // On the piece's own page: the model photos of its other colours, so its ring turns through them.
       ...(only ? { colours: ((style.design && designs.get(style.design)) || []).filter((row) => row.code !== style.code && row.inStock && photos.get(row.code)?.models?.length).map((row) => ({ code: row.code, name: row.name, slug: row.slug, colour: row.colour, pricePaise: row.pricePaise, photos: photos.get(row.code).models })) } : {}),
     });
-    if (looks.length >= LOOKS_MAX) break;
   }
-  const all = [...rail, ...looks.flatMap((look) => look.pieces)];
+  const looks = allLooks.slice(0, LOOKS_MAX);
+  // The hero's ring: the pieces staff picked for it (Settings > Website), in their order, then the
+  // newest looks until it holds HERO_MAX. A picked piece that sold out or lost its model photos has
+  // no look, so it drops out and the newest take its place until staff change the picks.
+  const picks = [...new Set((shop.heroRing || []).map((code) => String(code).toUpperCase()))];
+  const byKey = new Map(allLooks.map((look) => [look.key, look]));
+  const picked = picks.map((code) => byKey.get(code)).filter(Boolean);
+  const hero = only
+    ? []
+    : [...picked, ...allLooks.filter((look) => !picks.includes(look.key)).sort((a, b) => (newest.get(a.key) ?? 0) - (newest.get(b.key) ?? 0))].slice(0, HERO_MAX);
+  const shown = [...new Set([...looks, ...hero])];
+  const all = [...new Set([...rail, ...shown.flatMap((look) => look.pieces)])];
   await addClear(config, [...all, ...all.flatMap((row) => row.colours || [])]);
-  await addFrames(config, [...looks, ...looks.flatMap((look) => look.colours || [])]);
-  return { rail, looks };
+  await addFrames(config, [...shown, ...shown.flatMap((look) => look.colours || [])]);
+  return { rail, looks, hero };
+}
+
+/**
+ * What staff can pick for the home page's ring: every piece in stock with a model photo they ticked
+ * "Use" on, newest first, with that photo.
+ */
+export async function heroOptions({ tenantId, config }) {
+  const { styles } = await shopCatalog({ tenantId, sort: "new" });
+  const inStock = styles.filter((style) => style.inStock && style.images.length);
+  const photos = await studioPhotos({ tenantId, config, styles: inStock });
+  return inStock
+    .filter((style) => photos.get(style.code)?.models?.length)
+    .map((style) => ({ code: style.code, name: style.name, category: style.category, pricePaise: style.pricePaise, photo: photos.get(style.code).models[0] }));
 }

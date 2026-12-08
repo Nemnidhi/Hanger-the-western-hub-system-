@@ -19,6 +19,7 @@ export function SettingsPage({ me }: { me: Me }) {
       <Notice>{loaded.error}</Notice>
       {loaded.data && locations.data && <BusinessForm settings={loaded.data.settings} paymentsReady={loaded.data.paymentsReady} locations={locations.data.locations} canWrite={canWrite} onSaved={loaded.reload} />}
       {loaded.data && <WebsiteForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
+      {loaded.data && <HeroRingForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
       {loaded.data && <ShippingForm settings={loaded.data.settings} courierReady={loaded.data.courierReady} canWrite={canWrite} onSaved={loaded.reload} />}
       {loaded.data && <PicksForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
       {loaded.data && <StudioForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
@@ -332,9 +333,9 @@ function WebsiteForm({ settings, canWrite, onSaved }: { settings: Settings; canW
             <input id="store-hours" className="input" maxLength={120} value={form.storeHours} onChange={set("storeHours")} placeholder="Mon-Sat 11 am - 9 pm, Sun 12 - 8 pm" />
           </div>
           <div className="field span-2">
-            <label htmlFor="hero-first">Home page leads with (style codes, in order)</label>
+            <label htmlFor="hero-first">Rail and mood cards lead with (style codes, in order)</label>
             <input id="hero-first" className="input" maxLength={300} value={form.heroFirst} onChange={set("heroFirst")} placeholder="DRS-006, JKT-001, COR-001" />
-            <span className="muted small-text">These pieces come first in the turning models at the top of the home page and on the rail; the rest follow, newest first.</span>
+            <span className="muted small-text">These pieces come first on the rail, in the mood cards and in Try the look; the rest follow, newest first. The turning models at the top have their own picker below.</span>
           </div>
           <div className="field span-2">
             <label htmlFor="shipping-note">Delivery promise</label>
@@ -362,6 +363,113 @@ function WebsiteForm({ settings, canWrite, onSaved }: { settings: Settings; canW
       {canWrite && (
         <button className="btn primary" disabled={busy}>
           Save website details
+        </button>
+      )}
+    </form>
+  );
+}
+
+type HeroOption = { code: string; name: string; category: string; pricePaise: number; photo: string };
+
+/** The models turning at the top of the home page: staff pick up to 8 pieces and their order. */
+function HeroRingForm({ settings, canWrite, onSaved }: { settings: Settings; canWrite: boolean; onSaved: () => void }) {
+  const loaded = useLoad<{ max: number; options: HeroOption[] }>("/api/showcase/hero-options");
+  const [picks, setPicks] = useState<string[]>(settings.shop?.heroRing || []);
+  const { busy, error, run } = useRun();
+  const [saved, setSaved] = useState("");
+  const max = loaded.data?.max || 8;
+  const options = loaded.data?.options || [];
+  const byCode = new Map(options.map((option) => [option.code, option]));
+  // A pick that sold out or lost its model photo is not offered; it stays listed so staff see it dropped out.
+  const toggle = (code: string) => {
+    setSaved("");
+    setPicks(picks.includes(code) ? picks.filter((row) => row !== code) : picks.length < max ? [...picks, code] : picks);
+  };
+  const move = (index: number, by: number) => {
+    const next = [...picks];
+    const [row] = next.splice(index, 1);
+    next.splice(index + by, 0, row);
+    setSaved("");
+    setPicks(next);
+  };
+  const save = () =>
+    run(async () => {
+      await api("/api/settings", { method: "PATCH", body: { shop: { heroRing: picks } } });
+      setSaved("Saved. The home page shows it within a few minutes.");
+      onSaved();
+    });
+  return (
+    <form className="card form-card" onSubmit={(event) => (event.preventDefault(), save())}>
+      <h2>Home page ring</h2>
+      <p className="muted small-text">
+        The models turning at the top of the home page. Pick up to {max} pieces and put them in order; with fewer, or none, the newest pieces fill the ring. Only pieces in stock with a
+        model photo ticked "Use" can stand in it: a picked piece that sells out drops out by itself.
+      </p>
+      <Notice>{loaded.error}</Notice>
+      <div className="hero-picks">
+        <div className="hero-picks-head">
+          <b>
+            {picks.length} of {max} picked
+          </b>
+          {canWrite && picks.length > 0 && (
+            <button type="button" className="btn small link" onClick={() => (setSaved(""), setPicks([]))}>
+              Clear all
+            </button>
+          )}
+        </div>
+        {picks.length === 0 ? (
+          <p className="muted small-text">None picked: the ring shows the {max} newest.</p>
+        ) : (
+          <ol className="hero-order">
+            {picks.map((code, index) => {
+              const option = byCode.get(code);
+              return (
+                <li key={code} className={option ? "" : "gone"}>
+                  <span className="hero-order-n">{index + 1}</span>
+                  {option ? <img src={option.photo} alt="" /> : <span className="hero-order-none" />}
+                  <span className="hero-order-name">
+                    <b>{option?.name || code}</b>
+                    <small>{option ? code : `${code} · sold out or no model photo, not shown`}</small>
+                  </span>
+                  {canWrite && (
+                    <span className="hero-order-tools">
+                      <button type="button" className="btn small" aria-label={`Move ${code} earlier`} disabled={index === 0} onClick={() => move(index, -1)}>
+                        ↑
+                      </button>
+                      <button type="button" className="btn small" aria-label={`Move ${code} later`} disabled={index === picks.length - 1} onClick={() => move(index, 1)}>
+                        ↓
+                      </button>
+                      <button type="button" className="btn small" aria-label={`Take ${code} out`} onClick={() => toggle(code)}>
+                        ✕
+                      </button>
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </div>
+      {loaded.data && options.length === 0 && <p className="muted small-text">No piece in stock has a model photo ticked "Use" yet.</p>}
+      <div className="hero-grid">
+        {options.map((option) => {
+          const at = picks.indexOf(option.code);
+          const full = at < 0 && picks.length >= max;
+          return (
+            <button key={option.code} type="button" className={`hero-option${at >= 0 ? " on" : ""}`} aria-pressed={at >= 0} disabled={!canWrite || full} title={full ? `${max} picked already: take one out first` : undefined} onClick={() => toggle(option.code)}>
+              <img src={option.photo} alt="" loading="lazy" />
+              {at >= 0 && <span className="hero-option-n">{at + 1}</span>}
+              <span className="hero-option-name">{option.name}</span>
+              <small>{option.code}</small>
+            </button>
+          );
+        })}
+      </div>
+      <Notice>{error}</Notice>
+      <Notice tone="ok">{saved}</Notice>
+      {canWrite && (
+        <button className="btn primary" disabled={busy}>
+          Save home page ring
         </button>
       )}
     </form>
