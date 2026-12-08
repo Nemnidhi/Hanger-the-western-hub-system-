@@ -6,7 +6,7 @@ import { requireAuth, requirePermission } from "../auth/middleware.js";
 import { withTransaction, isDuplicateKeyError } from "../db.js";
 import { audit } from "../audit.js";
 import { httpError, parseBody, route } from "./validate.js";
-import { addSizes, createStyle, removeSizes, updateStyle } from "../commerce/catalog.js";
+import { addSizes, createStyle, groupStyles, removeSizes, ungroupStyles, updateStyle } from "../commerce/catalog.js";
 import { nextStyleCode } from "../commerce/codes.js";
 import { IMPORT_MAX_ROWS, checkImport, runImport } from "../commerce/importStyles.js";
 import { can } from "../auth/permissions.js";
@@ -211,6 +211,21 @@ export function createCommerceRouter({ config, services }) {
     });
     await audit({ req, action: "style.update", meta: { styleId: style._id, fields: Object.keys(body), ...(sizes.removed.length ? { removedSizes: sizes.removed } : {}) } });
     res.json({ style, removedSizes: sizes.removed, keptSizes: sizes.kept });
+  }));
+
+  // The same design in several colours, by ticking the styles: no code to type.
+  router.post("/api/styles/group", requireAuth(), requirePermission("catalog:write"), route(async (req, res) => {
+    const body = parseBody(z.object({ ids: z.array(id).min(2, "Choose at least two styles to group.").max(30) }), req);
+    const result = await withTransaction((session) => groupStyles({ tenantId, ids: body.ids, session }));
+    await audit({ req, action: "style.group", meta: { design: result.design, styles: body.ids.length } });
+    res.json(result);
+  }));
+
+  router.post("/api/styles/ungroup", requireAuth(), requirePermission("catalog:write"), route(async (req, res) => {
+    const body = parseBody(z.object({ ids: z.array(id).min(1).max(30) }), req);
+    const result = await withTransaction((session) => ungroupStyles({ tenantId, ids: body.ids, session }));
+    await audit({ req, action: "style.ungroup", meta: { styles: body.ids.length, removed: result.removed } });
+    res.json(result);
   }));
 
   router.patch("/api/skus/:code", requireAuth(), requirePermission("catalog:write"), route(async (req, res) => {

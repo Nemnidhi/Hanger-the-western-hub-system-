@@ -1,5 +1,6 @@
 import { Order, PurchaseOrder, Sku, StockLevel, StockMove, Style } from "../models/index.js";
 import { enqueue } from "../jobs/queue.js";
+import mongoose from "mongoose";
 import { isDuplicateKeyError } from "../db.js";
 
 const httpError = (status, message, code) => Object.assign(new Error(message), { status, code });
@@ -96,4 +97,34 @@ export async function updateStyle({ style, changes, session }) {
   if (changes.pricePaise) set.pricePaise = changes.pricePaise;
   await Sku.updateMany({ styleId: style._id }, { $set: set }, { session });
   return style;
+}
+
+/**
+ * Groups styles as one design in several colours (the website shows them as colour choices of one
+ * piece). Keeps a design code one of them already has (the most used, so adding a colour to a group
+ * keeps the group's code); otherwise the first style's own code, made unique if another design has it.
+ */
+export async function groupStyles({ tenantId, ids, session }) {
+  const unique = [...new Set(ids.map(String))];
+  if (unique.length < 2) throw httpError(400, "Choose at least two styles to group.", "TOO_FEW");
+  const styles = await Style.find({ tenantId, _id: mongoose.trusted({ $in: unique }) }, { code: 1, design: 1 }).session(session || null).lean();
+  if (styles.length !== unique.length) throw httpError(404, "Some of those styles were not found.", "NOT_FOUND");
+  const ordered = unique.map((id) => styles.find((style) => String(style._id) === id));
+  const counts = new Map();
+  for (const style of ordered) if (style.design) counts.set(style.design, (counts.get(style.design) || 0) + 1);
+  let design = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || "";
+  if (!design) {
+    const base = ordered[0].code.toUpperCase().slice(0, 21);
+    design = base;
+    for (let n = 2; await Style.exists({ tenantId, design, _id: mongoose.trusted({ $nin: unique }) }).session(session || null); n += 1) design = `${base}-${n}`;
+  }
+  await Style.updateMany({ tenantId, _id: mongoose.trusted({ $in: unique }) }, { $set: { design } }, { session });
+  return { design, count: await Style.countDocuments({ tenantId, design }).session(session || null) };
+}
+
+/** Takes styles out of their design group: each shows on its own again. */
+export async function ungroupStyles({ tenantId, ids, session }) {
+  const unique = [...new Set(ids.map(String))];
+  const result = await Style.updateMany({ tenantId, _id: mongoose.trusted({ $in: unique }), design: mongoose.trusted({ $ne: "" }) }, { $set: { design: "" } }, { session });
+  return { removed: result.modifiedCount };
 }

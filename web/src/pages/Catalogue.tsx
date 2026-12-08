@@ -27,11 +27,38 @@ export function Catalogue({ me }: { me: Me }) {
   const suppliers = useLoad<{ suppliers: Supplier[] }>("/api/suppliers");
   const canWrite = can(me, "catalog:write");
   const locs = locations.data?.locations || [];
+  // Ticked styles, to group as one design in several colours (or take out of a group).
+  const [picked, setPicked] = useState<string[]>([]);
+  const [grouped, setGrouped] = useState("");
+  const grouping = useRun();
+  const all = styles.data?.styles || [];
+  const designCount = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const style of all) if (style.design) counts.set(style.design, (counts.get(style.design) || 0) + 1);
+    return counts;
+  }, [all]);
+  const pick = (id: string) => setPicked((list) => (list.includes(id) ? list.filter((item) => item !== id) : [...list, id]));
+  const pickedStyles = picked.map((id) => all.find((style) => style._id === id)).filter((style): style is Style => Boolean(style));
+  const groupPicked = () =>
+    grouping.run(async () => {
+      const result = await api<{ design: string; count: number }>("/api/styles/group", { method: "POST", body: { ids: picked } });
+      const noColour = pickedStyles.filter((style) => !style.attributes?.colour).map((style) => style.code);
+      setGrouped(`Grouped as one design (${result.design}): ${result.count} colours. The website shows them as colour choices of one piece.${noColour.length ? ` Add the colour on ${noColour.join(", ")} so each shows its own swatch.` : ""}`);
+      setPicked([]);
+      styles.reload();
+    });
+  const ungroupPicked = () =>
+    grouping.run(async () => {
+      const result = await api<{ removed: number }>("/api/styles/ungroup", { method: "POST", body: { ids: picked } });
+      setGrouped(result.removed ? `Took ${result.removed} ${result.removed === 1 ? "style" : "styles"} out of ${result.removed === 1 ? "its" : "their"} group: each shows on its own again.` : "None of those were in a group.");
+      setPicked([]);
+      styles.reload();
+    });
 
   const shown = useMemo(() => {
     const term = q.trim().toLowerCase();
     return (styles.data?.styles || []).filter((style) => {
-      if (term && !`${style.code} ${style.name} ${style.category} ${style.attributes?.colour || ""}`.toLowerCase().includes(term)) return false;
+      if (term && !`${style.code} ${style.name} ${style.category} ${style.attributes?.colour || ""} ${style.design || ""}`.toLowerCase().includes(term)) return false;
       if (lowOnly) return style.sizes.some((size) => size.stock.some((row) => row.onHand > 0 && row.available <= 1));
       return true;
     });
@@ -67,11 +94,25 @@ export function Catalogue({ me }: { me: Me }) {
         )}
       </div>
       <Notice>{styles.error}</Notice>
+      {grouped && (
+        <Notice tone="ok">
+          {grouped}{" "}
+          <button className="btn link" onClick={() => setGrouped("")}>
+            OK
+          </button>
+        </Notice>
+      )}
+      {canWrite && !picked.length && all.length > 1 && <p className="muted small-text">Same design in other colours? Tick them (the box on each photo) and press &quot;Group as one design&quot;.</p>}
       <div className="style-grid">
         {shown.map((style) => {
           const total = style.sizes.reduce((sum, size) => sum + size.stock.reduce((inner, row) => inner + row.onHand, 0), 0);
           return (
-            <article key={style._id} className="style-card">
+            <article key={style._id} className={`style-card${picked.includes(style._id) ? " picked" : ""}`}>
+              {canWrite && (
+                <label className="style-pick" title="Tick to group with other colours">
+                  <input type="checkbox" checked={picked.includes(style._id)} onChange={() => pick(style._id)} aria-label={`Tick ${style.code}`} />
+                </label>
+              )}
               <button className="style-photo" onClick={() => canWrite && setEditing(style)} aria-label={`Edit ${style.name}`} disabled={!canWrite}>
                 {style.images[0] ? <img src={style.images[0]} alt="" loading="lazy" /> : <span>No photo</span>}
                 <span className={`badge ${style.status === "live" ? "accent" : style.status === "draft" ? "warn" : ""}`}>{style.status}{style.preorder ? " · pre-order" : ""}</span>
@@ -85,6 +126,11 @@ export function Catalogue({ me }: { me: Me }) {
                   {style.code} · {style.category}
                   {style.attributes?.colour ? ` · ${style.attributes.colour}` : ""} · {total} pc
                 </div>
+                {style.design && (
+                  <button className="btn link small-text design-link" onClick={() => setQ(style.design || "")} title="Show this design's colours">
+                    {designCount.get(style.design) || 1} colours · design {style.design}
+                  </button>
+                )}
                 <button className="btn small tag-button" onClick={() => setTagging(style)}>
                   Price tags
                 </button>
@@ -122,6 +168,28 @@ export function Catalogue({ me }: { me: Me }) {
         })}
       </div>
       {styles.data && !shown.length && <div className="empty">No styles here yet.</div>}
+      {canWrite && picked.length > 0 && (
+        <div className="pick-bar" role="region" aria-label="Ticked styles">
+          <span>
+            <strong>{picked.length}</strong> ticked{pickedStyles.length ? `: ${pickedStyles.map((style) => style.code).join(", ")}` : ""}
+            {picked.length === 1 && <span className="muted"> · tick the other colours too</span>}
+          </span>
+          <div className="toolbar-actions">
+            <button className="btn primary" onClick={groupPicked} disabled={grouping.busy || picked.length < 2}>
+              Group as one design
+            </button>
+            {pickedStyles.some((style) => style.design) && (
+              <button className="btn" onClick={ungroupPicked} disabled={grouping.busy}>
+                Take out of group
+              </button>
+            )}
+            <button className="btn" onClick={() => setPicked([])} disabled={grouping.busy}>
+              Clear
+            </button>
+          </div>
+          {grouping.error && <Notice>{grouping.error}</Notice>}
+        </div>
+      )}
       {bulk && <BulkUpload locations={locs} onClose={() => setBulk(false)} onDone={styles.reload} />}
       {tagging && (
         <TagDialog
