@@ -168,7 +168,7 @@ test("see-through copies: the white backdrop and its shadow go, a cream piece st
   const room = Buffer.alloc(width * height * 3);
   for (let i = 0; i < room.length; i++) room[i] = (i * 37) % 200;
   await sharp(room, { raw: { width, height, channels: 3 } }).jpeg().toFile(busy);
-  const made = [path.join(dir, "clear-v2-test-cream-piece.png"), path.join(dir, "clear-v2-test-busy-room.png.none"), path.join(dir, "frame-v1-test-cream-piece.png")];
+  const made = [path.join(dir, "clear-v2-test-cream-piece.png"), path.join(dir, "clear-v2-test-busy-room.png.none"), path.join(dir, "frame-v1-test-cream-piece.png"), path.join(dir, "clear-v2-test-busy-room.png")];
   try {
     const media = (name) => `${mediaBase(config)}/media/${name}`;
     assert.equal(await clearImage(config, media("test-cream-piece.jpg"), { wait: false }), "", "a request only starts the work");
@@ -222,4 +222,43 @@ test("the rail hangs up to 12 of each category, so a new batch of one kind never
   const { rail } = await showcase({ tenantId, config });
   assert.equal(rail.filter((piece) => piece.category === "co-ords").length, 12);
   assert.ok(rail.some((piece) => piece.code === "DRS-001"), "the dress keeps its place");
+});
+
+test("a model photo on a warm grey backdrop with a textured floor of its own is cut too, the model kept whole", async () => {
+  const dir = path.resolve(config.UPLOAD_DIR);
+  await mkdir(dir, { recursive: true });
+  const width = 600;
+  const height = 800;
+  // A warm grey wall (darker than studio white, with a tint), a warmer concrete floor from 75% down
+  // with a grain to it, and a burgundy figure with tan shoes standing on the floor.
+  const pixels = Buffer.alloc(width * height * 3);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 3;
+      let rgb;
+      if (x >= 240 && x < 360 && y >= 120 && y < 700) rgb = [128, 22, 38];
+      else if (x >= 240 && x < 360 && y >= 700 && y < 730) rgb = [196, 150, 112];
+      else if (y >= 600) {
+        const grain = ((x * 31 + y * 17) % 9) - 4;
+        rgb = [180 + grain, 172 + grain, 164 + grain];
+      } else rgb = [204 - (y >> 6), 200 - (y >> 6), 194 - (y >> 6)];
+      pixels.set(rgb, i);
+    }
+  }
+  const photo = path.join(dir, "test-warm-model.jpg");
+  const made = path.join(dir, "frame-v1-test-warm-model.png");
+  await sharp(pixels, { raw: { width, height, channels: 3 } }).jpeg({ quality: 92 }).toFile(photo);
+  try {
+    assert.equal(await clearImage(config, `${mediaBase(config)}/media/test-warm-model.jpg`, { frame: true }), `${mediaBase(config)}/media/frame-v1-test-warm-model.png`);
+    const { data, info } = await sharp(made).raw().toBuffer({ resolveWithObject: true });
+    const alpha = (x, y) => data[(y * info.width + x) * 4 + 3];
+    assert.equal(alpha(30, 30), 0, "the wall cleared");
+    assert.equal(alpha(60, 760), 0, "the floor cleared, grain and all");
+    assert.equal(alpha(300, 400), 255, "the piece solid");
+    assert.equal(alpha(300, 715), 255, "the shoes kept");
+    const middle = (400 * info.width + 300) * 4;
+    assert.ok(Math.abs(data[middle] - 128) <= 6 && Math.abs(data[middle + 1] - 22) <= 6, "its own colour, not evened out");
+  } finally {
+    for (const file of [photo, made]) await rm(file, { force: true });
+  }
 });

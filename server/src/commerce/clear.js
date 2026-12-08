@@ -9,7 +9,105 @@ import sharp from "sharp";
 export async function makeClear(file, out, none, { frame = false } = {}) {
   const { data, info } = await sharp(file).rotate().removeAlpha().resize({ width: 900, withoutEnlargement: true }).raw().toBuffer({ resolveWithObject: true });
   const { width: w, height: h } = info;
-  const at = (i, c) => data[i * 3 + c];
+  // First as the photo is. A backdrop that is tinted (warm grey) or darker than studio white reads as
+  // "colour" or "too dark" and nothing is cleared: then once more on a copy evened out to a neutral
+  // white by the backdrop's own colour (the middle value of each channel along the photo's edges). The
+  // cut is found on that copy; the colours kept are the photo's own. A photo that clears the first
+  // time is never evened out, so its result stays as it was.
+  const evened = findBackdrop(data, w, h) ? null : evenedOut(data, w, h);
+  const found = evened ? findBackdrop(evened, w, h, { floor: true }) : findBackdrop(data, w, h);
+  // A photo whose edges are not a plain backdrop (a room, a street): leave it to the blend.
+  if (!found) {
+    await writeFile(none, "");
+    return;
+  }
+  const { clear, queue, grey, close, neighbours, at, lo, chroma } = found;
+  let { cleared } = found;
+  // 2. Enclosed gaps (between a sleeve and the body, between the legs): backdrop grey that no step above
+  // could reach, if big enough to be a gap and not so big it could be a grey piece itself.
+  const seen = new Uint8Array(w * h);
+  const minGap = Math.round(w * h * 0.0015);
+  const maxGap = Math.round(w * h * 0.06);
+  for (let start = 0; start < w * h; start++) {
+    if (clear[start] || seen[start] || !grey(start)) continue;
+    let n0 = 0;
+    seen[start] = 1;
+    queue[n0++] = start;
+    for (let head = 0; head < n0; head++) {
+      const i = queue[head];
+      for (const n of neighbours(i)) if (n >= 0 && !seen[n] && !clear[n] && grey(n) && close(i, n)) (seen[n] = 1), (queue[n0++] = n);
+    }
+    if (n0 < minGap || n0 > maxGap) continue;
+    for (let k = 0; k < n0; k++) clear[queue[k]] = 1;
+    cleared += n0;
+  }
+  // 3. The edge. Its pixels are part piece, part white backdrop (a light rim on the wall if kept as they
+  // are): each takes the colour of the piece just inside it, and shows as much as it is not white.
+  // Against a piece too pale to tell from the white, the edge is just pulled in a pixel.
+  const far = new Uint8Array(w * h).fill(255);
+  let n1 = 0;
+  for (let i = 0; i < w * h; i++) if (clear[i]) (far[i] = 0), (queue[n1++] = i);
+  for (let head = 0; head < n1; head++) {
+    const i = queue[head];
+    if (far[i] >= 3) continue;
+    for (const n of neighbours(i)) if (n >= 0 && far[n] === 255) (far[n] = far[i] + 1), (queue[n1++] = n);
+  }
+  const alpha = Buffer.alloc(w * h, 255);
+  const colour = Buffer.from(data);
+  const own = (i, c) => data[i * 3 + c];
+  for (let i = 0; i < w * h; i++) {
+    if (clear[i]) {
+      alpha[i] = 0;
+      continue;
+    }
+    if (far[i] > 2) continue;
+    const x = i % w;
+    const y = (i - x) / w;
+    const inside = [0, 0, 0];
+    const kept = [0, 0, 0];
+    let count = 0;
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const xx = x + dx;
+        const yy = y + dy;
+        if (xx < 0 || yy < 0 || xx >= w || yy >= h || far[yy * w + xx] <= 2) continue;
+        for (let c = 0; c < 3; c++) (inside[c] += at(yy * w + xx, c)), (kept[c] += own(yy * w + xx, c));
+        count++;
+      }
+    }
+    const piece = inside.map((sum) => sum / Math.max(count, 1));
+    const telling = [0, 1, 2].filter((c) => 255 - piece[c] >= 24);
+    if (!count || !telling.length) {
+      if (far[i] === 1) alpha[i] = 0;
+      continue;
+    }
+    const share = telling.reduce((sum, c) => sum + (255 - at(i, c)) / (255 - piece[c]), 0) / telling.length;
+    // (mostly piece: kept whole, or the lighter bumps of a pale knit would read as part white)
+    if (share >= 0.75) continue;
+    alpha[i] = Math.round(255 * Math.max(0, share));
+    for (let c = 0; c < 3; c++) colour[i * 3 + c] = Math.round(kept[c] / count);
+  }
+  // 4. Within three pixels of the cut, what is still light and grey (a backdrop rim, the edge of a
+  // shadow) fades out by how light it is; colour and anything darker stay as they are.
+  for (let i = 0; i < w * h; i++) {
+    if (far[i] > 0 && far[i] <= 3 && chroma(i) <= 8 && lo(i) >= 220) alpha[i] = Math.min(alpha[i], Math.max(0, (252 - lo(i)) * 8));
+  }
+  // (blur hands back three channels: keep one, or the rows no longer line up with the photo)
+  // Softened inwards only: spread outwards, it would show the cleared white pixels as a faint rim.
+  const edge = await sharp(alpha, { raw: { width: w, height: h, channels: 1 } }).blur(0.6).extractChannel(0).raw().toBuffer();
+  for (let i = 0; i < w * h; i++) edge[i] = Math.min(edge[i], alpha[i]);
+  const tmp = `${out}.${process.pid}.tmp`;
+  await sharp(colour, { raw: { width: w, height: h, channels: 3 } })
+    .joinChannel(edge, { raw: { width: w, height: h, channels: 1 } })
+    .png()
+    .toBuffer()
+    .then((png) => (frame ? sharp(png) : sharp(png).trim({ threshold: 1 })).resize({ height: 1100, withoutEnlargement: true }).png({ compressionLevel: 9 }).toFile(tmp))
+    .then(() => rename(tmp, out));
+}
+
+/** Steps 1 to 1c on the pixels `px`: what is backdrop, or null when too little of it is (not a plain backdrop). */
+function findBackdrop(px, w, h, { floor = false } = {}) {
+  const at = (i, c) => px[i * 3 + c];
   const lo = (i) => Math.min(at(i, 0), at(i, 1), at(i, 2));
   const chroma = (i) => Math.max(at(i, 0), at(i, 1), at(i, 2)) - lo(i);
   // Only the studio white itself: a cream, ivory or off-white piece sits below this (its brightest
@@ -82,88 +180,57 @@ export async function makeClear(file, out, none, { frame = false } = {}) {
     for (let k = before; k < tail; k++) clear[queue[k]] = 0;
     tail = before;
   }
-  let cleared = tail;
-  // A photo whose edges are not a plain backdrop (a room, a street): leave it to the blend.
-  if (cleared < w * h * 0.2) {
-    await writeFile(none, "");
-    return;
-  }
-  // 2. Enclosed gaps (between a sleeve and the body, between the legs): backdrop grey that no step above
-  // could reach, if big enough to be a gap and not so big it could be a grey piece itself.
-  const seen = new Uint8Array(w * h);
-  const minGap = Math.round(w * h * 0.0015);
-  const maxGap = Math.round(w * h * 0.06);
-  for (let start = 0; start < w * h; start++) {
-    if (clear[start] || seen[start] || !grey(start)) continue;
-    let n0 = 0;
-    seen[start] = 1;
-    queue[n0++] = start;
-    for (let head = 0; head < n0; head++) {
+  // 1d. (Second try only) A studio floor of its own, concrete or the like: textured, so step 1b's
+  // smoothness never lets it through. In the lower third, from what is cleared and from the bottom edge,
+  // on through grey with no more colour than the floor's own, a step at a time; shoes, skin and the piece
+  // have colour of their own and stop it.
+  if (floor) {
+    const top = Math.floor(h * 0.62) * w;
+    // The floor may have a tint of its own (warm concrete): colour is judged against it, from the bottom edge.
+    const tint = [0, 1, 2].map((c) => {
+      const values = [];
+      for (let x = 0; x < w; x++) values.push(at((h - 1) * w + x, c));
+      return values.sort((a, b) => a - b)[w >> 1];
+    });
+    const base = Math.min(...tint);
+    const off = (i) => Math.max(...[0, 1, 2].map((c) => Math.abs(at(i, c) - lo(i) - (tint[c] - base))));
+    const ground = (i) => i >= top && lo(i) >= 150 && off(i) <= 10;
+    const step = (a, b) => Math.abs(lo(a) - lo(b)) <= 14;
+    for (let x = 0; x < w; x++) {
+      const i = (h - 1) * w + x;
+      if (!clear[i] && ground(i)) (clear[i] = 1), (queue[tail++] = i);
+    }
+    for (let head = 0; head < tail; head++) {
       const i = queue[head];
-      for (const n of neighbours(i)) if (n >= 0 && !seen[n] && !clear[n] && grey(n) && close(i, n)) (seen[n] = 1), (queue[n0++] = n);
+      for (const n of neighbours(i)) if (n >= 0 && !clear[n] && ground(n) && step(i, n)) (clear[n] = 1), (queue[tail++] = n);
     }
-    if (n0 < minGap || n0 > maxGap) continue;
-    for (let k = 0; k < n0; k++) clear[queue[k]] = 1;
-    cleared += n0;
   }
-  // 3. The edge. Its pixels are part piece, part white backdrop (a light rim on the wall if kept as they
-  // are): each takes the colour of the piece just inside it, and shows as much as it is not white.
-  // Against a piece too pale to tell from the white, the edge is just pulled in a pixel.
-  const far = new Uint8Array(w * h).fill(255);
-  let n1 = 0;
-  for (let i = 0; i < w * h; i++) if (clear[i]) (far[i] = 0), (queue[n1++] = i);
-  for (let head = 0; head < n1; head++) {
-    const i = queue[head];
-    if (far[i] >= 3) continue;
-    for (const n of neighbours(i)) if (n >= 0 && far[n] === 255) (far[n] = far[i] + 1), (queue[n1++] = n);
-  }
-  const alpha = Buffer.alloc(w * h, 255);
-  const colour = Buffer.from(data);
-  for (let i = 0; i < w * h; i++) {
-    if (clear[i]) {
-      alpha[i] = 0;
-      continue;
-    }
-    if (far[i] > 2) continue;
-    const x = i % w;
-    const y = (i - x) / w;
-    const inside = [0, 0, 0];
-    let count = 0;
-    for (let dy = -2; dy <= 2; dy++) {
-      for (let dx = -2; dx <= 2; dx++) {
-        const xx = x + dx;
-        const yy = y + dy;
-        if (xx < 0 || yy < 0 || xx >= w || yy >= h || far[yy * w + xx] <= 2) continue;
-        for (let c = 0; c < 3; c++) inside[c] += at(yy * w + xx, c);
-        count++;
-      }
-    }
-    const piece = inside.map((sum) => sum / Math.max(count, 1));
-    const telling = [0, 1, 2].filter((c) => 255 - piece[c] >= 24);
-    if (!count || !telling.length) {
-      if (far[i] === 1) alpha[i] = 0;
-      continue;
-    }
-    const share = telling.reduce((sum, c) => sum + (255 - at(i, c)) / (255 - piece[c]), 0) / telling.length;
-    // (mostly piece: kept whole, or the lighter bumps of a pale knit would read as part white)
-    if (share >= 0.75) continue;
-    alpha[i] = Math.round(255 * Math.max(0, share));
-    for (let c = 0; c < 3; c++) colour[i * 3 + c] = Math.round(piece[c]);
-  }
-  // 4. Within three pixels of the cut, what is still light and grey (a backdrop rim, the edge of a
-  // shadow) fades out by how light it is; colour and anything darker stay as they are.
-  for (let i = 0; i < w * h; i++) {
-    if (far[i] > 0 && far[i] <= 3 && chroma(i) <= 8 && lo(i) >= 220) alpha[i] = Math.min(alpha[i], Math.max(0, (252 - lo(i)) * 8));
-  }
-  // (blur hands back three channels: keep one, or the rows no longer line up with the photo)
-  // Softened inwards only: spread outwards, it would show the cleared white pixels as a faint rim.
-  const edge = await sharp(alpha, { raw: { width: w, height: h, channels: 1 } }).blur(0.6).extractChannel(0).raw().toBuffer();
-  for (let i = 0; i < w * h; i++) edge[i] = Math.min(edge[i], alpha[i]);
-  const tmp = `${out}.${process.pid}.tmp`;
-  await sharp(colour, { raw: { width: w, height: h, channels: 3 } })
-    .joinChannel(edge, { raw: { width: w, height: h, channels: 1 } })
-    .png()
-    .toBuffer()
-    .then((png) => (frame ? sharp(png) : sharp(png).trim({ threshold: 1 })).resize({ height: 1100, withoutEnlargement: true }).png({ compressionLevel: 9 }).toFile(tmp))
-    .then(() => rename(tmp, out));
+  if (tail < w * h * 0.2) return null;
+  return { clear, queue, grey, close, neighbours, at, lo, chroma, cleared: tail };
+}
+
+/**
+ * The photo evened out to a neutral white by its backdrop's colour: each channel scaled so the middle
+ * of its edge pixels is 250. null when the edges are not a light, plain backdrop.
+ */
+function evenedOut(data, w, h) {
+  const edge = [[], [], []];
+  const add = (i) => {
+    for (let c = 0; c < 3; c++) edge[c].push(data[i * 3 + c]);
+  };
+  for (let x = 0; x < w; x++) (add(x), add((h - 1) * w + x));
+  for (let y = 1; y < h - 1; y++) (add(y * w), add(y * w + w - 1));
+  // Only a light, plain backdrop: a room or a dark photo, scaled up, would blow out to white and look
+  // like one. Its edges' middle value 160 or more, and most of them within 50 of each other.
+  let plain = true;
+  const gain = edge.map((values) => {
+    values.sort((a, b) => a - b);
+    const middle = values[values.length >> 1];
+    if (middle < 160 || values[Math.floor(values.length * 0.9)] - values[Math.floor(values.length * 0.1)] > 50) plain = false;
+    return 250 / Math.max(1, middle);
+  });
+  if (!plain) return null;
+  const out = Buffer.alloc(data.length);
+  for (let i = 0; i < data.length; i++) out[i] = Math.min(255, Math.round(data[i] * gain[i % 3]));
+  return out;
 }
