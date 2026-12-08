@@ -63,8 +63,10 @@ export function codRiskScore({ history = {}, pincode = {}, order }) {
     reasons.push("address looks incomplete");
   }
 
-  const istHour = (new Date(order.at || Date.now()).getUTCHours() + 5.5) % 24;
-  if (istHour >= 0 && istHour < 6) {
+  // IST is UTC+5:30; count minutes too, so 00:10 IST is night and 06:10 IST is not.
+  const at = new Date(order.at || Date.now());
+  const istMinutes = (at.getUTCHours() * 60 + at.getUTCMinutes() + 330) % 1440;
+  if (istMinutes < 6 * 60) {
     score += 0.05;
     reasons.push("placed between midnight and 6 am");
   }
