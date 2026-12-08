@@ -1,7 +1,7 @@
 import express from "express";
 import mongoose from "mongoose";
 import { z } from "zod";
-import { Order, getSettings } from "../models/index.js";
+import { InstagramPost, Order, Style, getSettings } from "../models/index.js";
 import { withTransaction } from "../db.js";
 import { httpError, parseBody, route } from "./validate.js";
 import * as orders from "../commerce/orders.js";
@@ -57,6 +57,22 @@ export function createShopRouter({ config, services }) {
   }));
 
   router.get("/api/shop/styles/:code", route(async (req, res) => res.json(await shopStyle({ tenantId, code: req.params.code }))));
+
+  // The shop's latest Instagram posts made from the staff app (our own photos, so no Meta call and no
+  // expiring links): the photo, the post's link and the piece it shows, for the home page's strip.
+  router.get("/api/shop/instagram", route(async (req, res) => {
+    const posts = await InstagramPost.find({ tenantId, status: "posted", permalink: mongoose.trusted({ $ne: "" }) }).sort({ postedAt: -1 }).limit(8).lean();
+    const styles = new Map((await Style.find({ _id: mongoose.trusted({ $in: posts.map((post) => post.styleId) }) }, { code: 1, name: 1 }).lean()).map((style) => [String(style._id), style]));
+    res.set("Cache-Control", "public, max-age=300");
+    res.json({
+      posts: posts
+        .filter((post) => post.images[0])
+        .map((post) => {
+          const style = styles.get(String(post.styleId));
+          return { image: post.images[0], permalink: post.permalink, slug: style ? style.code.toLowerCase() : "", name: style?.name || "" };
+        }),
+    });
+  }));
 
   router.get("/api/shop/search", route(async (req, res) => res.json(await shopSearch({ tenantId, q: String(req.query.q || "").slice(0, 100) }))));
 

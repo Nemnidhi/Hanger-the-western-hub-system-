@@ -113,6 +113,11 @@ const settingsSchema = new mongoose.Schema(
       supportEmail: { type: String, default: "", trim: true, lowercase: true, maxlength: 120 },
       supportPhone: { type: String, default: "", trim: true, maxlength: 20 },
       grievanceName: { type: String, default: "", trim: true, maxlength: 80 },
+      // The store's opening hours, as customers read them ("Mon-Sat 11 am - 9 pm, Sun 12 - 8 pm").
+      storeHours: { type: String, default: "", trim: true, maxlength: 120 },
+      // Style codes the home page leads with (the hero's models and the rail), in this order; the
+      // rest follow, newest first.
+      heroFirst: { type: [String], default: [] },
       shippingNote: { type: String, default: "Free delivery across India in 3 to 7 days. Cash on delivery on most pincodes." },
       returnsNote: { type: String, default: "Free size exchange within 7 days of delivery. Unworn, with tags." },
       sizeCharts: {

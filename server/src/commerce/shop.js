@@ -40,7 +40,7 @@ export function publicStyle(style, skus, stock, now = new Date()) {
     .filter((sku) => String(sku.styleId) === String(style._id))
     .map((sku) => {
       const available = stock.get(String(sku._id)) || 0;
-      return { code: sku.code, size: sku.size, pricePaise: sku.pricePaise, inStock: available > 0, few: available > 0 && available <= 2 };
+      return { code: sku.code, size: sku.size, pricePaise: sku.pricePaise, inStock: available > 0, few: available > 0 && available <= 2, last: available === 1 };
     });
   const prices = sizes.map((size) => size.pricePaise);
   const publicMarkdown = style.markdown?.kind === "public" && style.markdown.listPaise > Math.min(...prices);
@@ -183,6 +183,8 @@ export async function shopInfo({ tenantId, razorpayReady, demo = false }) {
     email: settings.shop?.supportEmail || "",
     phone: settings.shop?.supportPhone || "",
     grievanceName: settings.shop?.grievanceName || "",
+    storeHours: settings.shop?.storeHours || "",
+    heroFirst: settings.shop?.heroFirst || [],
     // For the policy pages: how long an unpaid online order holds its pieces, and how long a cash on
     // delivery order waits for her confirmation.
     holdMinutes: settings.paymentHoldMinutes || 30,

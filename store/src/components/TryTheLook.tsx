@@ -244,7 +244,9 @@ export function TryTheLook({ looks, city }: { looks: Look[]; city?: string }) {
       <div className="tl-grid">
         <div className="tl-main">
           <header className="tl-head">
-            <h2>Try the Look.</h2>
+            <h2>
+              Try the <em>look.</em>
+            </h2>
             <p>
               {n} look{n > 1 ? "s" : ""}, styled head to toe at our {city ? `${city} ` : ""}store. Drag through them; tap a pin to see the piece.
             </p>

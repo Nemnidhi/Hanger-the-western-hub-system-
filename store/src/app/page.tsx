@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { CSSProperties } from "react";
-import { getCatalog, getInfo } from "@/lib/server";
+import { getCatalog, getInfo, getInstagram } from "@/lib/server";
 import { ProductCard } from "@/components/ProductCard";
 import { HeroLight } from "@/components/HeroLight";
 import { backdrop, occasionWords, rupees, photo } from "@/lib/format";
@@ -13,17 +13,35 @@ import { TryTheLook } from "@/components/TryTheLook";
 export const revalidate = 60;
 
 export default async function Home() {
-  const [catalog, info, showcase] = await Promise.all([getCatalog({ sort: "new" }), getInfo(), getShowcase()]);
+  const [catalog, info, showcase, insta] = await Promise.all([getCatalog({ sort: "new" }), getInfo(), getShowcase(), getInstagram()]);
   const styles = catalog?.styles || [];
   const inStock = styles.filter((style) => style.inStock);
   const rail = inStock.filter((style) => style.images[0]).slice(0, 3);
   const newIn = inStock.slice(0, 8);
   const onSale = inStock.filter((style) => style.listPaise > 0).slice(0, 4);
-  const occasions = (catalog?.facets.occasions || []).slice(0, 8);
+  // Each mood card wears a model photo of a piece for it, never the same photo twice. Once the owner
+  // picks the pieces the home page leads with (Settings > Website), only those are used, so the moods
+  // show the pieces she wants seen first; a mood with none of them is a words-only card, after the rest.
+  const lead = info?.heroFirst || [];
+  const photoPool = inStock.filter((style) => style.images[0] && (!lead.length || lead.includes(style.code))).sort((a, b) => (lead.length ? lead.indexOf(a.code) - lead.indexOf(b.code) : 0));
+  const usedPhotos = new Set<string>();
+  const moodPhoto: Record<string, string> = {};
+  for (const occasion of (catalog?.facets.occasions || []).slice(0, 8)) {
+    const pick = photoPool.find((style) => style.occasion.includes(occasion) && !usedPhotos.has(style.code));
+    if (!pick) continue;
+    usedPhotos.add(pick.code);
+    moodPhoto[occasion] = pick.images[0];
+  }
+  const occasions = (catalog?.facets.occasions || []).slice(0, 8).sort((a, b) => Number(Boolean(moodPhoto[b])) - Number(Boolean(moodPhoto[a])));
+  const instaPosts = (insta?.posts || []).slice(0, 6);
+  const wa = (info?.whatsapp || "").replace(/\D/g, "");
+  const phoneDigits = (info?.phone || info?.whatsapp || "").replace(/[^\d+]/g, "");
+  const directions = info?.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(info.address)}` : "";
   const lookPreview = (["top", "bottom", "layer"] as const).map((part) => inStock.find((style) => style.part === part && style.images[0])).filter((style): style is (typeof inStock)[number] => Boolean(style));
   const tiers = info?.loyalty.tiers || [];
   const { name: brand, line, city, about } = brandOf(info);
-  const promises = ["New pieces every week", "Free delivery across India", "7 days size exchange", ...(info?.cod.enabled ? ["Cash on delivery"] : []), city ? `Try it on at our ${city} store` : "Try it on at our store"];
+  // The exchange window is in Settings > Website (the returns note), so the home page names no number.
+  const promises = ["New pieces every week", "Free delivery across India", "Free size exchange", ...(info?.cod.enabled ? ["Cash on delivery"] : []), city ? `Try it on at our ${city} store` : "Try it on at our store"];
 
   const heroText = (
     <>
@@ -53,7 +71,7 @@ export default async function Home() {
           <b>Free</b>delivery across India
         </span>
         <span>
-          <b>7 days</b>size exchange
+          <b>Easy</b>size exchange
         </span>
         {info?.cod.enabled && (
           <span>
@@ -115,10 +133,17 @@ export default async function Home() {
             <div className="mood-row">
               {occasions.map((occasion) => {
                 const words = occasionWords(occasion);
+                const pic = moodPhoto[occasion];
                 return (
-                  <Link key={occasion} className="mood" href={`/shop?occasion=${encodeURIComponent(occasion)}`}>
-                    <h3>{words.title}</h3>
-                    <span>{words.line}</span>
+                  <Link key={occasion} className={`mood${pic ? " has-photo" : ""}`} href={`/shop?occasion=${encodeURIComponent(occasion)}`}>
+                    {pic && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={photo(pic, 640)} alt="" loading="lazy" />
+                    )}
+                    <div className="mood-text">
+                      <h3>{words.title}</h3>
+                      <span>{words.line}</span>
+                    </div>
                   </Link>
                 );
               })}
@@ -236,8 +261,34 @@ export default async function Home() {
         </section>
       )}
 
+      {instaPosts.length >= 3 && info?.instagram && (
+        <section className="block" style={{ paddingTop: 0 }}>
+          <div className="wrap">
+            <div className="sec-head">
+              <div>
+                <div className="eyebrow">On Instagram</div>
+                <h2>
+                  @{info.instagram.replace(/^@/, "")} <em>this week</em>
+                </h2>
+              </div>
+              <a className="btn ghost" href={`https://instagram.com/${info.instagram.replace(/^@/, "")}`} target="_blank" rel="noopener">
+                Follow us
+              </a>
+            </div>
+            <div className="insta-strip">
+              {instaPosts.map((post) => (
+                <a key={post.permalink} href={post.slug ? `/p/${post.slug}` : post.permalink} target={post.slug ? undefined : "_blank"} rel={post.slug ? undefined : "noopener"} aria-label={post.name ? `${post.name}, as posted on Instagram` : "Post on Instagram"}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={photo(post.image, 640)} alt="" loading="lazy" />
+                </a>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+
       <section className="block" style={{ paddingTop: 0 }}>
-        <div className="wrap center">
+        <div className="wrap center visit">
           <div className="eyebrow">Come and try it on</div>
           <h2 style={{ fontSize: "clamp(30px, 4vw, 48px)", margin: "10px 0" }}>
             {brand}
@@ -248,6 +299,28 @@ export default async function Home() {
             )}
           </h2>
           {info?.address && <p className="muted">{info.address}</p>}
+          {info?.storeHours && (
+            <p className="visit-hours">
+              <b>Open</b> {info.storeHours}
+            </p>
+          )}
+          <div className="visit-ctas">
+            {directions && (
+              <a className="btn dark" href={directions} target="_blank" rel="noopener">
+                Get directions
+              </a>
+            )}
+            {wa && (
+              <a className="btn ghost" href={`https://wa.me/${wa}?text=${encodeURIComponent(`Hi ${brand}, I'd like to visit the store.`)}`} target="_blank" rel="noopener">
+                WhatsApp us
+              </a>
+            )}
+            {phoneDigits && (
+              <a className="btn ghost" href={`tel:${phoneDigits}`}>
+                Call the store
+              </a>
+            )}
+          </div>
         </div>
       </section>
     </>

@@ -509,19 +509,22 @@ export function FittingRoom({ pieces, styled, start, whatsapp, brand }: { pieces
           )}
       </div>
 
-      <section className="fr-block fr-size-block" aria-labelledby="fr-size">
-        <h3 id="fr-size" className="eyebrow">
-          Your usual size
-        </h3>
-        <div className="fr-pills">
-          {letters.map((size) => (
-            <button key={size} className={`chip${size === letter ? " on" : ""}`} aria-pressed={size === letter} onClick={() => chooseLetter(size)}>
-              {size}
-            </button>
-          ))}
-          {letter && WAIST[letter] && <span className="small muted">Jeans and trousers follow as waist {WAIST[letter]}</span>}
-        </div>
-      </section>
+      {/* Only when there are letter sizes to choose between (every piece Free size: nothing to pick). */}
+      {letters.length > 0 && (
+        <section className="fr-block fr-size-block" aria-labelledby="fr-size">
+          <h3 id="fr-size" className="eyebrow">
+            Your usual size
+          </h3>
+          <div className="fr-pills">
+            {letters.map((size) => (
+              <button key={size} className={`chip${size === letter ? " on" : ""}`} aria-pressed={size === letter} onClick={() => chooseLetter(size)}>
+                {size}
+              </button>
+            ))}
+            {letter && WAIST[letter] && <span className="small muted">Jeans and trousers follow as waist {WAIST[letter]}</span>}
+          </div>
+        </section>
+      )}
 
       {styled.length > 0 && (
         <section className="fr-block" aria-labelledby="fr-styled">
@@ -675,7 +678,9 @@ export function FittingRoom({ pieces, styled, start, whatsapp, brand }: { pieces
         </div>
         <div>
           <b>Size exchange</b>
-          <span>Any piece, any size, within 7 days.</span>
+          <span>
+            Free size exchange. <a href="/refunds">How it works</a>
+          </span>
         </div>
         <div>
           <b>Members&apos; points</b>

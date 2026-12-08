@@ -271,6 +271,8 @@ function WebsiteForm({ settings, canWrite, onSaved }: { settings: Settings; canW
     upiId: shop.upiId || "",
     instagram: shop.instagram || "",
     grievanceName: shop.grievanceName || "",
+    storeHours: shop.storeHours || "",
+    heroFirst: (shop.heroFirst || []).join(", "),
     shippingNote: shop.shippingNote || "",
     returnsNote: shop.returnsNote || "",
     loginTemplate: shop.loginTemplate?.name || "",
@@ -281,9 +283,13 @@ function WebsiteForm({ settings, canWrite, onSaved }: { settings: Settings; canW
   const set = (key: keyof typeof form) => (event: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [key]: event.target.value });
   const save = () =>
     run(async () => {
-      const { loginTemplate, loginLanguage, ...rest } = form;
+      const { loginTemplate, loginLanguage, heroFirst, ...rest } = form;
       const trimmed = Object.fromEntries(Object.entries(rest).map(([key, value]) => [key, value.trim()]));
-      await api("/api/settings", { method: "PATCH", body: { shop: { ...trimmed, loginTemplate: { name: loginTemplate.trim(), language: loginLanguage.trim() || "en" } } } });
+      const codes = heroFirst
+        .split(/[\s,]+/)
+        .map((code) => code.trim().toUpperCase())
+        .filter(Boolean);
+      await api("/api/settings", { method: "PATCH", body: { shop: { ...trimmed, heroFirst: [...new Set(codes)], loginTemplate: { name: loginTemplate.trim(), language: loginLanguage.trim() || "en" } } } });
       setSaved("Saved. The website shows it within a few minutes.");
       onSaved();
     });
@@ -320,6 +326,15 @@ function WebsiteForm({ settings, canWrite, onSaved }: { settings: Settings; canW
           <div className="field span-2">
             <label htmlFor="grievance">Grievance officer (name)</label>
             <input id="grievance" className="input" maxLength={80} value={form.grievanceName} onChange={set("grievanceName")} placeholder="The owner, usually" />
+          </div>
+          <div className="field span-2">
+            <label htmlFor="store-hours">Store opening hours</label>
+            <input id="store-hours" className="input" maxLength={120} value={form.storeHours} onChange={set("storeHours")} placeholder="Mon-Sat 11 am - 9 pm, Sun 12 - 8 pm" />
+          </div>
+          <div className="field span-2">
+            <label htmlFor="hero-first">Home page leads with (style codes, in order)</label>
+            <input id="hero-first" className="input" maxLength={300} value={form.heroFirst} onChange={set("heroFirst")} placeholder="DRS-006, JKT-001, COR-001" />
+            <span className="muted small-text">These pieces come first in the turning models at the top of the home page and on the rail; the rest follow, newest first.</span>
           </div>
           <div className="field span-2">
             <label htmlFor="shipping-note">Delivery promise</label>

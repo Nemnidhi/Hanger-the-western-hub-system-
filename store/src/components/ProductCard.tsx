@@ -1,12 +1,24 @@
 import Link from "next/link";
 import type { CSSProperties } from "react";
 import type { Style } from "@/lib/types";
-import { backdrop, rupees, swatch, photo } from "@/lib/format";
+import { backdrop, rupees, swatch, photo, isFreeSize } from "@/lib/format";
+
+/**
+ * The grid's stock note, kept for when it is true news: "Last one", or "Last size: M" when one size is
+ * left. "Only a few left" stays on the piece's own page - in a small boutique nearly every piece is a
+ * few, and the same words on every card would read as noise.
+ */
+export function stockWords(style: Style): string {
+  const left = style.sizes.filter((size) => size.inStock);
+  if (!style.inStock || left.length !== 1) return "";
+  const [only] = left;
+  if (only.last) return "Last one";
+  return isFreeSize(only.size) ? "" : `Last size: ${only.size}`;
+}
 
 /** A style in a grid: photo on its backdrop, what is special about it, name, colour and price. */
 export function ProductCard({ style, priority = false }: { style: Style; priority?: boolean }) {
-  const left = style.sizes.filter((size) => size.inStock);
-  const lastSize = left.length === 1 ? left[0].size : "";
+  const stock = stockWords(style);
   return (
     <Link className={`card${style.inStock ? "" : " out"}`} href={`/p/${style.slug}`} style={{ "--bg": backdrop(style.code) } as CSSProperties}>
       <div className="frame">
@@ -24,25 +36,17 @@ export function ProductCard({ style, priority = false }: { style: Style; priorit
           {style.isNew && style.inStock && <span className="tag gold">New</span>}
         </div>
       </div>
+      {/* Name and price side by side on a wide screen; stacked on a phone, so long names never squeeze. */}
       <div className="info">
-        <div style={{ minWidth: 0 }}>
-          <div className="name">{style.name}</div>
-          <div className="sub">
-            {style.colour && <span className="swatch" style={{ "--sw": swatch(style.colour) } as CSSProperties} />}
-            <span>
-              {style.colour || style.category}
-              {lastSize && (
-                <>
-                  {" · "}
-                  <span className="low">last {lastSize}</span>
-                </>
-              )}
-            </span>
-          </div>
-        </div>
+        <div className="name">{style.name}</div>
         <div className="price">
           {style.listPaise > 0 && <s>{rupees(style.listPaise)}</s>}
           {rupees(style.pricePaise)}
+        </div>
+        <div className="sub">
+          {style.colour && <span className="swatch" style={{ "--sw": swatch(style.colour) } as CSSProperties} />}
+          <span className="sub-colour">{style.colour || style.category}</span>
+          {stock && <span className="low">{stock}</span>}
         </div>
       </div>
     </Link>

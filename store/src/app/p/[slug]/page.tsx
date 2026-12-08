@@ -91,7 +91,7 @@ export default async function ProductPage({ params, searchParams }: Props) {
             {style.offPct > 0 && <span className="tag wine">{style.offPct}% off</span>}
           </div>
           <div className="small muted">Price includes GST</div>
-          <BuyBox style={style} sizeChart={sizeChart} startSize={query.size || ""} whatsapp={info?.whatsapp || ""} />
+          <BuyBox style={style} sizeChart={sizeChart} startSize={query.size || ""} whatsapp={info?.whatsapp || ""} shippingNote={info?.shippingNote || ""} />
           {canTry && (
             <Link className="try-on" href={`/fitting-room?look=${lookCodes}`}>
               <span aria-hidden="true">✦</span> Put it on the form with what goes with it <span aria-hidden="true">→</span>

@@ -48,6 +48,8 @@ export function HangerRail({ pieces, promises, brand }: { pieces: RailPiece[]; p
   // The colour shown for a piece on the rail (its own code, or another colour of the same design).
   const [colourOf, setColourOf] = useState<Record<string, string>>({});
   const [added, setAdded] = useState("");
+  // Phones: a "swipe" cue at the rail's right edge until the shopper first moves the rail.
+  const [swiped, setSwiped] = useState(false);
   const opened = useRef(false);
   const { add } = useBag();
 
@@ -203,7 +205,7 @@ export function HangerRail({ pieces, promises, brand }: { pieces: RailPiece[]; p
       </div>
 
       <div className={`hr-stage${focus !== null ? " focus" : ""}${leaving ? " leaving" : ""}`} ref={stageRef}>
-        <div className="hr-scroll">
+        <div className="hr-scroll" onScroll={swiped ? undefined : (event) => event.currentTarget.scrollLeft > 24 && setSwiped(true)}>
           <div
             className="hr-items"
             style={{ width: inner, "--item": `${itemW}px` } as CSSProperties}
@@ -244,6 +246,11 @@ export function HangerRail({ pieces, promises, brand }: { pieces: RailPiece[]; p
             ))}
           </div>
         </div>
+        {phone && !swiped && focus === null && inner > width + 24 && (
+          <span className="hr-swipe" aria-hidden="true">
+            Swipe <span>→</span>
+          </span>
+        )}
 
         {piece && (
           <div className="hr-focus" role="dialog" aria-label={piece.name}>

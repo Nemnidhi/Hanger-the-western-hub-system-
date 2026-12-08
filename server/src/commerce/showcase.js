@@ -2,7 +2,7 @@ import path from "node:path";
 import { stat, rename } from "node:fs/promises";
 import mongoose from "mongoose";
 import sharp from "sharp";
-import { Style } from "../models/index.js";
+import { Style, getSettings } from "../models/index.js";
 import { StudioJob } from "../models/Studio.js";
 import { shopCatalog } from "./shop.js";
 import { mediaBase, mediaFile } from "../studio/studio.js";
@@ -182,7 +182,10 @@ const withPhotos = (style, photos) => ({ ...style, hang: photos?.hang || "", han
 /** The rail and the looks; with `only` (a style code), just that piece's look, for its own page. */
 export async function showcase({ tenantId, config, only = "" }) {
   const { styles } = await shopCatalog({ tenantId, sort: "new" });
-  const onSale = styles.filter((style) => (style.inStock || style.preorder) && style.images.length);
+  // The pieces staff chose to lead the home page come first, in their order; the rest stay newest first.
+  const first = ((await getSettings(tenantId)).shop?.heroFirst || []).map((code) => String(code).toUpperCase());
+  const rank = (style) => (first.includes(style.code) ? first.indexOf(style.code) : first.length);
+  const onSale = styles.filter((style) => (style.inStock || style.preorder) && style.images.length).sort((a, b) => rank(a) - rank(b));
   const mine = only ? onSale.find((style) => style.code === only) : null;
   if (only && !mine) return { rail: [], looks: [] };
   const wanted = mine ? onSale.filter((style) => style.code === only || mine.pairsWith.includes(style.code) || (mine.design && style.design === mine.design)) : onSale;

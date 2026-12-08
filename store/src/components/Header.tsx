@@ -8,12 +8,19 @@ import { useBag } from "@/lib/bag";
 const NAV = [
   { href: "/shop?sort=new", label: "New in" },
   { href: "/shop", label: "Shop all" },
+  { href: "/shop?category=co-ords", label: "Co-ords" },
   { href: "/shop?category=dresses", label: "Dresses" },
   { href: "/fitting-room", label: "Fitting room" },
   { href: "/shop?sale=1", label: "Sale" },
 ];
 
-export function Header({ brand, tagline }: { brand: string; tagline: string }) {
+/** sale: something is marked down (the Sale link shows only then); categories: those on sale now. */
+export function Header({ brand, tagline, sale = false, categories = [] }: { brand: string; tagline: string; sale?: boolean; categories?: string[] }) {
+  const nav = NAV.filter((item) => {
+    if (item.label === "Sale") return sale;
+    const category = item.href.match(/category=([^&]+)/)?.[1];
+    return !category || !categories.length || categories.includes(decodeURIComponent(category));
+  });
   const { count, ready } = useBag();
   const [menu, setMenu] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -36,7 +43,7 @@ export function Header({ brand, tagline }: { brand: string; tagline: string }) {
             </svg>
           </button>
           <nav className="nav" aria-label="Main">
-            {NAV.map((item) => (
+            {nav.map((item) => (
               <Link key={item.href} href={item.href}>
                 {item.label}
               </Link>
@@ -97,7 +104,7 @@ export function Header({ brand, tagline }: { brand: string; tagline: string }) {
       )}
       {menu && (
         <nav className="wrap mobile-nav" aria-label="Main">
-          {NAV.map((item) => (
+          {nav.map((item) => (
             <Link key={item.href} href={item.href}>
               {item.label}
             </Link>

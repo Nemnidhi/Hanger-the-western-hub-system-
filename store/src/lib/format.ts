@@ -38,8 +38,12 @@ export const OCCASION_WORDS: Record<string, { title: string; line: string }> = {
   casual: { title: "Every day", line: "Denim, tees and the jacket you live in" },
   college: { title: "College", line: "Easy layers for long days" },
   wedding: { title: "Wedding guest", line: "Dressy without the fuss" },
+  "day out": { title: "Day out", line: "Easy pieces for errands, lunch and everything after" },
+  travel: { title: "Travel", line: "Light layers that pack small and land well" },
+  evening: { title: "Evening", line: "From the last meeting to the first drink" },
+  holiday: { title: "Holiday", line: "Packs flat, photographs well" },
 };
-export const occasionWords = (key: string) => OCCASION_WORDS[key] || { title: titleCase(key), line: "Pieces picked for it" };
+export const occasionWords = (key: string) => OCCASION_WORDS[key.toLowerCase().replace(/[-_]+/g, " ").trim()] || { title: titleCase(key), line: "Pieces picked for it" };
 
 /** One-size pieces: FREE, FREESIZE, FS, ONESIZE or OS, shown as "Free size". */
 export const isFreeSize = (size: string) => /^(FREE(SIZE)?|FS|ONESIZE|OS)$/i.test(size.trim());

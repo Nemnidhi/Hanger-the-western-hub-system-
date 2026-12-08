@@ -6,7 +6,7 @@ import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { AddedToast } from "@/components/AddedToast";
 import { AttributionKeeper } from "@/components/Attribution";
-import { getInfo, siteUrl } from "@/lib/server";
+import { getCatalog, getInfo, siteUrl } from "@/lib/server";
 import { brandOf, brandColours } from "@/lib/brand";
 
 const serif = Fraunces({ subsets: ["latin"], variable: "--font-serif", style: ["normal", "italic"], display: "swap" });
@@ -22,6 +22,7 @@ export async function generateMetadata(): Promise<Metadata> {
     title: { default: `${brand} · ${[line, city].filter(Boolean).join(", ")}`, template: `%s · ${brand}` },
     description: about || `${brand}: ${line.toLowerCase()}${city ? ` from ${city}` : ""}. Free delivery across India, cash on delivery, free size exchange.`,
     openGraph: { siteName: brand, type: "website", locale: "en_IN" },
+    twitter: { card: "summary_large_image" },
     alternates: { canonical: "/" },
   };
 }
@@ -29,8 +30,9 @@ export async function generateMetadata(): Promise<Metadata> {
 export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: "#fbf7f2" };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const info = await getInfo();
+  const [info, catalog] = await Promise.all([getInfo(), getCatalog()]);
   const brand = brandOf(info);
+  const facets = catalog?.facets;
   return (
     <html lang="en-IN" className={`${serif.variable} ${sans.variable} ${grotesk.variable}`} style={brandColours(brand.colour)}>
       <body>
@@ -48,9 +50,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               ))}
             </div>
           </div>
-          <Header brand={brand.name} tagline={[brand.line, brand.city].filter(Boolean).join(" · ")} />
+          <Header brand={brand.name} tagline={[brand.line, brand.city].filter(Boolean).join(" · ")} sale={Boolean(facets?.sale)} categories={facets?.categories || []} />
           <main>{children}</main>
-          <Footer info={info} />
+          <Footer info={info} sale={Boolean(facets?.sale)} />
           <AddedToast />
         </BagProvider>
       </body>

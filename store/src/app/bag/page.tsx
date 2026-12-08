@@ -5,7 +5,8 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useBag } from "@/lib/bag";
 import { errorText, shop } from "@/lib/client";
 import { backdrop, rupees, sizeWithWord, photo } from "@/lib/format";
-import type { Account, Quote } from "@/lib/types";
+import type { Account, Quote, Style } from "@/lib/types";
+import { ProductCard } from "@/components/ProductCard";
 
 export default function BagPage() {
   const { lines, ready, setQty, remove } = useBag();
@@ -13,6 +14,14 @@ export default function BagPage() {
   const [error, setError] = useState("");
   const [account, setAccount] = useState<Account | null>(null);
   const told = useRef(false);
+  // An empty bag shows what is new on the rail rather than a dead end.
+  const [newIn, setNewIn] = useState<Style[]>([]);
+  useEffect(() => {
+    if (!ready || lines.length || newIn.length) return;
+    shop<{ styles: Style[] }>("/catalog?sort=new")
+      .then((result) => setNewIn(result.styles.filter((style) => style.inStock).slice(0, 4)))
+      .catch(() => undefined);
+  }, [ready, lines.length, newIn.length]);
   const key = lines.map((line) => `${line.skuCode}x${line.qty}`).join(",");
 
   useEffect(() => {
@@ -41,15 +50,34 @@ export default function BagPage() {
   if (!ready) return <div className="wrap empty">Loading your bag…</div>;
   if (!lines.length)
     return (
-      <div className="wrap empty">
-        <h1 className="serif" style={{ fontSize: 44 }}>
-          Your bag is <em>empty</em>
-        </h1>
-        <p>Find something for wherever you are going next.</p>
-        <Link className="btn dark" href="/shop?sort=new">
-          Shop new in
-        </Link>
-      </div>
+      <>
+        <div className="wrap empty">
+          <h1 className="serif" style={{ fontSize: 44 }}>
+            Your bag is <em>empty</em>
+          </h1>
+          <p>Find something for wherever you are going next.</p>
+          <Link className="btn dark" href="/shop?sort=new">
+            Shop new in
+          </Link>
+        </div>
+        {newIn.length > 0 && (
+          <section className="wrap" style={{ paddingBottom: 60 }}>
+            <div className="sec-head">
+              <div>
+                <div className="eyebrow">This week</div>
+                <h2>
+                  New on <em>the rail</em>
+                </h2>
+              </div>
+            </div>
+            <div className="grid">
+              {newIn.map((style) => (
+                <ProductCard key={style.code} style={style} />
+              ))}
+            </div>
+          </section>
+        )}
+      </>
     );
 
   return (

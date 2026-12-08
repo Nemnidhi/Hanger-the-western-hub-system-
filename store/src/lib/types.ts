@@ -4,6 +4,8 @@ export interface Size {
   pricePaise: number;
   inStock: boolean;
   few: boolean;
+  /** Exactly one left (from the platform since 8 Dec; older caches leave it out). */
+  last?: boolean;
 }
 
 export interface Style {
@@ -71,6 +73,10 @@ export interface ShopInfo {
   grievanceName?: string;
   holdMinutes?: number;
   codConfirmHours?: number;
+  /** "Mon to Sat, 11 am to 9 pm" - shown with the store address ("" = not set yet). */
+  storeHours?: string;
+  /** Style codes the home page leads with, in order (the owner picks them in Settings > Website). */
+  heroFirst?: string[];
   sizeCharts: SizeChart[];
   loyalty: { enabled: boolean; pointValuePaise: number; tiers: { name: string; minSpendPaise: number; multiplier: number; perk?: string }[] };
 }
@@ -124,6 +130,13 @@ export interface CustomerOrder {
   holdUntil: string | null;
   shipTo: { name: string; address: string; pincode: string };
   shipment: { courier: string; awb: string; trackingUrl: string };
+}
+
+export interface InstagramTile {
+  image: string;
+  permalink: string;
+  slug: string;
+  name: string;
 }
 
 export type LookPart = "dress" | "top" | "bottom" | "layer";
