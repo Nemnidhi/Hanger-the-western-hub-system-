@@ -453,3 +453,39 @@ test("the rail never hangs a model photo: a piece with only model photos stays o
   const second = await client("/api/studio/jobs", { method: "POST", body: { images: [photo], plain: false, extras: { model: true, modelCount: 1, modelEngine: "gemini", piece: true }, draft: { sizes: ["FREE"] } } });
   assert.deepEqual(second.data.job.outputs.map((output) => output.key), ["model", "product-piece"]);
 });
+
+test("a write-up only, from photos added to a style outside the studio: no photos made, the words applied, the photos left as they are", async () => {
+  const photo = await upload(baseUrl, api);
+  const { style } = await withTransaction((session) => createStyle({ tenantId: config.TENANT_ID, data: { code: "DRS-070", name: "DRS-070", category: "dresses", pricePaise: 249900, images: [photo, "http://localhost:4200/media/side.jpg"] }, sizes: ["FREE"], session }));
+  const started = await api("/api/studio/jobs", { method: "POST", body: { images: [photo], notes: "Pure cotton", styleId: String(style._id), plain: false, extras: { model: false, modelCount: 0, ghost: false, separates: false, detail: false, piece: false } } });
+  assert.equal(started.status, 201, JSON.stringify(started.data));
+  assert.deepEqual(started.data.job.outputs, [], "no photos planned");
+  await drain(app.handlers, { now });
+  assert.ok(!behaviour.calls.some((call) => call.kind), "no photo service called");
+  const copyCall = behaviour.calls.find((call) => call.copy);
+  assert.equal(copyCall.copy, 1, "the style's own photo is read");
+  assert.match(copyCall.context.notes, /Pure cotton/);
+  assert.equal(copyCall.context.price, "Rs 2,499");
+
+  const job = (await api(`/api/studio/jobs/${started.data.job._id}`)).data.job;
+  assert.equal(job.status, "ready");
+  assert.equal(job.copy.name, "Satin slip dress");
+  const applied = await api(`/api/studio/jobs/${job._id}/apply`, { method: "POST", body: { styleId: String(style._id), images: [], name: job.copy.name, description: job.copy.websiteDescription, highlights: job.copy.highlights, attributes: { colour: "wine", occasion: ["date"] } } });
+  assert.equal(applied.status, 200, JSON.stringify(applied.data));
+  const fresh = await Style.findById(style._id);
+  assert.deepEqual(fresh.images, [photo, "http://localhost:4200/media/side.jpg"], "photos unchanged");
+  assert.equal(fresh.name, "Satin slip dress");
+  assert.equal(fresh.description, "A wine slip dress cut on the bias.");
+  assert.deepEqual([...fresh.highlights], ["Bias cut", "Cowl neck"]);
+  assert.equal(fresh.attributes.colour, "wine");
+
+  // On the website it still hangs on the rail like any piece with its own photos (not dropped for want of a studio photo).
+  const { showcase } = await import("../src/commerce/showcase.js");
+  const { receiveStock } = await import("../src/commerce/stock.js");
+  const store = await Location.create({ tenantId: config.TENANT_ID, code: "HST1", name: "MG Road Store", kind: "store", address: "Indore", pincode: "452001", invoicePrefix: "HST1" });
+  const [sku] = await Sku.find({ styleId: style._id });
+  await withTransaction((session) => receiveStock({ tenantId: config.TENANT_ID, locationId: store._id, items: [{ sku, qty: 1 }], by: "test", session }));
+  assert.equal((await api(`/api/styles/${style._id}`, { method: "PATCH", body: { status: "live" } })).status, 200);
+  const shown = await showcase({ tenantId: config.TENANT_ID, config });
+  assert.deepEqual(shown.rail.map((piece) => piece.code), ["DRS-070"]);
+});

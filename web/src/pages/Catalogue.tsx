@@ -137,6 +137,7 @@ export function Catalogue({ me }: { me: Me }) {
           suppliers={suppliers.data?.suppliers || []}
           locations={locs}
           canStock={can(me, "stock:write")}
+          canWriteUp={can(me, "catalog:write") && can(me, "studio:use")}
           onClose={() => setEditing(null)}
           onSaved={(added) => {
             setEditing(null);
@@ -151,8 +152,12 @@ export function Catalogue({ me }: { me: Me }) {
 
 type Added = { title: string; lines: TagLine[] };
 
-function StyleDialog({ style, suppliers, locations, canStock, onClose, onSaved }: { style: Style | null; suppliers: Supplier[]; locations: Location[]; canStock: boolean; onClose: () => void; onSaved: (added: Added | null) => void }) {
+// The shop's own uploads (…/media/<file>): the only photos the AI write-up reads.
+const ownPhoto = (url: string) => /\/media\/[A-Za-z0-9_-]+\.(jpe?g|png|webp)$/i.test(url.split("?")[0]);
+
+function StyleDialog({ style, suppliers, locations, canStock, canWriteUp = false, onClose, onSaved }: { style: Style | null; suppliers: Supplier[]; locations: Location[]; canStock: boolean; canWriteUp?: boolean; onClose: () => void; onSaved: (added: Added | null) => void }) {
   const { busy, error, run } = useRun();
+  const [writeUpNotes, setWriteUpNotes] = useState("");
   // Pieces to add, per size, into one location (the store by default); received when the style is saved.
   const [qty, setQty] = useState<Record<string, number>>({});
   const [place, setPlace] = useState("");
@@ -409,6 +414,7 @@ function StyleDialog({ style, suppliers, locations, canStock, onClose, onSaved }
             <label htmlFor="description">Description</label>
             <textarea id="description" className="input" rows={3} value={form.description} onChange={set("description")} />
           </div>
+          {canWriteUp && <WriteUpPanel style={style} images={form.images} notes={writeUpNotes} setNotes={setWriteUpNotes} />}
           <div className="field span-3">
             <label htmlFor="sizes">{style ? "Add sizes" : "Sizes"}</label>
             <input id="sizes" className="input" value={form.sizes} onChange={set("sizes")} placeholder={style ? "e.g. XXL" : "XS S M L XL"} />
@@ -543,6 +549,44 @@ function StyleDialog({ style, suppliers, locations, canStock, onClose, onSaved }
       </form>
       {style && <InstagramPanel style={style} />}
     </Dialog>
+  );
+}
+
+/**
+ * The studio's AI write-up for photos added here (not made in the studio): name, description, selling
+ * points, colour, fabric look, fit, occasion, alt text and the Instagram caption, from the style's own
+ * photos. It opens in the Photo studio, where staff check it and apply it to this style; nothing on the
+ * style changes until then.
+ */
+function WriteUpPanel({ style, images, notes, setNotes }: { style: Style | null; images: string[]; notes: string; setNotes: (value: string) => void }) {
+  const { busy, error, run } = useRun();
+  const own = images.filter(ownPhoto);
+  const unsaved = Boolean(style) && images.join("|") !== style!.images.join("|");
+  const reason = !style ? "Save the style first, then write it up from its photos." : !own.length ? "Add a photo first (uploaded here: links to other sites cannot be read)." : unsaved ? "Save the photo changes first." : "";
+  const start = () =>
+    run(async () => {
+      if (!style || reason) return;
+      const { job } = await api<{ job: { _id: string } }>("/api/studio/jobs", {
+        method: "POST",
+        body: { images: own.slice(0, 4), notes: notes.trim(), styleId: style._id, plain: false, extras: { model: false, modelCount: 0, ghost: false, separates: false, detail: false, piece: false } },
+      });
+      window.location.hash = `#studio/${job._id}`;
+    });
+  return (
+    <div className="field span-3 writeup-panel">
+      <label htmlFor="writeup-notes">AI write-up from these photos</label>
+      <span className="muted small-text">
+        The same write-up the Photo studio makes: name, description, selling points, colour, fit, occasion and the Instagram caption. It opens in the Photo studio for you to check and apply; nothing here changes until you do.
+      </span>
+      <input id="writeup-notes" className="input" value={notes} onChange={(event) => setNotes(event.target.value)} maxLength={600} placeholder="Anything the photos don't show (optional), e.g. pure cotton, lined, stretchy waist" disabled={Boolean(reason)} />
+      <div>
+        <button type="button" className="btn" onClick={start} disabled={busy || Boolean(reason)} title={reason}>
+          {busy ? "Starting…" : `✦ Write it up with AI${own.length > 1 ? ` (${Math.min(own.length, 4)} photos)` : ""}`}
+        </button>
+        {reason && <span className="muted small-text"> {reason}</span>}
+      </div>
+      {error && <Notice>{error}</Notice>}
+    </div>
   );
 }
 

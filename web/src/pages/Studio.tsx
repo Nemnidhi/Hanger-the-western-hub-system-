@@ -825,6 +825,11 @@ function JobView({ job, styles, canWrite, canEditStyles, onChanged, usdInr }: { 
         </Notice>
       )}
       {job.draft?.state === "failed" && <Notice>The draft piece was not made: {job.draft.error} Try again, or make it from the photos below.</Notice>}
+      {job.outputs.length === 0 && linked && (
+        <Notice tone="">
+          Write-up only, from {linked.code}&apos;s own photos. Applying it keeps the style&apos;s photos as they are (tick one only to make it the main photo).
+        </Notice>
+      )}
       {job.preorder && (
         <Notice tone="warn">
           Pre-order from a supplier&apos;s photo: the style it makes shows &quot;Coming soon &ndash; DM to reserve&quot; on the website and cannot be bought until its stock is received. Check the AI photos match what the supplier will send.

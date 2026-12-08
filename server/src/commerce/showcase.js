@@ -147,7 +147,9 @@ async function studioPhotos({ tenantId, config, styles }) {
   const found = new Map();
   for (const job of jobs) {
     const code = codeOf.get(String(job.appliedTo));
-    if (!code) continue;
+    // A write-up only (photos made outside the studio) says nothing about the photos: the piece shows
+    // as any piece with its own photos does, never dropped from the rail for want of a studio photo.
+    if (!code || !(job.outputs || []).length) continue;
     const entry = found.get(code) || { hang: "", hangBack: "", flat: "", models: [] };
     if (cutouts && !entry.hang) {
       entry.hang = await railImage(config, job._id, 0);
