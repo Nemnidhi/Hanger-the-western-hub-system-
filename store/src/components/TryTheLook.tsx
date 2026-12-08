@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import { hangPhoto, type Look, type RailPiece } from "@/lib/showcase";
+import { hangPhoto, seeThrough, type Look, type RailPiece } from "@/lib/showcase";
 import { useBag } from "@/lib/bag";
 import { photo as sizedPhoto, rupees, sizeShort, sizeWithWord } from "@/lib/format";
 import "./showcase.css";
@@ -356,7 +356,7 @@ export function TryTheLook({ looks, city }: { looks: Look[]; city?: string }) {
                     <sup>{index + 1}</sup>
                     {piece.isNew && <em>New</em>}
                     {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img className={piece.hang ? "" : "blend"} src={sizedPhoto(hangPhoto(piece), 320)} alt="" />
+                    <img className={seeThrough(piece) ? "" : "blend"} src={sizedPhoto(hangPhoto(piece), 320)} alt="" />
                   </button>
                   <div className="tl-piece-text">
                     <span className="tl-code">{piece.code}</span>
@@ -463,7 +463,7 @@ export function TryTheLook({ looks, city }: { looks: Look[]; city?: string }) {
                 <button
                   key={piece.code}
                   type="button"
-                  className={`tl-arc-piece${o === 0 ? " on" : ""}${piece.hang ? "" : " blend"}`}
+                  className={`tl-arc-piece${o === 0 ? " on" : ""}${seeThrough(piece) ? "" : " blend"}`}
                   style={{ "--x": `${Math.sin((angle * Math.PI) / 180) * 120}%`, "--y": `${(1 - Math.cos((angle * Math.PI) / 180)) * -160}%`, "--s": 1 - Math.min(Math.abs(o), 2) * 0.36, "--b": `${Math.abs(o) * 1.6}px`, zIndex: 10 - Math.abs(o) } as CSSProperties}
                   onClick={() => setDetail(index)}
                   aria-label={piece.name}

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import { hangPhoto, type RailPiece } from "@/lib/showcase";
+import { hangPhoto, seeThrough, type RailPiece } from "@/lib/showcase";
 import { useBag } from "@/lib/bag";
 import { rupees, sizeWithWord, sizeShort, photo } from "@/lib/format";
 import { colourPaint, inkOn } from "@/lib/colours";
@@ -223,7 +223,7 @@ export function HangerRail({ pieces, promises, brand }: { pieces: RailPiece[]; p
               <button
                 key={row.code}
                 type="button"
-                className={`hr-piece${row.hang ? "" : " blend"}${focus === index ? " picked" : ""}${hover === index ? " near" : ""}`}
+                className={`hr-piece${seeThrough(row) ? "" : " blend"}${focus === index ? " picked" : ""}${hover === index ? " near" : ""}`}
                 style={{ left: left0 + index * step + shift(index), zIndex: hover === index ? 60 : 20 + (index % 3) }}
                 onPointerEnter={() => focus === null && setHover(index)}
                 onFocus={() => focus === null && setHover(index)}
@@ -265,7 +265,7 @@ export function HangerRail({ pieces, promises, brand }: { pieces: RailPiece[]; p
             </button>
 
             <div className="hr-hang">
-              <div className={`hr-figure${piece.hang ? "" : " blend"}${swapped ? " swap" : ""}`} key={`${piece.code}-${side}`} style={{ "--from": `${turn * 80}px` } as CSSProperties}>
+              <div className={`hr-figure${seeThrough(piece) ? "" : " blend"}${swapped ? " swap" : ""}`} key={`${piece.code}-${side}`} style={{ "--from": `${turn * 80}px` } as CSSProperties}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img ref={focusPhoto} src={photo(hangPhoto(piece, side), 960)} alt={piece.imageAlt || piece.name} draggable={false} />
               </div>

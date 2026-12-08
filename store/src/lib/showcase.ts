@@ -8,8 +8,10 @@ export type RailPiece = Style & {
   hang: string;
   /** The same from the back, when the studio had a back photo. */
   hangBack: string;
-  /** Without a cut-out: a flat photo of the piece on white (shown blended into the rail); "" when none. */
+  /** Without a cut-out: a flat photo of the piece on white; "" when none. */
   flat?: string;
+  /** A see-through copy of the photo it hangs as (its white backdrop cleared), shown as is, never blended. */
+  clear?: string;
   /** The same design in every colour on sale, this one included ([] = one colour only). */
   colours?: RailPiece[];
 };
@@ -22,6 +24,8 @@ export interface Look {
   figure: string;
   photos: string[];
   pieces: RailPiece[];
+  /** On a piece's own page: the same design's other colours with their model photos. */
+  colours?: { code: string; name: string; slug: string; colour: string; pricePaise: number; photos: string[] }[];
 }
 
 const API = (process.env.HANGER_API_URL || "http://localhost:4200").replace(/\/$/, "");
@@ -46,7 +50,13 @@ export async function getShowcase(piece = ""): Promise<{ rail: RailPiece[]; look
 }
 
 /** The photo a piece hangs as: its studio cut-out, else its first photo. */
-export const hangPhoto = (piece: RailPiece, side: "front" | "back" = "front") => (side === "back" && piece.hangBack) || piece.hang || piece.flat || piece.images?.[0] || "";
+export const hangPhoto = (piece: RailPiece, side: "front" | "back" = "front") => (side === "back" && piece.hangBack) || piece.hang || piece.clear || piece.flat || piece.images?.[0] || "";
+
+/**
+ * Whether the photo it hangs as is see-through (a cut-out, or the white cleared). Only a photo still on
+ * white is blended into the wall ("darken"), which greys out a piece lighter than the wall.
+ */
+export const seeThrough = (piece: RailPiece) => Boolean(piece.hang || piece.clear);
 
 /** One model in the turning ring: a photo, what it is and where a tap goes. */
 export interface RingFigure {
@@ -86,8 +96,25 @@ export function ringOfLooks(looks: Look[]): RingFigure[] {
   );
 }
 
-/** One piece's ring: its model photos, round and round. */
+/**
+ * One piece's ring: its model photos, and the same design's other colours in between (each one a tap
+ * away from its own page), round and round.
+ */
 export function ringOfPiece(look: Look): RingFigure[] {
-  const figureOf = (photo: string): RingFigure => ({ key: photo, src: photo, title: look.title, href: `/p/${look.pieces[0]?.slug || look.key.toLowerCase()}`, pricePaise: look.pieces[0]?.pricePaise });
-  return fillRing(look.photos.map(figureOf), (index) => figureOf(look.photos[index]));
+  const own = { title: look.title, href: `/p/${look.pieces[0]?.slug || look.key.toLowerCase()}`, pricePaise: look.pieces[0]?.pricePaise, photos: look.photos };
+  const others = (look.colours || []).filter((row) => row.photos.length).map((row) => ({ title: `${row.name}${row.colour ? ` · ${row.colour}` : ""}`, href: `/p/${row.slug}`, pricePaise: row.pricePaise, photos: row.photos }));
+  const groups = [own, ...others];
+  // Turn by turn: this colour's first photo, each other colour's first, then the second photos, and so on.
+  const figures: RingFigure[] = [];
+  const longest = Math.max(...groups.map((group) => group.photos.length));
+  for (let round = 0; round < longest; round++) {
+    for (const group of groups) {
+      const photo = group.photos[round];
+      if (photo) figures.push({ key: photo, src: photo, title: group.title, href: group.href, pricePaise: group.pricePaise });
+    }
+  }
+  return fillRing(figures, (index) => figures[index]);
 }
+
+/** How many model photos a piece's ring has, its other colours included. */
+export const ringCount = (look: Look) => look.photos.length + (look.colours || []).reduce((sum, row) => sum + row.photos.length, 0);

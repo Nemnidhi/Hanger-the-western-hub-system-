@@ -7,7 +7,7 @@ import { Gallery } from "@/components/Gallery";
 import { BuyBox } from "@/components/BuyBox";
 import { rupees, titleCase } from "@/lib/format";
 import { brandOf } from "@/lib/brand";
-import { getShowcase, ringOfPiece } from "@/lib/showcase";
+import { getShowcase, ringCount, ringOfPiece } from "@/lib/showcase";
 import { ModelRing } from "@/components/ModelRing";
 
 export const revalidate = 60;
@@ -35,7 +35,7 @@ export default async function ProductPage({ params, searchParams }: Props) {
   const { style, pairs, sizeChart } = data;
   const brand = brandOf(info).name;
   // The piece's model photos staff chose, standing in a ring that turns.
-  const look = (await getShowcase(style.code)).looks.find((row) => row.key === style.code && row.photos.length > 1);
+  const look = (await getShowcase(style.code)).looks.find((row) => row.key === style.code && ringCount(row) > 1);
 
   // Google's product data: one offer per size, in stock or not.
   const jsonLd = {

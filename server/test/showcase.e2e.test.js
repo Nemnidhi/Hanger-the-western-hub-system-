@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import path from "node:path";
-import { mkdir, rm } from "node:fs/promises";
+import { access, mkdir, rm } from "node:fs/promises";
 import sharp from "sharp";
 import mongoose from "mongoose";
 import { createApp } from "../src/app.js";
@@ -12,7 +12,7 @@ import { receiveStock } from "../src/commerce/stock.js";
 import { Location, Settings, StudioJob } from "../src/models/index.js";
 import { apiClient, clearCollections, connectTestDb, listen, testConfig } from "./helpers.js";
 import { mediaBase } from "../src/studio/studio.js";
-import { showcase } from "../src/commerce/showcase.js";
+import { clearImage, showcase } from "../src/commerce/showcase.js";
 
 // The website home page's showcase: the rail of pieces (studio cut-outs with the hanger first) and
 // "Try the Look" (model photos staff chose, with the piece and what it pairs with).
@@ -102,5 +102,97 @@ test("the rail and the looks: cut-outs first, only model photos staff chose, pai
   } finally {
     await rm(cut, { force: true });
     await rm(rail, { force: true });
+  }
+});
+
+test("a piece's own page: its ring turns through the model photos of its other colours in stock", async () => {
+  const tenantId = config.TENANT_ID;
+  const media = (name) => `${mediaBase(config)}/media/${name}`;
+  await Settings.create({ tenantId, brandName: "The Hanger", onlineLocationCode: "ONL" });
+  const [online] = await Location.create([{ tenantId, code: "ONL", name: "Online", kind: "warehouse", address: "Indore", pincode: "452001", invoicePrefix: "IN1" }]);
+  const made = {};
+  await withTransaction(async (session) => {
+    for (const [code, colour, stock] of [["PLO-PNK", "pink", 1], ["PLO-CRM", "cream", 1], ["PLO-BLK", "black", 0], ["PLO-NAV", "navy", 1]]) {
+      const result = await createStyle({ tenantId, data: { code, name: "Knit polo set", attributes: { colour }, category: "co-ords", pricePaise: 270000, images: [media(`${code}-model-1.jpg`), media(`${code}-model-2.jpg`)] }, sizes: ["FREE"], session });
+      Object.assign(result.style, { status: "live", liveAt: new Date(), design: "PLO" });
+      await result.style.save({ session });
+      made[code] = result;
+      if (stock) await receiveStock({ tenantId, locationId: online._id, items: [{ sku: result.skus[0], qty: stock }], by: "test", session });
+    }
+  });
+  for (const code of Object.keys(made)) {
+    // The navy one has no model photo staff chose: nothing of it to turn to.
+    const models = code === "PLO-NAV" ? [] : [1, 2].map((n) => ({ kind: "model", key: `model-${n}`, status: "done", url: media(`${code}-model-${n}.jpg`), generated: true }));
+    await StudioJob.create({ tenantId, sources: [media(`${code}-front.jpg`)], outputs: [{ kind: "white", key: "white", status: "done", url: media(`${code}-white.jpg`) }, ...models], copyStatus: "done", appliedTo: made[code].style._id, appliedAt: new Date() });
+  }
+  const { looks } = await showcase({ tenantId, config, only: "PLO-PNK" });
+  assert.equal(looks.length, 1);
+  assert.deepEqual(looks[0].photos, [media("PLO-PNK-model-1.jpg"), media("PLO-PNK-model-2.jpg")]);
+  assert.deepEqual(
+    looks[0].colours.map((row) => [row.code, row.colour, row.photos.length]),
+    [["PLO-CRM", "cream", 2]],
+    "the cream one, not the sold-out black nor the navy with no model photo",
+  );
+  assert.equal(looks[0].colours[0].slug, "plo-crm", "a tap away from its own page");
+  const home = await showcase({ tenantId, config });
+  assert.ok(home.looks.every((look) => !("colours" in look)), "only on the piece's own page");
+});
+
+test("see-through copies: the white backdrop and its shadow go, a cream piece stays whole, a busy photo is left as it is", async () => {
+  const dir = path.resolve(config.UPLOAD_DIR);
+  await mkdir(dir, { recursive: true });
+  const width = 600;
+  const height = 800;
+  // A cream piece (with a knit's small bumps) on studio white, with a soft grey shadow under it.
+  const pixels = Buffer.alloc(width * height * 3, 255);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 3;
+      if (x >= 150 && x < 450 && y >= 100 && y < 650) {
+        // Its sides fade softly into the white over a few pixels, as a lit edge does in a photo: small
+        // steps a looser rule walked along, into the piece.
+        const fade = Math.min(1, (Math.min(x - 150, 449 - x) + 1) / 6);
+        const bump = ((x * 7 + y * 13) % 5) * 2 * fade;
+        pixels[i] = Math.round(255 - (14 + bump) * fade);
+        pixels[i + 1] = Math.round(255 - (22 + bump) * fade);
+        pixels[i + 2] = Math.round(255 - (37 + bump) * fade);
+      } else {
+        const d = Math.hypot((x - 300) / 170, (y - 680) / 22);
+        if (d < 1) pixels[i] = pixels[i + 1] = pixels[i + 2] = Math.round(205 + 50 * d * d);
+      }
+    }
+  }
+  const photo = path.join(dir, "test-cream-piece.jpg");
+  const busy = path.join(dir, "test-busy-room.jpg");
+  await sharp(pixels, { raw: { width, height, channels: 3 } }).jpeg({ quality: 92 }).toFile(photo);
+  const room = Buffer.alloc(width * height * 3);
+  for (let i = 0; i < room.length; i++) room[i] = (i * 37) % 200;
+  await sharp(room, { raw: { width, height, channels: 3 } }).jpeg().toFile(busy);
+  const made = [path.join(dir, "clear-v2-test-cream-piece.png"), path.join(dir, "clear-v2-test-busy-room.png.none")];
+  try {
+    const media = (name) => `${mediaBase(config)}/media/${name}`;
+    assert.equal(await clearImage(config, media("test-cream-piece.jpg"), { wait: false }), "", "a request only starts the work");
+    const url = await clearImage(config, media("test-cream-piece.jpg"));
+    assert.equal(url, media("clear-v2-test-cream-piece.png"));
+    const { data, info } = await sharp(made[0]).raw().toBuffer({ resolveWithObject: true });
+    // Trimmed to what is left: the piece alone, the shadow gone.
+    assert.ok(Math.abs(info.width - 300) <= 4 && Math.abs(info.height - 550) <= 4, `trimmed to the piece, got ${info.width}x${info.height}`);
+    let solid = 0;
+    let total = 0;
+    for (let y = 4; y < info.height - 4; y++) {
+      for (let x = 8; x < info.width - 8; x++) {
+        total++;
+        if (data[(y * info.width + x) * 4 + 3] === 255) solid++;
+      }
+    }
+    assert.equal(solid, total, "every pixel of the cream piece kept, none cleared through it");
+    const middle = (Math.floor(info.height / 2) * info.width + Math.floor(info.width / 2)) * 4;
+    assert.ok(Math.abs(data[middle] - 237) <= 6 && Math.abs(data[middle + 2] - 214) <= 6, "its colour as it was");
+    assert.equal(await clearImage(config, media("test-cream-piece.jpg"), { wait: false }), url, "made once, then served");
+
+    assert.equal(await clearImage(config, media("test-busy-room.jpg")), "", "no plain backdrop: the website keeps the blend");
+    await access(made[1]);
+  } finally {
+    for (const file of [photo, busy, ...made]) await rm(file, { force: true });
   }
 });
