@@ -70,6 +70,8 @@ export function HangerRail({
   const [added, setAdded] = useState("");
   // Phones: a "swipe" cue at the rail's right edge until the shopper first moves the rail.
   const [swiped, setSwiped] = useState(false);
+  // A swipe across the piece that is off the rail: where it started.
+  const swipe = useRef<{ x: number; y: number; id: number } | null>(null);
   const opened = useRef(false);
   const { add } = useBag();
 
@@ -224,6 +226,10 @@ export function HangerRail({
     setColourOf({ ...colourOf, [base.code]: code });
   };
   const inStock = piece ? piece.sizes.filter((size) => size.inStock) : [];
+  // On a phone the colours hang as tags too when they fit; with too many, they are round swatches
+  // under the name instead.
+  // (on a phone they step down the left of the piece, one under another, the sizes and price on the right)
+  const colourTags = colours.length > 1 && (!phone || (colours.length <= 5 && inStock.length * 43 + 92 <= width - 110));
   const chosen = piece ? sizes[piece.code] || (inStock.length === 1 ? inStock[0].code : "") : "";
   const chosenSize = piece?.sizes.find((size) => size.code === chosen);
   const buy = () => {
@@ -325,7 +331,22 @@ export function HangerRail({
         )}
 
         {piece && (
-          <div className="hr-focus" role="dialog" aria-label={piece.name}>
+          <div
+            className={`hr-focus${colourTags ? " tagged" : ""}`}
+            role="dialog"
+            aria-label={piece.name}
+            onPointerDown={(event) => (swipe.current = { x: event.clientX, y: event.clientY, id: event.pointerId })}
+            onPointerCancel={() => (swipe.current = null)}
+            onPointerUp={(event) => {
+              const start = swipe.current;
+              swipe.current = null;
+              if (!start || start.id !== event.pointerId) return;
+              const dx = event.clientX - start.x;
+              const dy = event.clientY - start.y;
+              // Across, not down the page: a swipe left is the next piece, as a page turns.
+              if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.4) go(dx < 0 ? 1 : -1);
+            }}
+          >
             <button type="button" className="hr-close" onClick={close}>
               Close <span aria-hidden="true">✕</span>
             </button>
@@ -342,12 +363,12 @@ export function HangerRail({
                 <img ref={focusPhoto} src={photo(hangPhoto(piece, side), 960)} alt={piece.imageAlt || piece.name} draggable={false} />
               </div>
 
-              {colours.length > 1 && (
+              {colourTags && (
                 <div className="hr-tags colours" key={`colours-${base?.code}`} role="group" aria-label="Colours">
                   {colours.map((row, index) => {
                     const paint = colourPaint(row.colour);
                     return (
-                      <div key={row.code} className="hr-tag colour" style={{ "--len": `${84 + ((index * 53) % 70)}px`, "--d": `${0.35 + index * 0.08}s` } as CSSProperties}>
+                      <div key={row.code} className="hr-tag colour" style={{ "--len": `${phone ? (index ? 7 : 30) : 84 + ((index * 53) % 70)}px`, "--d": `${0.35 + index * 0.08}s`, "--i": index } as CSSProperties}>
                         <i className="hr-thread" />
                         <button
                           type="button"
@@ -378,7 +399,7 @@ export function HangerRail({
                   </div>
                 </div>
                 {inStock.map((size, index) => (
-                  <div key={size.code} className="hr-tag size" style={{ "--len": `${70 + ((index * 47) % 80)}px`, "--d": `${0.3 + index * 0.08}s` } as CSSProperties}>
+                  <div key={size.code} className="hr-tag size" style={{ "--len": `${colourTags && phone ? 18 + ((index * 19) % 26) : 70 + ((index * 47) % 80)}px`, "--d": `${0.3 + index * 0.08}s` } as CSSProperties}>
                     <i className="hr-thread" />
                     <button type="button" className={`hr-card${chosen === size.code ? " on" : ""}`} aria-pressed={chosen === size.code} aria-label={`${sizeWithWord(size.size)}${size.few ? ", few left" : ""}`} onClick={() => setSizes({ ...sizes, [piece.code]: size.code })}>
                       {sizeShort(size.size)}
@@ -391,7 +412,7 @@ export function HangerRail({
 
             <div className="hr-info">
               <h3>{piece.name}</h3>
-              {colours.length > 1 && (
+              {colours.length > 1 && !colourTags && (
                 <div className="hr-swatches" role="group" aria-label="Colours">
                   {colours.map((row) => {
                     const paint = colourPaint(row.colour);
