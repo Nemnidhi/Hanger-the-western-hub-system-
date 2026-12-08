@@ -287,9 +287,14 @@ test("Instagram: tagged reel, comment guard rails, cards with Buy now and Order 
 
   // A "pp" comment on the tagged reel: a private reply with the piece, and a short public one.
   await instagramIn(comment("c-10", "pp", { id: "igsid-901", username: "riya.k" }));
+  // The private reply is the piece as a card with tappable Buy now / Order on WhatsApp buttons.
   const privateReply = meta.requests.find((request) => request.body?.recipient?.comment_id === "c-10");
-  assert.match(privateReply.body.message.text, /Linen midi dress: ₹1,999 · Sizes S M/);
-  assert.match(privateReply.body.message.text, /https:\/\/store\.hanger\.test\/p\/drs-001/);
+  const replyCard = privateReply.body.message.attachment?.payload;
+  assert.equal(replyCard?.template_type, "generic", JSON.stringify(privateReply.body));
+  assert.equal(replyCard.elements[0].title, "Linen midi dress");
+  assert.equal(replyCard.elements[0].subtitle, "₹1,999 · Sizes S M");
+  assert.deepEqual(replyCard.elements[0].buttons.map((button) => button.title), ["Buy now", "Order on WhatsApp"]);
+  assert.equal(replyCard.elements[0].buttons[0].url, "https://store.hanger.test/p/drs-001");
   assert.ok(meta.requests.find((request) => request.url === "/v24.0/c-10/replies" && request.body.message === "Sent you the details in DM!"));
   // Guard rails: the same person again on the same post within 24 hours, a reply inside a thread, a comment that asks nothing.
   await instagramIn(comment("c-11", "price?", { id: "igsid-901", username: "riya.k" }));
@@ -297,6 +302,19 @@ test("Instagram: tagged reel, comment guard rails, cards with Buy now and Order 
   await instagramIn(comment("c-13", "so pretty", { id: "igsid-903", username: "anu" }));
   assert.equal(meta.requests.filter((request) => request.body?.recipient?.comment_id).length, 1, "only the first comment got a private reply");
   assert.equal((await InstagramComment.findOne({ commentId: "c-12" })).parentId, "c-10");
+
+  // "link plz" is a buying comment too. If Instagram refuses the card in a private reply, the same
+  // answer goes as text with the link, and the comment says why.
+  meta.respondNext(200, { id: "public-reply-14" }); // the short public reply goes first
+  meta.respondNext(400, { error: { code: 100, message: "Invalid parameter" } });
+  await instagramIn(comment("c-14", "link plz", { id: "igsid-904", username: "pooja" }));
+  const tries = meta.requests.filter((request) => request.body?.recipient?.comment_id === "c-14");
+  assert.equal(tries.length, 2, "the card, then the text");
+  assert.equal(tries[0].body.message.attachment.payload.template_type, "generic");
+  assert.match(tries[1].body.message.text, /https:\/\/store\.hanger\.test\/p\/drs-001/);
+  const fellBack = await InstagramComment.findOne({ commentId: "c-14" });
+  assert.equal(fellBack.privateReply.status, "sent");
+  assert.match(fellBack.privateReply.error, /^Sent as text with links: .*Invalid parameter/);
 
   // She writes in DMs: the thread knows the reel, so "M?" is about the dress, as cards.
   clock += 60_000;

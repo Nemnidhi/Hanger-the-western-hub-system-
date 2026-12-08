@@ -55,6 +55,8 @@ const messageSchema = new mongoose.Schema(
     cards: { type: [{ _id: false, code: String, title: String, subtitle: String, image: String, buyUrl: String, waUrl: String }], default: [] },
     images: { type: [String], default: [] },
     quickReplies: { type: [{ _id: false, title: String, payload: String }], default: [] },
+    // A private reply to a comment with no piece to show: link buttons (Shop now / Order on WhatsApp).
+    buttons: { type: [{ _id: false, title: String, url: String }], default: [] },
     sentParts: { type: Number, default: 0 },
     // Instagram's ids for every part sent (text, cards, photos): their echoes are ours, not staff's.
     partMids: { type: [String], default: [] },

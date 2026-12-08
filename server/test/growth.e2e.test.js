@@ -262,8 +262,13 @@ test("Instagram: a DM opens a thread, staff reply inside 24 hours, a comment wit
   const comment = (id, text) => ({ object: "instagram", entry: [{ id: IG, time: Date.now(), changes: [{ field: "comments", value: { id, text, from: { id: "igsid-777", username: "neha.k" }, media: { id: "m1" } } }] }] });
   await instagramIn(comment("c-1", "Price?"));
   await instagramIn(comment("c-2", "Love this"));
+  // No piece tagged on the post: the owner's reply as text with Shop now / Order on WhatsApp buttons.
   const privateReply = meta.requests.find((request) => request.body?.recipient?.comment_id === "c-1");
-  assert.match(privateReply.body.message.text, /https:\/\/store\.hanger\.test\/shop/);
+  const buttonReply = privateReply.body.message.attachment?.payload;
+  assert.equal(buttonReply?.template_type, "button", JSON.stringify(privateReply.body));
+  assert.equal(buttonReply.buttons[0].title, "Shop now");
+  assert.equal(buttonReply.buttons[0].url, "https://store.hanger.test/shop");
+  assert.doesNotMatch(buttonReply.text, /https?:\/\//, "the link is the button, not in the text");
   assert.ok(meta.requests.find((request) => request.url === "/v24.0/c-1/replies"), "public reply under the comment");
   assert.equal(meta.requests.filter((request) => request.body?.recipient?.comment_id).length, 1, "only the keyword comment");
   const saved = await InstagramComment.findOne({ commentId: "c-1" });

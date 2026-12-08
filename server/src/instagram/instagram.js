@@ -133,26 +133,13 @@ export function createInstagramClient({ config, fetchImpl = fetch, wait = (ms) =
     /** Text with tap-to-answer buttons; the tap comes back as a message with quick_reply.payload. */
     sendQuickReplies: (recipientId, text, replies) => send(recipientId, { text, quick_replies: replies.slice(0, 13).map((reply) => ({ content_type: "text", title: reply.title.slice(0, 20), payload: reply.payload })) }),
     /** Product cards (photo, name, price and sizes, Buy now / Order on WhatsApp), swiped sideways. */
-    sendCards: (recipientId, cards) =>
-      send(recipientId, {
-        attachment: {
-          type: "template",
-          payload: {
-            template_type: "generic",
-            elements: cards.slice(0, 10).map((card) => ({
-              title: card.title.slice(0, 80),
-              subtitle: card.subtitle.slice(0, 80),
-              ...(card.image ? { image_url: card.image } : {}),
-              ...(card.buyUrl ? { default_action: { type: "web_url", url: card.buyUrl } } : {}),
-              buttons: [card.buyUrl && { type: "web_url", url: card.buyUrl, title: "Buy now" }, card.waUrl && { type: "web_url", url: card.waUrl, title: "Order on WhatsApp" }].filter(Boolean),
-            })),
-          },
-        },
-      }),
+    sendCards: (recipientId, cards) => send(recipientId, cardsMessage(cards)),
     sendImage: (recipientId, url) => send(recipientId, { attachment: { type: "image", payload: { url } } }),
     /** The account's recent posts and reels, for tagging the pieces in them. */
     media: () => call(`${config.INSTAGRAM_ACCOUNT_ID}/media?fields=id,caption,media_type,media_url,thumbnail_url,permalink,timestamp&limit=30`),
     privateReply: (commentId, text) => call(`${config.INSTAGRAM_ACCOUNT_ID}/messages`, { method: "POST", body: { recipient: { comment_id: commentId }, message: { text } } }),
+    /** A private reply that is a template: product cards, or text with link buttons. */
+    privateReplyMessage: (commentId, message) => call(`${config.INSTAGRAM_ACCOUNT_ID}/messages`, { method: "POST", body: { recipient: { comment_id: commentId }, message } }),
     publicReply: (commentId, text) => call(`${encodeURIComponent(commentId)}/replies`, { method: "POST", body: { message: text } }),
     profile: (igsid) => call(`${encodeURIComponent(igsid)}?fields=name,username`, { asPage: true }),
 
@@ -184,6 +171,36 @@ export function createInstagramClient({ config, fetchImpl = fetch, wait = (ms) =
   };
 }
 
+/** Product cards as Instagram's generic template: photo, name, price and sizes, Buy now / Order on WhatsApp. */
+export function cardsMessage(cards) {
+  return {
+    attachment: {
+      type: "template",
+      payload: {
+        template_type: "generic",
+        elements: cards.slice(0, 10).map((card) => ({
+          title: card.title.slice(0, 80),
+          subtitle: card.subtitle.slice(0, 80),
+          ...(card.image ? { image_url: card.image } : {}),
+          ...(card.buyUrl ? { default_action: { type: "web_url", url: card.buyUrl } } : {}),
+          buttons: [card.buyUrl && { type: "web_url", url: card.buyUrl, title: "Buy now" }, card.waUrl && { type: "web_url", url: card.waUrl, title: "Order on WhatsApp" }].filter(Boolean),
+        })),
+      },
+    },
+  };
+}
+
+/** Text with up to three link buttons (Instagram's button template). The links are the buttons, so they leave the text. */
+export function buttonsMessage(text, buttons) {
+  const words = String(text || "").replace(/[ \t]*https?:\/\/\S+/g, "").replace(/\n{3,}/g, "\n\n").trim() || "Tap below to shop.";
+  return {
+    attachment: {
+      type: "template",
+      payload: { template_type: "button", text: words.slice(0, 640), buttons: buttons.slice(0, 3).map((button) => ({ type: "web_url", url: button.url, title: button.title.slice(0, 20) })) },
+    },
+  };
+}
+
 /** The keyword rule a comment matches: the whole word, any case ("price?" matches "price"). */
 export function matchRule(text, rules) {
   const words = String(text || "").toLowerCase();
@@ -193,8 +210,8 @@ export function matchRule(text, rules) {
 }
 
 /** Saves a reply from staff (or a private reply to a comment) with its sending job. */
-export async function queueInstagramMessage({ tenantId, thread, text, kind = "dm", commentId = "", sentBy = "", cards = [], images = [], quickReplies = [], tag = "", replyTo = null, session }) {
-  const [message] = await InstagramMessage.create([{ tenantId, threadId: thread._id, direction: "out", kind, text, commentId, cards, images, quickReplies, tag, replyTo, status: "queued", sentBy, at: new Date() }], { session });
+export async function queueInstagramMessage({ tenantId, thread, text, kind = "dm", commentId = "", sentBy = "", cards = [], images = [], quickReplies = [], buttons = [], tag = "", replyTo = null, session }) {
+  const [message] = await InstagramMessage.create([{ tenantId, threadId: thread._id, direction: "out", kind, text, commentId, cards, images, quickReplies, buttons, tag, replyTo, status: "queued", sentBy, at: new Date() }], { session });
   await InstagramThread.updateOne({ _id: thread._id }, { $set: { lastMessageAt: message.at } }, { session });
   await enqueue("instagram.send", { messageId: String(message._id) }, { session, dedupeKey: `igsend:${message._id}` });
   return message;
@@ -319,18 +336,34 @@ export function createInstagramHandlers({ config, fetchImpl = fetch, now = () =>
       // and the buttons after the cards. A retry starts at the first part not yet sent.
       const parts = [];
       const buttonsAfter = message.quickReplies.length && message.cards.length;
-      if (message.kind === "comment_reply") parts.push(() => client.privateReply(message.commentId, message.text));
-      else if (message.text) parts.push(() => (message.quickReplies.length && !buttonsAfter ? client.sendQuickReplies(thread.igsid, message.text, message.quickReplies) : client.sendText(thread.igsid, message.text, { tag: message.tag })));
-      if (message.cards.length) parts.push(() => client.sendCards(thread.igsid, message.cards));
-      for (const url of message.images) parts.push(() => client.sendImage(thread.igsid, url));
-      if (buttonsAfter) parts.push(() => client.sendQuickReplies(thread.igsid, "Anything else?", message.quickReplies));
+      // A private reply is one message only (Instagram's rule): the cards, else text with link buttons. If
+      // Instagram refuses the template, the same answer goes as text with the links, and the note says why.
+      let note = "";
+      if (message.kind === "comment_reply") {
+        const rich = message.cards.length ? cardsMessage(message.cards) : message.buttons.length ? buttonsMessage(message.text, message.buttons) : null;
+        parts.push(async () => {
+          if (!rich) return client.privateReply(message.commentId, message.text);
+          try {
+            return await client.privateReplyMessage(message.commentId, rich);
+          } catch (error) {
+            if (error instanceof RetryableError) throw error;
+            note = `Sent as text with links: ${String(error.message).slice(0, 250)}`;
+            return client.privateReply(message.commentId, message.text);
+          }
+        });
+      } else {
+        if (message.text) parts.push(() => (message.quickReplies.length && !buttonsAfter ? client.sendQuickReplies(thread.igsid, message.text, message.quickReplies) : client.sendText(thread.igsid, message.text, { tag: message.tag })));
+        if (message.cards.length) parts.push(() => client.sendCards(thread.igsid, message.cards));
+        for (const url of message.images) parts.push(() => client.sendImage(thread.igsid, url));
+        if (buttonsAfter) parts.push(() => client.sendQuickReplies(thread.igsid, "Anything else?", message.quickReplies));
+      }
       try {
         for (let index = message.sentParts || 0; index < parts.length; index += 1) {
           const result = await parts[index]();
           await recordPart(message, result?.message_id ? String(result.message_id) : "", index === 0);
         }
-        await InstagramMessage.updateOne({ _id: message._id }, { $set: { status: "sent", error: "" } });
-        await markComment("sent");
+        await InstagramMessage.updateOne({ _id: message._id }, { $set: { status: "sent", error: note } });
+        await markComment("sent", note);
       } catch (error) {
         if (error instanceof RetryableError) throw error;
         await InstagramMessage.updateOne({ _id: message._id }, { $set: { status: "failed", error: String(error.message).slice(0, 300) } });
@@ -352,12 +385,8 @@ export function createInstagramHandlers({ config, fetchImpl = fetch, now = () =>
       const tag = comment.mediaId ? await MediaTag.findOne({ tenantId, mediaId: comment.mediaId }).lean() : null;
       const pieces = tag?.codes?.length ? (await loadPieces({ tenantId, settings, codes: tag.codes })).slice(0, 4) : [];
       const waNumber = waIdFromPhone(settings.shop?.whatsappNumber || "") || "";
-      const lines = pieces
-        .map((piece) => {
-          const card = cardFor(piece, { storeUrl: config.PUBLIC_STORE_URL, waNumber });
-          return `• ${piece.name}: ${card.subtitle}${card.buyUrl ? `\n  ${card.buyUrl}` : ""}`;
-        })
-        .join("\n");
+      const cards = pieces.map((piece) => cardFor(piece, { storeUrl: config.PUBLIC_STORE_URL, waNumber }));
+      const lines = cards.map((card) => `• ${card.title}: ${card.subtitle}${card.buyUrl ? `\n  ${card.buyUrl}` : ""}`).join("\n");
       const link = config.PUBLIC_STORE_URL ? `${config.PUBLIC_STORE_URL}/shop` : settings.shop?.instagram || "";
       const name = comment.username ? `@${comment.username}` : "";
       let text = rule
@@ -365,13 +394,20 @@ export function createInstagramHandlers({ config, fetchImpl = fetch, now = () =>
         : `Hi ${name}! Here are the details:\n${lines}\n\nReply here with your size and I'll check it for you.`.replace("Hi !", "Hi!");
       if (rule && lines && !rule.reply.includes("{pieces}")) text = `${text}\n\n${lines}`;
       const publicReply = rule ? rule.publicReply : settings.instagram?.publicReply || "";
+      // Buttons: the pieces as cards (Buy now / Order on WhatsApp); with no piece, Shop now and WhatsApp.
+      const buttons = cards.length
+        ? []
+        : [
+            config.PUBLIC_STORE_URL && { title: "Shop now", url: `${String(config.PUBLIC_STORE_URL).replace(/\/$/, "")}/shop` },
+            waNumber && { title: "Order on WhatsApp", url: `https://wa.me/${waNumber}?text=${encodeURIComponent("Hi, I saw your post on Instagram")}` },
+          ].filter(Boolean);
       await withTransaction(async (session) => {
         const thread = await InstagramThread.findOneAndUpdate(
           { tenantId, igsid: comment.fromId },
           { $setOnInsert: { username: comment.username, status: "open" }, ...(pieces.length ? { $set: { contextCodes: pieces.map((piece) => piece.code), contextAt: now() } } : {}) },
           { upsert: true, new: true, session },
         );
-        await queueInstagramMessage({ tenantId, thread, text: text.slice(0, 1000), kind: "comment_reply", commentId: comment.commentId, sentBy: rule ? `comment rule "${rule.keyword}"` : "assistant (comment)", session });
+        await queueInstagramMessage({ tenantId, thread, text: text.slice(0, 1000), kind: "comment_reply", commentId: comment.commentId, cards, buttons, sentBy: rule ? `comment rule "${rule.keyword}"` : "assistant (comment)", session });
         await InstagramComment.updateOne({ _id: comment._id }, { $set: { privateReply: { status: "queued", at: now(), error: "" } } }, { session });
         await ReplyLog.create([{ tenantId, channel: "comment", layer: rule ? "flow" : "context", intent: auto ? comment.keyword.slice(5) : "rule", ref: String(comment._id), at: now() }], { session });
       });

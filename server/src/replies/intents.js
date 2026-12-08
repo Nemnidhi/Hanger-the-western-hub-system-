@@ -25,7 +25,9 @@ const INTENTS = [
   ["fabric", /\b(fabric|material|kapda|kapde|cloth|stretch\w*|lining|transparent|see.?through|wash\w*|care|kaisa kapda)\b/i],
   ["colours",/\b(colou?rs?|shades?|rang|other (color|colour)|kaunse rang|available in (red|black|white|blue|green|pink|yellow|beige|brown|grey|gray))\b/i],
   ["availability", /\b(available|availability|in stock|stock|milega|milegi|mil jayega|hai kya|have (this|it)|do you have|size ?(xs|s|m|l|xl|xxl|free)\b|sold out)\b/i],
-  ["how_to_buy", /\b(how (to|do i|can i) (order|buy|purchase)|order (kaise|karna)|kaise (order|le|khareed)|want to (order|buy)|i want (this|it)|book (this|it)|chahiye|lena hai|buy (this|now))\b/i],
+  // Includes the usual buying comments on a post: "link", "link plz", "website?", "shop now", "dm me",
+  // "interested", and a lone "shop" / "dm" / "order" / "buy" / "want".
+  ["how_to_buy", /(\b(how (to|do i|can i) (order|buy|purchase)|order (kaise|karna)|kaise (order|le|khareed)|want to (order|buy)|i want (this|it)|book (this|it)|chahiye|lena hai|buy (this|now)|links?|website|interested|intrested|shop now|dm me|dm (pl[sz]|please|pls))\b|^\s*(shop|dm|order|buy|want)\s*[!.?]*\s*$)/i],
   ["new_arrivals", /\b(new arrivals?|latest|new collection|new stock|collection|catalog\w*|show me|kya kya hai|aur dikhao|more (designs|options|styles))\b/i],
   ["thanks", /\b(thanks|thank you|thanku|thnx|thx|ty|shukriya|dhanyavad)\b/i],
   ["greeting", /^\s*(hi+|hello+|hey+|hii+|helo|namaste|namaskar|good (morning|afternoon|evening)|hlo|hola)\b[\s!.]*$/i],
