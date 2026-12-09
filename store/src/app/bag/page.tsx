@@ -127,6 +127,25 @@ export default function BagPage() {
         <aside className="panel">
           <h2>Summary</h2>
           {error && <div className="notice">{error} Remove that piece to carry on.</div>}
+          {/* Until the server's prices arrive, the bag's own prices hold the summary's place, so the
+              page does not jump when they come in. */}
+          {!quote && !error && lines.length > 0 && (
+            <div className="sum pending" aria-busy="true">
+              <div>
+                <span>{priceLabel(lines)}</span>
+                <span>{rupees(lines.reduce((sum, line) => sum + line.pricePaise * line.qty, 0))}</span>
+              </div>
+              <div>
+                <span>Delivery</span>
+                <span>Free</span>
+              </div>
+              <div className="total">
+                <span>Total</span>
+                <span>{rupees(lines.reduce((sum, line) => sum + line.pricePaise * line.qty, 0))}</span>
+              </div>
+              <div className="small muted">Prices include GST. Codes and points at the next step.</div>
+            </div>
+          )}
           {quote && (
             <div className="sum">
               <div>

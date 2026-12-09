@@ -80,18 +80,25 @@ export function SignIn({ onSignedIn, title = "Sign in with WhatsApp" }: { onSign
         <form onSubmit={(event) => (event.preventDefault(), ask())} style={{ display: "grid", gap: 12 }}>
           <div className="field">
             <label htmlFor="phone">WhatsApp number</label>
-            <div className="inline">
-              <label className="visually-hidden" htmlFor="country">
-                Country
-              </label>
-              <select id="country" className="input" style={{ flex: "none", width: "auto" }} value={country} onChange={(event) => setCountry(event.target.value)}>
-                {COUNTRIES.map((item) => (
-                  <option key={item.code + item.name} value={item.code}>
-                    {item.name} +{item.code}
-                  </option>
-                ))}
-              </select>
-              <input id="phone" className="input" inputMode="tel" autoComplete="tel-national" required value={phone} onChange={(event) => setPhone(event.target.value)} placeholder={india ? "98765 43210" : "Number without the country code"} />
+            {/* The country shows as a small "+91" button; tapping it opens the phone's own list with the
+                country names. The number keeps the rest of the row, so it is never cut off on a phone. */}
+            <div className="phone-row">
+              <span className="dial">
+                <span aria-hidden="true">
+                  +{country} <i>▾</i>
+                </span>
+                <label className="visually-hidden" htmlFor="country">
+                  Country
+                </label>
+                <select id="country" value={country} onChange={(event) => setCountry(event.target.value)}>
+                  {COUNTRIES.map((item) => (
+                    <option key={item.code + item.name} value={item.code}>
+                      {item.name} +{item.code}
+                    </option>
+                  ))}
+                </select>
+              </span>
+              <input id="phone" className="input" type="tel" inputMode="tel" autoComplete="tel-national" required value={phone} onChange={(event) => setPhone(event.target.value)} placeholder={india ? "98765 43210" : "Number without the country code"} />
             </div>
           </div>
           <button className="btn dark block" disabled={busy || phone.replace(/\D/g, "").length < (india ? 10 : 6)}>

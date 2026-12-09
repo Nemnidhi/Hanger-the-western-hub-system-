@@ -75,7 +75,7 @@ export default async function ProductPage({ params, searchParams }: Props) {
   return (
     <div className="wrap">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
-      <nav className="small muted" style={{ paddingTop: 22 }} aria-label="Breadcrumb">
+      <nav className="small muted crumbs" aria-label="Breadcrumb">
         <Link href="/shop">Shop</Link> / <Link href={`/shop?category=${encodeURIComponent(style.category)}`}>{titleCase(style.category)}</Link> / {style.name}
       </nav>
       <div className="pdp">

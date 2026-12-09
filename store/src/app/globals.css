@@ -16,6 +16,8 @@
   --warn: #8a5a12;
   --radius: 20px;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* The showcase labels use the same sans as the rest (one font family fewer to download). */
+  --font-grotesk: var(--font-sans);
   color-scheme: light;
 }
 * { box-sizing: border-box; }
@@ -43,10 +45,8 @@ h1 em, h2 em, h3 em { font-style: italic; font-weight: 300; }
 
 /* Buttons and fields */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; border: 1px solid var(--ink); background: transparent; border-radius: 999px; padding: 13px 24px; font-weight: 600; font-size: 15px; text-decoration: none; transition: transform 0.35s var(--ease), background 0.3s, color 0.3s, box-shadow 0.3s; }
-.btn:hover { transform: translateY(-2px); }
 .btn.dark { background: var(--ink); color: var(--ivory); }
 .btn.wine { background: var(--wine); border-color: var(--wine); color: #fff; }
-.btn.wine:hover { background: var(--wine-deep); box-shadow: 0 14px 30px -12px rgba(122, 46, 79, 0.6); }
 .btn.ghost { border-color: rgba(31, 26, 30, 0.25); }
 .btn.block { width: 100%; }
 .btn.small { padding: 8px 16px; font-size: 13px; }
@@ -64,27 +64,25 @@ textarea.input { min-height: 96px; resize: vertical; }
 .notice.warn { background: #fbf0dc; color: var(--warn); }
 
 /* Ticker and header */
-.ticker { background: var(--ink); color: var(--ivory); font-size: 12.5px; letter-spacing: 0.06em; overflow: hidden; white-space: nowrap; }
-.ticker-track { display: inline-flex; gap: 48px; padding: 9px 0; animation: tick 38s linear infinite; }
-.ticker-track span::before { content: "✦"; color: var(--gold); margin-right: 14px; }
+/* The shop's promises, once and standing still: a moving strip costs a phone's battery and is hard to read. */
+.ticker { background: var(--ink); color: var(--ivory); font-size: 12.5px; letter-spacing: 0.06em; text-align: center; padding: 8px 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ticker i { font-style: normal; color: var(--gold); margin: 0 12px; }
+.ticker-short { display: none; }
 @keyframes tick { to { transform: translateX(-50%); } }
 header.site { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 40; background: rgba(251, 247, 242, 0.86); backdrop-filter: saturate(1.4) blur(14px); -webkit-backdrop-filter: saturate(1.4) blur(14px); border-bottom: 1px solid var(--line); }
 .head-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; height: 68px; gap: 12px; }
 .nav { display: flex; gap: 24px; font-size: 14px; font-weight: 500; }
 .nav a { text-decoration: none; position: relative; padding: 4px 0; }
 .nav a::after { content: ""; position: absolute; left: 0; right: 0; bottom: -2px; height: 1px; background: currentColor; transform: scaleX(0); transform-origin: left; transition: transform 0.35s var(--ease); }
-.nav a:hover::after { transform: scaleX(1); }
 .logo { text-decoration: none; text-align: center; }
 .logo-word { font-family: var(--font-serif), Georgia, serif; font-size: 26px; letter-spacing: -0.01em; line-height: 1; }
 .logo-word small { display: block; font-family: var(--font-sans), sans-serif; font-size: 9.5px; letter-spacing: 0.32em; text-transform: uppercase; color: var(--muted); margin-top: 4px; }
 .head-tools { display: flex; justify-content: flex-end; gap: 4px; }
 .icon-btn { width: 42px; height: 42px; border-radius: 50%; border: 0; background: transparent; display: grid; place-items: center; position: relative; text-decoration: none; }
-.icon-btn:hover { background: rgba(31, 26, 30, 0.06); }
 .bag-count { position: absolute; top: 3px; right: 1px; min-width: 18px; height: 18px; border-radius: 9px; background: var(--wine); color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; padding: 0 5px; }
 .menu-btn { display: none; }
 .search-bar { border-top: 1px solid var(--line); padding: 12px 0; }
 .search-bar form { display: flex; gap: 8px; }
-.mobile-nav { display: none; }
 
 /* Hero */
 .hero { position: relative; overflow: hidden; isolation: isolate; }
@@ -96,7 +94,7 @@ header.site { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 40;
 .hero.night .btn.ghost { border-color: rgba(255, 255, 255, 0.5); color: #fff; }
 .hero.night .btn.dark { background: #fbf3ee; color: var(--ink); }
 .hero.night .greet { background: rgba(255, 255, 255, 0.14); border-color: rgba(255, 255, 255, 0.25); }
-.hero-grid { display: grid; grid-template-columns: 1.02fr 1fr; gap: 24px; align-items: center; padding: 56px 0 72px; min-height: min(82vh, 780px); }
+.hero-grid { display: grid; grid-template-columns: 1.02fr 1fr; gap: 24px; align-items: center; padding: 56px 0 72px; min-height: min(82vh, 780px); min-height: min(82svh, 780px); }
 .greet { display: inline-flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; background: rgba(255, 255, 255, 0.55); border: 1px solid rgba(255, 255, 255, 0.8); padding: 8px 16px 8px 10px; border-radius: 999px; }
 .greet .dot { width: 22px; height: 22px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #fff6d8, var(--gold)); box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.6), 0 0 22px rgba(232, 184, 122, 0.9); }
 .hero h1 { font-size: clamp(44px, 7vw, 100px); line-height: 0.96; margin: 24px 0 20px; }
@@ -128,13 +126,11 @@ section.block { padding: 84px 0; }
 .moods { background: linear-gradient(180deg, var(--ivory), #f6e9d4 55%, var(--ivory)); }
 .mood-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
 .mood { text-decoration: none; border: 1px solid rgba(31, 26, 30, 0.12); background: rgba(255, 255, 255, 0.55); border-radius: var(--radius); padding: 22px 20px 20px; min-height: 150px; display: flex; flex-direction: column; justify-content: space-between; transition: transform 0.45s var(--ease), background 0.3s, box-shadow 0.45s; }
-.mood:hover { transform: translateY(-4px); background: var(--paper); box-shadow: 0 24px 50px -30px rgba(31, 26, 30, 0.5); }
 .mood h3 { font-size: 26px; }
 .mood span { font-size: 13px; color: var(--muted); }
 /* A mood card with a model photo: the photo fills it, the words sit on a soft wash at the bottom. */
 .mood.has-photo { position: relative; overflow: hidden; min-height: 300px; padding: 0; justify-content: flex-end; border: 0; background: #e9dfd2; }
 .mood.has-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; transition: transform 0.8s var(--ease); }
-.mood.has-photo:hover img { transform: scale(1.04); }
 .mood.has-photo .mood-text { position: relative; padding: 60px 18px 18px; background: linear-gradient(180deg, rgba(31, 26, 30, 0), rgba(31, 26, 30, 0.72)); color: #fff; display: grid; gap: 4px; }
 .mood.has-photo span { color: rgba(255, 255, 255, 0.86); }
 .mood-text { display: contents; }
@@ -143,7 +139,6 @@ section.block { padding: 84px 0; }
 .insta-strip { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
 .insta-strip a { aspect-ratio: 1; border-radius: 14px; overflow: hidden; background: var(--champagne); display: block; }
 .insta-strip img { width: 100%; height: 100%; object-fit: cover; transition: transform 0.6s var(--ease); }
-.insta-strip a:hover img { transform: scale(1.05); }
 .visit-hours { margin: 4px 0 0; }
 .visit-ctas { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 22px; }
 
@@ -153,7 +148,6 @@ section.block { padding: 84px 0; }
 .card { text-decoration: none; display: block; position: relative; min-width: 0; }
 .card .frame { position: relative; aspect-ratio: 3 / 4; border-radius: var(--radius); background: var(--bg); overflow: hidden; }
 .card .frame img { width: 100%; height: 100%; object-fit: cover; transition: transform 0.8s var(--ease); }
-.card:hover .frame img { transform: scale(1.04); }
 .card .frame .none { position: absolute; inset: 0; display: grid; place-items: center; font-family: var(--font-serif), serif; font-size: 44px; color: rgba(31, 26, 30, 0.35); }
 .card.out .frame { opacity: 0.6; }
 .tags { position: absolute; top: 12px; left: 12px; display: flex; gap: 6px; z-index: 2; flex-wrap: wrap; }
@@ -192,6 +186,7 @@ section.block { padding: 84px 0; }
 .empty { padding: 60px 0; text-align: center; color: var(--muted); }
 
 /* Product page */
+.crumbs { padding-top: 22px; }
 .pdp { display: grid; grid-template-columns: 1.15fr 1fr; gap: 56px; padding: 36px 0 60px; align-items: start; }
 .gallery { display: grid; grid-template-columns: 72px 1fr; gap: 14px; position: sticky; top: 90px; }
 .thumbs { display: grid; gap: 10px; align-content: start; }
@@ -220,11 +215,8 @@ section.block { padding: 84px 0; }
 .fr-promo-cards span:nth-child(1) { left: 12%; top: 0; transform: rotate(-4deg); }
 .fr-promo-cards span:nth-child(2) { left: 34%; top: 18%; z-index: 2; }
 .fr-promo-cards span:nth-child(3) { left: 56%; top: 4%; transform: rotate(5deg); z-index: 3; }
-.fr-promo:hover .fr-promo-cards span:nth-child(1) { transform: rotate(-7deg) translateX(-8px); }
-.fr-promo:hover .fr-promo-cards span:nth-child(3) { transform: rotate(8deg) translateX(8px); }
 .fr-promo-cards img { width: 100%; height: 100%; object-fit: cover; }
 .try-on { display: flex; align-items: center; gap: 10px; margin-top: 14px; padding: 14px 18px; border-radius: 16px; background: #f6ede3; border: 1px solid var(--line); font-weight: 600; font-size: 14px; text-decoration: none; transition: border-color 0.2s; }
-.try-on:hover { border-color: var(--ink); }
 .try-on span:first-child { color: var(--gold); }
 .try-on span:last-child { margin-left: auto; }
 .highlights { margin: 14px 0; padding-left: 18px; }
@@ -243,7 +235,7 @@ section.block { padding: 84px 0; }
 .ask-wa { font-size: 14px; }
 .arrives { margin: 2px 0 0; }
 .dialog-back { position: fixed; inset: 0; z-index: 80; background: rgba(31, 26, 30, 0.4); display: grid; place-items: center; padding: 16px; }
-.dialog { background: var(--paper); border-radius: 24px; padding: 24px; width: min(560px, 100%); max-height: 90vh; overflow: auto; }
+.dialog { background: var(--paper); border-radius: 24px; padding: 24px; width: min(560px, 100%); max-height: 90vh; max-height: 90dvh; overflow: auto; overscroll-behavior: contain; }
 .dialog h2 { font-size: 28px; margin-bottom: 12px; }
 
 /* Bag, checkout and account */
@@ -282,10 +274,8 @@ footer.site { border-top: 1px solid var(--line); padding: 56px 0 calc(40px + env
 footer.site h3 { font-size: 22px; margin-bottom: 10px; }
 footer.site ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
 footer.site a { text-decoration: none; }
-footer.site a:hover { text-decoration: underline; }
 .foot-social { display: flex; gap: 10px; margin: 14px 0 12px; }
 .foot-social a { width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; color: var(--ink); transition: background 0.2s, color 0.2s; }
-footer.site .foot-social a:hover { background: var(--wine); color: #fff; text-decoration: none; border-color: var(--wine); }
 footer.site .foot-join { color: var(--wine); font-weight: 600; }
 .foot-pay { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 32px; padding-top: 20px; border-top: 1px solid var(--line); }
 .foot-secure { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; margin-right: 6px; }
@@ -295,6 +285,7 @@ footer.site .foot-join { color: var(--wine); font-weight: 600; }
   .fr-promo { grid-template-columns: minmax(0, 1fr); padding: 32px 24px; gap: 24px; }
   .fr-promo-cards { height: 220px; }
   .hero-grid, .pdp, .two-col, .band { grid-template-columns: 1fr; }
+  .pdp { gap: 24px; }
   .rail-stage { height: 400px; }
   .rail-item { width: 170px; }
   .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 26px 14px; }
@@ -306,8 +297,6 @@ footer.site .foot-join { color: var(--wine); font-weight: 600; }
   .thumbs { grid-auto-flow: column; grid-auto-columns: 64px; order: 2; overflow-x: auto; }
   .nav { display: none; }
   .menu-btn { display: grid; }
-  .mobile-nav { display: grid; gap: 4px; padding: 10px 0 16px; border-top: 1px solid var(--line); }
-  .mobile-nav a { padding: 10px 0; text-decoration: none; font-size: 17px; }
   .foot-grid { grid-template-columns: 1fr; }
   .band { padding: 40px 24px; }
   .buy-bar { display: flex; align-items: center; gap: 10px; position: fixed; z-index: 55; left: 0; right: 0; bottom: 0; padding: 10px max(14px, env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px)); background: rgba(255, 253, 249, 0.96); backdrop-filter: blur(10px); border-top: 1px solid var(--line); box-shadow: 0 -16px 30px -24px rgba(31, 26, 30, 0.5); animation: up 0.3s var(--ease); }
@@ -339,6 +328,73 @@ footer.site .foot-join { color: var(--wine); font-weight: 600; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
+/* ---------- Phones (iPhone and Android): the menu, the number field, tap sizes ---------- */
+/* The phone menu: a sheet over the page, below the header; the page behind does not scroll. */
+html.menu-open, html.menu-open body { overflow: hidden; }
+.phone-menu { position: fixed; left: 0; right: 0; bottom: 0; top: var(--head-bottom, 106px); z-index: 39; background: var(--ivory); overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; animation: menu-in 0.28s var(--ease); }
+@keyframes menu-in { from { opacity: 0; transform: translateY(-8px); } }
+.phone-menu-inner { display: grid; gap: 18px; padding-top: 8px; padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px)); }
+.pm-group { display: grid; border-top: 1px solid var(--line); }
+.pm-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 50px; padding: 0 2px; border-bottom: 1px solid var(--line); text-decoration: none; font-size: 16px; font-weight: 500; }
+.pm-row.big { font-family: var(--font-serif), Georgia, serif; font-size: 24px; font-weight: 400; min-height: 58px; letter-spacing: -0.01em; }
+.pm-row b { font-family: var(--font-sans), sans-serif; font-size: 13px; font-weight: 600; color: var(--muted); }
+.pm-row.sale { color: var(--wine); }
+.pm-foot { display: grid; gap: 12px; }
+.pm-foot p { margin: 0; line-height: 1.5; }
+
+/* The phone number: a small "+91 ▾" (the real list underneath opens on tap), the number takes the rest. */
+.phone-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
+.dial { position: relative; display: inline-flex; align-items: center; min-width: 78px; padding: 0 14px; border: 1px solid var(--line); background: var(--paper); border-radius: 14px; font-weight: 600; }
+.dial i { font-style: normal; font-size: 11px; color: var(--muted); margin-left: 2px; }
+.dial select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; cursor: pointer; -webkit-appearance: none; appearance: none; }
+.dial:focus-within { border-color: var(--ink); }
+
+/* While the bag's prices load, its own prices hold the place, a shade lighter. */
+.sum.pending { opacity: 0.6; }
+.for-label { margin-left: 8px; }
+
+/* The product page's bar at the bottom: the page ends above it. */
+@media (max-width: 960px) { body:has(.buy-bar) footer.site { padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px)); } }
+
+/* Touch screens: everything tappable at least 44px tall (Apple's and Google's guide), and no text
+   smaller than 11px. */
+@media (pointer: coarse) {
+  .chip { min-height: 44px; display: inline-flex; align-items: center; padding: 0 16px; font-size: 14px; }
+  .filters { gap: 8px; }
+  footer.site ul { gap: 0; }
+  footer.site ul a { display: inline-flex; align-items: center; min-height: 40px; }
+  .foot-social a { width: 44px; height: 44px; }
+  .qty button { width: 40px; height: 40px; }
+  .read-more-btn { min-height: 40px; }
+  .link { min-height: 40px; }
+  .size { min-width: 56px; height: 50px; }
+  .icon-btn { width: 44px; height: 44px; }
+  .foot-join { display: inline-flex; align-items: center; min-height: 44px; }
+  footer.site .small a { display: inline-block; padding: 10px 2px; }
+}
+@media (max-width: 760px) {
+  .ticker-short { display: inline; }
+  .ticker-long { display: none; }
+}
+@media (max-width: 520px) {
+  .ticker { font-size: 12px; padding: 7px 12px; }
+  /* The header fits a 360px phone: 44px buttons close together, the tagline shrinks before anything is cut. */
+  .head-row { gap: 4px; }
+  .head-tools { gap: 0; }
+  .logo { min-width: 0; text-align: center; }
+  .logo-word small { font-size: 10px; letter-spacing: 0.1em; overflow: hidden; text-overflow: ellipsis; }
+  /* A piece's page: the photos, then the name and price in the first screen. */
+  .crumbs { padding-top: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pdp { padding-top: 10px; gap: 18px; }
+  .pdp .stage { aspect-ratio: 4 / 5; border-radius: 22px; }
+  .thumbs { grid-auto-columns: 54px; gap: 8px; }
+  .pdp h1 { font-size: 30px; margin: 6px 0 8px; }
+  .colour-row { margin: 12px 0; }
+  .sec-head { margin-bottom: 22px; }
+  .sec-head .btn { padding: 10px 18px; }
+  section.block { padding: 48px 0; }
+}
+
 /* Contact and policy pages */
 .policy { display: grid; gap: 14px; padding-bottom: 60px; line-height: 1.65; }
 .policy h2 { font-size: 22px; margin-top: 18px; }
@@ -368,7 +424,6 @@ footer.site .foot-join { color: var(--wine); font-weight: 600; }
 .share-btn { display: inline-flex; align-items: center; gap: 6px; }
 .share-menu { position: absolute; z-index: 30; top: calc(100% + 6px); right: 0; min-width: 170px; display: grid; background: var(--paper, #fff); border: 1px solid rgba(31, 26, 30, 0.15); border-radius: 10px; box-shadow: 0 10px 30px rgba(31, 26, 30, 0.12); padding: 6px; }
 .share-menu a, .share-menu button { display: block; text-align: left; padding: 9px 10px; border: 0; background: none; border-radius: 6px; font: inherit; color: inherit; text-decoration: none; cursor: pointer; }
-.share-menu a:hover, .share-menu button:hover { background: rgba(31, 26, 30, 0.06); }
 .share-note { padding: 4px 10px 6px; word-break: break-all; }
 .title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .title-row h1 { min-width: 0; }
@@ -382,4 +437,26 @@ footer.site .foot-join { color: var(--wine); font-weight: 600; }
    stays shifted sideways afterwards. */
 @media (pointer: coarse) {
   .filters select { font-size: 16px; }
+}
+
+/* Hover effects only where there is a mouse: on a phone a tap would leave them stuck on. */
+@media (hover: hover) {
+  .btn:hover { transform: translateY(-2px); }
+  .btn.wine:hover { background: var(--wine-deep); box-shadow: 0 14px 30px -12px rgba(122, 46, 79, 0.6); }
+  .nav a:hover::after { transform: scaleX(1); }
+  .icon-btn:hover { background: rgba(31, 26, 30, 0.06); }
+  .mood:hover { transform: translateY(-4px); background: var(--paper); box-shadow: 0 24px 50px -30px rgba(31, 26, 30, 0.5); }
+  .mood.has-photo:hover img { transform: scale(1.04); }
+  .insta-strip a:hover img { transform: scale(1.05); }
+  .card:hover .frame img { transform: scale(1.04); }
+  .fr-promo:hover .fr-promo-cards span:nth-child(1) { transform: rotate(-7deg) translateX(-8px); }
+  .fr-promo:hover .fr-promo-cards span:nth-child(3) { transform: rotate(8deg) translateX(8px); }
+  .try-on:hover { border-color: var(--ink); }
+  footer.site a:hover { text-decoration: underline; }
+  footer.site .foot-social a:hover { background: var(--wine); color: #fff; text-decoration: none; border-color: var(--wine); }
+  .share-menu a:hover, .share-menu button:hover { background: rgba(31, 26, 30, 0.06); }
+}
+
+@media (hover: hover) {
+  .btn[disabled]:hover { transform: none; box-shadow: none; }
 }

@@ -51,13 +51,14 @@ export default async function Shop({ searchParams }: { searchParams: Promise<Par
         )}
       </div>
       <div className="filters">
-        <span className="small muted">In my size:</span>
-        {facets?.sizes.map((size) => (
+        {/* "In my size" only when there is more than one size to choose between (or one is chosen). */}
+        {((facets?.sizes.length || 0) > 1 || params.size) && <span className="small muted">In my size:</span>}
+        {((facets?.sizes.length || 0) > 1 || params.size ? facets?.sizes || [] : []).map((size) => (
           <Link key={size} className={`chip${params.size === size ? " on" : ""}`} href={link({ size: params.size === size ? undefined : size })}>
             {size}
           </Link>
         ))}
-        {facets?.occasions.length ? <span className="small muted" style={{ marginLeft: 8 }}>For:</span> : null}
+        {facets?.occasions.length ? <span className="small muted for-label">For:</span> : null}
         {facets?.occasions.map((occasion) => (
           <Link key={occasion} className={`chip${params.occasion === occasion ? " on" : ""}`} href={link({ occasion: params.occasion === occasion ? undefined : occasion })}>
             {occasionWords(occasion).title}

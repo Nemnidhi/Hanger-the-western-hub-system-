@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Fraunces, Inter_Tight, Manrope } from "next/font/google";
+import { Fraunces, Manrope } from "next/font/google";
 import "./globals.css";
 import { BagProvider } from "@/lib/bag";
 import { Header } from "@/components/Header";
@@ -10,9 +10,9 @@ import { getCatalog, getInfo, siteUrl } from "@/lib/server";
 import { brandOf, brandColours } from "@/lib/brand";
 
 const serif = Fraunces({ subsets: ["latin"], variable: "--font-serif", style: ["normal", "italic"], display: "swap" });
+// Two families only (a phone downloads every one): Fraunces for the voice, Manrope for the facts and the
+// showcase labels (--font-grotesk points at it in globals.css).
 const sans = Manrope({ subsets: ["latin"], variable: "--font-sans", display: "swap" });
-// The home page showcase (the rail, Try the Look): a tight grotesk, as on a studio's lookbook.
-const grotesk = Inter_Tight({ subsets: ["latin"], variable: "--font-grotesk", weight: ["400", "500", "700", "800"], display: "swap" });
 
 export async function generateMetadata(): Promise<Metadata> {
   const info = await getInfo();
@@ -33,24 +33,25 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const [info, catalog] = await Promise.all([getInfo(), getCatalog()]);
   const brand = brandOf(info);
   const facets = catalog?.facets;
+  // Every category and how many pieces it has (the same count the shop page shows), most first.
+  const counts = new Map<string, number>();
+  for (const style of catalog?.styles || []) if (style.category) counts.set(style.category, (counts.get(style.category) || 0) + 1);
+  const menuCategories = [...counts].map(([key, count]) => ({ key, count })).sort((a, b) => b.count - a.count);
   return (
-    <html lang="en-IN" className={`${serif.variable} ${sans.variable} ${grotesk.variable}`} style={brandColours(brand.colour)}>
+    <html lang="en-IN" className={`${serif.variable} ${sans.variable}`} style={brandColours(brand.colour)}>
       <body>
         <BagProvider>
           <AttributionKeeper />
-          <div className="ticker" aria-hidden="true">
-            <div className="ticker-track">
-              {[0, 1].map((copy) => (
-                <span key={copy} style={{ display: "inline-flex", gap: 48 }}>
-                  {info?.demo && <span>Demo shop: orders here are not real</span>}
-                  <span>{info?.shippingNote || "Free delivery across India"}</span>
-                  <span>{info?.returnsNote || "Free size exchange"}</span>
-                  <span>Members get points on every piece they keep</span>
-                </span>
-              ))}
-            </div>
+          {/* The shop's promises, once, standing still: the short line on a phone, the longer one on a
+              computer. */}
+          <div className="ticker">
+            {info?.demo && <span className="ticker-demo">Demo shop: orders here are not real · </span>}
+            <span className="ticker-short">Free delivery · Free size exchange{info?.cod.enabled ? " · COD" : ""}</span>
+            <span className="ticker-long">
+              {info?.shippingNote || "Free delivery across India"} <i aria-hidden="true">✦</i> {info?.returnsNote || "Free size exchange"}
+            </span>
           </div>
-          <Header brand={brand.name} tagline={[brand.line, brand.city].filter(Boolean).join(" · ")} sale={Boolean(facets?.sale)} categories={facets?.categories || []} />
+          <Header brand={brand.name} tagline={[brand.line, brand.city].filter(Boolean).join(" · ")} sale={Boolean(facets?.sale)} categories={menuCategories} info={{ whatsapp: info?.whatsapp, address: info?.address, storeHours: info?.storeHours }} />
           <main>{children}</main>
           <Footer info={info} sale={Boolean(facets?.sale)} />
           <AddedToast />

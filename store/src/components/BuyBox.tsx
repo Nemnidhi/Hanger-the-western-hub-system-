@@ -36,17 +36,26 @@ export function BuyBox({ style, sizeChart, startSize, whatsapp = "", shippingNot
   const [arrives, setArrives] = useState("");
   useEffect(() => setArrives(deliveryWindow(shippingNote)), [shippingNote]);
 
-  // On a phone, once the Add to bag button scrolls away, a bar with it stays at the bottom of the screen.
+  // On a phone, from the first scroll, a bar with the price and Add to bag stays at the bottom of the
+  // screen whenever the main Add to bag button is not in view (not reached yet, or scrolled past).
   const mainButton = useRef<HTMLDivElement>(null);
   const sizesRef = useRef<HTMLDivElement>(null);
-  const [pinned, setPinned] = useState(false);
+  const [buttonInView, setButtonInView] = useState(true);
+  const [scrolled, setScrolled] = useState(false);
   useEffect(() => {
     const node = mainButton.current;
     if (!node || typeof IntersectionObserver === "undefined") return;
-    const watch = new IntersectionObserver(([entry]) => setPinned(!entry.isIntersecting && entry.boundingClientRect.top < 0), { threshold: 0 });
+    const watch = new IntersectionObserver(([entry]) => setButtonInView(entry.isIntersecting), { threshold: 0 });
     watch.observe(node);
-    return () => watch.disconnect();
+    const onScroll = () => setScrolled(window.scrollY > 40);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      watch.disconnect();
+      window.removeEventListener("scroll", onScroll);
+    };
   }, []);
+  const pinned = scrolled && !buttonInView;
 
   const askText = `Hi, I have a question about ${style.name} (${style.code})${size ? (isFreeSize(size.size) ? " in free size" : ` in size ${size.size}`) : ""}.`;
   const stockLine = size?.last ? `Last one${isFreeSize(size.size) ? "" : ` in ${size.size}`}` : size?.few ? `Only a few left${isFreeSize(size.size) ? "" : ` in ${size.size}`}` : "";
