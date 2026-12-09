@@ -67,11 +67,19 @@ export default function AccountPage() {
 
   return (
     <div className="wrap">
-      <div className="shop-head">
-        <div className="eyebrow">Members&apos; circle · {account.tier.name}</div>
-        <h1>
-          Hello{account.name ? <>, <em>{account.name.split(" ")[0]}</em></> : ""}
-        </h1>
+      <div className="shop-head account-head">
+        <div style={{ minWidth: 0 }}>
+          <div className="eyebrow">Members&apos; circle · {account.tier.name}</div>
+          <h1>
+            Hello{account.name ? <>, <em>{account.name.split(" ")[0]}</em></> : ""}
+          </h1>
+        </div>
+        <div className="account-who">
+          <span className="small muted">Signed in as +{account.phone}</span>
+          <button type="button" className="btn ghost small" onClick={signOut}>
+            Sign out
+          </button>
+        </div>
       </div>
       <div className="two-col">
         <div style={{ display: "grid", gap: 20, minWidth: 0 }}>

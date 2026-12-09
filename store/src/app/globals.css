@@ -359,3 +359,18 @@ footer.site .foot-join { color: var(--wine); font-weight: 600; }
 
 /* The Instagram handle is one long word: it may break anywhere rather than widen a phone page. */
 .insta-handle { overflow-wrap: anywhere; }
+
+/* Share a piece: the phone's share menu, or WhatsApp / Copy link on a computer. */
+.share { position: relative; display: inline-block; }
+.share-btn { display: inline-flex; align-items: center; gap: 6px; }
+.share-menu { position: absolute; z-index: 30; top: calc(100% + 6px); right: 0; min-width: 170px; display: grid; background: var(--paper, #fff); border: 1px solid rgba(31, 26, 30, 0.15); border-radius: 10px; box-shadow: 0 10px 30px rgba(31, 26, 30, 0.12); padding: 6px; }
+.share-menu a, .share-menu button { display: block; text-align: left; padding: 9px 10px; border: 0; background: none; border-radius: 6px; font: inherit; color: inherit; text-decoration: none; cursor: pointer; }
+.share-menu a:hover, .share-menu button:hover { background: rgba(31, 26, 30, 0.06); }
+.share-note { padding: 4px 10px 6px; word-break: break-all; }
+.title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.title-row h1 { min-width: 0; }
+.title-row .share { flex: none; margin-top: 6px; }
+
+/* The account page's top: the greeting, and who is signed in with a Sign out button beside it. */
+.account-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.account-who { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-bottom: 6px; }

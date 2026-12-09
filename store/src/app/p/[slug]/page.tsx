@@ -5,6 +5,7 @@ import { getInfo, getStyle, siteUrl } from "@/lib/server";
 import { ProductCard } from "@/components/ProductCard";
 import { Gallery } from "@/components/Gallery";
 import { BuyBox } from "@/components/BuyBox";
+import { ShareButton } from "@/components/ShareButton";
 import { rupees, titleCase } from "@/lib/format";
 import { brandOf } from "@/lib/brand";
 import { getShowcase, ringCount, ringOfPiece } from "@/lib/showcase";
@@ -84,7 +85,10 @@ export default async function ProductPage({ params, searchParams }: Props) {
             {titleCase(style.category)}
             {style.isNew ? " · New" : ""}
           </div>
-          <h1>{style.name}</h1>
+          <div className="title-row">
+            <h1>{style.name}</h1>
+            <ShareButton path={`/p/${style.slug}`} name={style.name} price={rupees(style.pricePaise)} brand={info?.brandName || ""} />
+          </div>
           <div className="big-price">
             {rupees(style.pricePaise)}
             {style.listPaise > 0 && <s>{rupees(style.listPaise)}</s>}
