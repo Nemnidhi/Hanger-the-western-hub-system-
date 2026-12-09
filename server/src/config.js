@@ -84,6 +84,9 @@ const schema = z.object({
   // Development, tests and demos only: a local stand-in that returns the photo as it is and a template
   // write-up, so the studio can be tried without either account. Refused in production.
   STUDIO_STAND_IN: z.preprocess((value) => value === "true" || value === true, z.boolean()).default(false),
+  // With STUDIO_STAND_IN, also a stand-in for Gemini (photos returned as given, recolours tinted), so the
+  // AI photo screens can be tried locally. Development only, like STUDIO_STAND_IN.
+  STUDIO_STAND_IN_GEMINI: z.preprocess((value) => value === "true" || value === true, z.boolean()).default(false),
   // Development, tests and demos only: website sign-in codes are returned to the page instead of sent on
   // WhatsApp when no template is set. Refused in production.
   SHOP_CODE_STAND_IN: z.preprocess((value) => value === "true" || value === true, z.boolean()).default(false),

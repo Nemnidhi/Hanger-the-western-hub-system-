@@ -2,6 +2,30 @@
 // accounts. Photos come back unchanged and the write-up is a template marked as such, so the screens,
 // jobs and "apply to style" can be tried end to end. Never used in production (config refuses it).
 
+import sharp from "sharp";
+import { labOf } from "./colour.js";
+
+/**
+ * Development only (STUDIO_STAND_IN_GEMINI=true and no Gemini key): Gemini's place without the account.
+ * Model and product photos come back as the photo given; a recolour tints the shop's photo towards the
+ * box's main colour, so "Add colours" and its colour check can be tried on screen.
+ */
+export function createStandInGemini() {
+  const same = async ({ images }) => ({ buffer: images[0].buffer, mediaType: images[0].mediaType });
+  return {
+    name: "stand-in",
+    model: same,
+    product: same,
+    async recolour({ base, swatchHex = "" }) {
+      const lab = labOf(swatchHex);
+      if (!lab) return { buffer: base.buffer, mediaType: base.mediaType };
+      const hex = swatchHex.replace("#", "");
+      const rgb = { r: parseInt(hex.slice(0, 2), 16), g: parseInt(hex.slice(2, 4), 16), b: parseInt(hex.slice(4, 6), 16) };
+      return { buffer: await sharp(base.buffer).rotate().tint(rgb).jpeg({ quality: 90 }).toBuffer(), mediaType: "image/jpeg" };
+    },
+  };
+}
+
 export function createStandInImages() {
   return {
     name: "stand-in",

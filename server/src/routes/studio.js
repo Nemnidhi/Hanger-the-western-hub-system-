@@ -6,7 +6,7 @@ import { can } from "../auth/permissions.js";
 import { audit } from "../audit.js";
 import { StudioJob, getSettings } from "../models/index.js";
 import { httpError, parseBody, route } from "./validate.js";
-import { addPieceShot, applyStudioJob, retryStudioJob, startStudioJob, studioStatus } from "../studio/studio.js";
+import { addPieceShot, applyStudioJob, colourOptions, remakeShot, retryStudioJob, startColourJobs, startStudioJob, studioStatus } from "../studio/studio.js";
 import { CATEGORIES } from "../studio/copywriter.js";
 
 // The photo studio for the staff app: start a job from uploaded photos, follow it, try failed parts
@@ -73,10 +73,40 @@ export function createStudioRouter({ config, services }) {
     res.status(201).json({ job: job.toJSON() });
   }));
 
+  // "Add colours" to a live piece: its photos (and what each is), then one job per new colour.
+  router.get("/api/studio/colours/:styleId", requireAuth(), requirePermission("catalog:read"), route(async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.styleId)) throw httpError(404, "Style not found", "NOT_FOUND");
+    res.json(await colourOptions({ tenantId, styleId: req.params.styleId }));
+  }));
+
+  router.post("/api/studio/colours", requireAuth(), requirePermission("catalog:write", "studio:use"), route(async (req, res) => {
+    const body = parseBody(
+      z.object({
+        styleId: id,
+        // Each colour: its name and the box staff drew round it in the supplier's picture (uploaded).
+        colours: z.array(z.object({ colour: z.string().trim().min(2).max(40).regex(/^[\p{L} -]+$/u, "a colour name in words, like black or camel"), image: z.string().max(500) })).min(1).max(8),
+        // The live piece's photos to make in each new colour (its model photos, the piece alone...).
+        photos: z.array(z.string().max(500)).min(1).max(6),
+      }),
+      req,
+    );
+    const jobs = await startColourJobs({ tenantId, config, services, styleId: body.styleId, colours: body.colours, photos: body.photos, by: req.user?.name || "" });
+    await audit({ req, action: "studio.colours", meta: { styleId: body.styleId, colours: body.colours.map((row) => row.colour), photos: body.photos.length, studioJobIds: jobs.map((job) => job._id) } });
+    res.status(201).json({ jobs: jobs.map((job) => job.toJSON()) });
+  }));
+
   // The piece on its own (no model), for the website's rail, added to a piece already made.
   router.post("/api/studio/jobs/:jobId/piece", requireAuth(), requirePermission("catalog:write", "studio:use"), route(async (req, res) => {
     const job = await addPieceShot({ tenantId, config, services, job: await loadJob(req) });
     await audit({ req, action: "studio.piece", meta: { studioJobId: job._id } });
+    res.json({ job: job.toJSON() });
+  }));
+
+  // "Add colours": one photo made again.
+  router.post("/api/studio/jobs/:jobId/remake", requireAuth(), requirePermission("catalog:write", "studio:use"), route(async (req, res) => {
+    const { key } = parseBody(z.object({ key: z.string().trim().min(1).max(40) }), req);
+    const job = await remakeShot({ tenantId, config, services, job: await loadJob(req), key });
+    await audit({ req, action: "studio.remake", meta: { studioJobId: job._id, key } });
     res.json({ job: job.toJSON() });
   }));
 

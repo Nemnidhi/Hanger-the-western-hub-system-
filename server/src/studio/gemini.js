@@ -68,6 +68,20 @@ export function productPrompt({ part = "top", hasBack = false, notes = "", colou
   return lines.join("\n");
 }
 
+/**
+ * "Add colours": the shop's own photo of a live piece (first image) recoloured to another colourway of
+ * the same design, as the supplier's hanger photo of it shows (second image). Everything but the colour
+ * stays: the same model, pose, light and framing, so the colours look like one shoot.
+ */
+export function recolourPrompt({ colour, accent = "", alone = false }) {
+  return [
+    `There are two reference images. The FIRST is our shop's photo of ${alone ? "an outfit shown on its own (no model)" : "a model wearing an outfit"}. The SECOND is the supplier's photo of the SAME design in another colourway, on hangers.`,
+    `Edit the FIRST image: recolour the outfit to the ${colour} colourway exactly as it looks in the SECOND image - the same main colour and shade, and the same colours for the stripes, trims, ribbing and any contrast parts${accent ? ` (the second colour, for stripes or trims, is about ${accent})` : ""}. If a part is a different colour from the rest in the second image, make it that colour.`,
+    `Change nothing else: keep ${alone ? "the garments' shapes, layout" : "the same model, face, hair, makeup, expression, pose, hands, shoes, jewellery"}, background, lighting, shadows, framing and crop, and the same garment shapes, fit, folds, knit texture, stripe positions and widths, buttons and details.`,
+    "Photorealistic, with true-to-life colour under the same light as the first image. No text, no logos, no watermark (ignore any watermark in the second image).",
+  ].join("\n");
+}
+
 /** The first image in Gemini's answer, wherever it sits (output_image, or a step's content block). */
 function findImage(node) {
   if (!node || typeof node !== "object") return null;
@@ -92,6 +106,10 @@ export function geminiFromConfig(config, fetchImpl = fetch) {
     /** A product photo with no model: part "top" / "bottom" of a set on its own, or "detail" (a close-up). */
     product({ images, part = "top", notes = "", colour = "" }) {
       return generate(productPrompt({ part, hasBack: images.length > 1, notes, colour }), images);
+    },
+    /** "Add colours": `base` (the shop's photo) recoloured to the colourway in `swatch` (the supplier's box). */
+    recolour({ base, swatch, colour, accent = "", alone = false }) {
+      return generate(recolourPrompt({ colour, accent, alone }), [base, swatch]);
     },
   };
 

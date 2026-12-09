@@ -489,3 +489,98 @@ test("a write-up only, from photos added to a style outside the studio: no photo
   const shown = await showcase({ tenantId: config.TENANT_ID, config });
   assert.deepEqual(shown.rail.map((piece) => piece.code), ["DRS-070"]);
 });
+
+test("add colours to a live piece: each boxed colour recolours the piece's own photos, the colour check flags a wrong colour, a photo made again replaces it, and each colour is a draft in the same design group", async () => {
+  // Pictures with real colours: a striped knit set (main colour with stripes) on a wall or on white.
+  const knit = (main, stripe, wall) =>
+    sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400"><rect width="100%" height="100%" fill="${wall}"/><rect x="80" y="60" width="140" height="280" fill="${main}"/>${[0, 1, 2, 3, 4, 5].map((at) => `<rect x="80" y="${80 + at * 45}" width="140" height="12" fill="${stripe}"/>`).join("")}</svg>`)).jpeg().toBuffer();
+  const shade = { wine: "#7a1f2b", black: "#1b1b1d", camel: "#a57c55", cream: "#efe6d6" };
+  async function send(buffer) {
+    const response = await fetch(`${baseUrl}/api/uploads`, { method: "POST", headers: { "x-hanger-app": "1", "content-type": "image/jpeg", cookie: api.cookie() }, body: buffer });
+    assert.equal(response.status, 201);
+    return (await response.json()).url;
+  }
+  const recolours = [];
+  let camelGoesWrong = true;
+  const services = {
+    ...createServices(config),
+    studioImages: fakeImages,
+    copywriter: fakeCopywriter,
+    studioGemini: {
+      name: "gemini",
+      async model() { throw new Error("not used"); },
+      async product() { throw new Error("not used"); },
+      async recolour({ base, swatch, colour, accent, alone }) {
+        recolours.push({ colour, accent, alone, base: base.buffer.length, swatch: swatch.buffer.length });
+        const made = colour === "camel" && camelGoesWrong ? "wine" : colour;
+        return { buffer: await knit(shade[made], shade.cream, "#ffffff"), mediaType: "image/jpeg" };
+      },
+    },
+  };
+  app.server.close();
+  app = start(services);
+  baseUrl = await listen(app.server);
+  api.setCookie(api.cookie());
+  const client = apiClient(baseUrl);
+  client.setCookie(api.cookie());
+
+  // The live wine piece, its model photo and piece-alone photo made in the studio.
+  const modelUrl = await send(await knit(shade.wine, shade.cream, "#ffffff"));
+  const aloneUrl = await send(await knit(shade.wine, shade.cream, "#fafafa"));
+  const { style } = await withTransaction((session) => createStyle({ tenantId: config.TENANT_ID, data: { code: "CRD-010", name: "Wine Striped Knit Co-ord Set", category: "co-ords", pricePaise: 349900, attributes: { colour: "wine" }, images: [modelUrl, aloneUrl] }, sizes: ["S", "M", "L"], session }));
+  await StudioJob.create({ tenantId: config.TENANT_ID, sources: [modelUrl], outputs: [{ kind: "model", key: "model", url: modelUrl, status: "done", generated: true }, { kind: "product", key: "product-piece", part: "piece", url: aloneUrl, status: "done", generated: true }], copyStatus: "done", appliedTo: style._id });
+
+  const options = await client(`/api/studio/colours/${style._id}`);
+  assert.equal(options.status, 200, JSON.stringify(options.data));
+  assert.deepEqual(options.data.photos.map((photo) => [photo.kind, photo.suggested]), [["model", true], ["product", true]]);
+  assert.deepEqual(options.data.style.sizes.sort(), ["L", "M", "S"]);
+
+  // The supplier's boxes: black and camel, cream stripes, on a grey wall.
+  const blackBox = await send(await knit(shade.black, shade.cream, "#d8d4ce"));
+  const camelBox = await send(await knit(shade.camel, shade.cream, "#d8d4ce"));
+  const ask = (body) => client("/api/studio/colours", { method: "POST", body: { styleId: String(style._id), photos: [modelUrl, aloneUrl], ...body } });
+  assert.equal((await ask({ colours: [{ colour: "Wine", image: blackBox }] })).status, 400, "the live piece's own colour is refused");
+  assert.equal((await ask({ colours: [{ colour: "black", image: blackBox }, { colour: "Black", image: camelBox }] })).status, 400, "a colour twice is refused");
+  assert.equal((await client("/api/studio/colours", { method: "POST", body: { styleId: String(style._id), photos: ["http://elsewhere.test/media/x.jpg"], colours: [{ colour: "black", image: blackBox }] } })).status, 400, "only the piece's own photos");
+  const started = await ask({ colours: [{ colour: "Black", image: blackBox }, { colour: "camel", image: camelBox }] });
+  assert.equal(started.status, 201, JSON.stringify(started.data));
+  assert.equal(started.data.jobs.length, 2);
+  assert.deepEqual(started.data.jobs[0].outputs.map((output) => [output.kind, output.part, output.ref]), [["model", "", modelUrl], ["product", "piece", aloneUrl]]);
+  assert.equal(started.data.jobs[0].recolour.swatch.length, 7);
+  await drain(app.handlers, { now });
+
+  assert.equal(recolours.length, 4);
+  assert.deepEqual(recolours.map((call) => [call.colour, call.alone]), [["black", false], ["black", true], ["camel", false], ["camel", true]]);
+  assert.ok(recolours.every((call) => call.accent), "the stripes' colour goes to Gemini too");
+  const jobs = await StudioJob.find({ tenantId: config.TENANT_ID, recolour: mongoose.trusted({ $ne: null }) }).sort({ createdAt: 1 }).lean();
+  const black = jobs.find((job) => job.draft.colour === "black");
+  const camel = jobs.find((job) => job.draft.colour === "camel");
+  assert.deepEqual(black.outputs.map((output) => output.colourCheck.verdict), ["close", "close"]);
+  assert.deepEqual(camel.outputs.map((output) => output.colourCheck.verdict), ["off", "off"], JSON.stringify(camel.outputs.map((output) => output.colourCheck)));
+  // The live piece and its new colours share one design group; each colour a draft copied from it.
+  assert.equal((await Style.findById(style._id).lean()).design, "CRD-010");
+  const drafts = await Style.find({ tenantId: config.TENANT_ID, _id: mongoose.trusted({ $ne: style._id }) }).lean();
+  assert.deepEqual(drafts.map((draft) => draft.name).sort(), ["Black Striped Knit Co-ord Set", "Camel Striped Knit Co-ord Set"]);
+  for (const draft of drafts) {
+    assert.equal(draft.status, "draft");
+    assert.equal(draft.design, "CRD-010");
+    assert.equal(draft.pricePaise, 349900);
+    assert.equal(draft.category, "co-ords");
+    assert.deepEqual((await Sku.find({ styleId: draft._id }).lean()).map((sku) => sku.size).sort(), ["L", "M", "S"]);
+  }
+  const camelDraft = drafts.find((draft) => draft.attributes.colour === "camel");
+  assert.deepEqual(camelDraft.images, camel.outputs.map((output) => output.url), "the live piece's photo order");
+
+  // The camel model photo made again, right this time: it replaces the old one on the draft too.
+  camelGoesWrong = false;
+  const remade = await client(`/api/studio/jobs/${camel._id}/remake`, { method: "POST", body: { key: "colour-1" } });
+  assert.equal(remade.status, 200, JSON.stringify(remade.data));
+  await drain(app.handlers, { now });
+  const after = await StudioJob.findById(camel._id).lean();
+  assert.equal(after.outputs[0].colourCheck.verdict, "close");
+  assert.notEqual(after.outputs[0].url, camel.outputs[0].url, "a new file, so no cache shows the old photo");
+  assert.ok(after.outputs[0].costUsd > camel.outputs[0].costUsd, "both makes are counted");
+  const draftAfter = await Style.findById(camelDraft._id).lean();
+  assert.deepEqual(draftAfter.images, [after.outputs[0].url, camel.outputs[1].url]);
+  assert.equal((await client(`/api/studio/jobs/${black._id}/remake`, { method: "POST", body: { key: "nope" } })).status, 404);
+});

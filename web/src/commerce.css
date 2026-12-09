@@ -486,3 +486,15 @@ tr.clickable:hover td { background: color-mix(in srgb, var(--accent) 6%, transpa
 .hero-option-name { font-size: 12px; font-weight: 600; line-height: 1.2; }
 .hero-option small { font-size: 11px; color: var(--muted, #777); }
 .hero-option-n { position: absolute; top: 10px; left: 10px; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-weight: 700; font-size: 12px; }
+
+/* Add colours: the live piece's photos to recolour, and the colour check on each made photo. */
+.colour-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; margin-bottom: 10px; }
+.colour-photos label { display: grid; gap: 4px; border: 2px solid var(--border); border-radius: 8px; padding: 4px; cursor: pointer; font-size: 12px; }
+.colour-photos label.on { border-color: var(--accent); }
+.colour-photos img { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; border-radius: 6px; }
+.colour-check { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; padding: 3px 8px 3px 3px; border-radius: 999px; border: 1px solid var(--border); width: fit-content; }
+.colour-check img { width: 26px; height: 26px; object-fit: cover; border-radius: 999px; }
+.colour-check i { width: 16px; height: 16px; border-radius: 999px; border: 1px solid var(--muted); display: inline-block; }
+.colour-check.close { color: #1f7a3d; border-color: #1f7a3d; }
+.colour-check.check { color: #9a6200; border-color: #c88a1a; }
+.colour-check.off { color: #b42318; border-color: #b42318; }

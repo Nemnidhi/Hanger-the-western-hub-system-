@@ -5,7 +5,7 @@ import { shiprocketFromConfig } from "./shipping/shiprocket.js";
 import { copywriterFromConfig } from "./studio/copywriter.js";
 import { cutoutFromConfig, photoroomFromConfig } from "./studio/photoroom.js";
 import { geminiFromConfig } from "./studio/gemini.js";
-import { createStandInCopywriter, createStandInImages } from "./studio/standIn.js";
+import { createStandInCopywriter, createStandInGemini, createStandInImages } from "./studio/standIn.js";
 
 /** The outside services, built once per process from the settings. Tests pass a stand-in fetch. */
 export function createServices(config, { fetchImpl } = {}) {
@@ -20,6 +20,6 @@ export function createServices(config, { fetchImpl } = {}) {
     copywriter: copywriterFromConfig(config, fetchImpl) || (config.STUDIO_STAND_IN ? createStandInCopywriter() : null),
     // The cheaper routes: Photoroom's cut-out for the white and backdrop photos, Gemini for model photos.
     studioCutout: cutoutFromConfig(config, fetchImpl),
-    studioGemini: geminiFromConfig(config, fetchImpl),
+    studioGemini: geminiFromConfig(config, fetchImpl) || (config.STUDIO_STAND_IN && config.STUDIO_STAND_IN_GEMINI ? createStandInGemini() : null),
   };
 }

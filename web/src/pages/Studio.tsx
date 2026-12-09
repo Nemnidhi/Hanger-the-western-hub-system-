@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { api, can, type Me } from "../api";
 import { uploadPhoto } from "../photos";
 import { Notice, useLoad, useRun } from "../ui";
-import type { Style, StudioCopy, StudioJob, StudioKind, StudioReady } from "../types";
+import type { ColourCheck, Style, StudioCopy, StudioJob, StudioKind, StudioReady } from "../types";
 
 // The photo studio: staff take a plain photo of a piece (hanger, flat, on a person), and the system
 // makes the shop's photos (clean white, the brand backdrop, and on request an AI model or ghost
@@ -58,6 +58,7 @@ export function Studio({ me }: { me: Me }) {
         <div className="studio-side">
           {canWrite && <NewPiece styles={styles.data?.styles || []} ready={ready} onStarted={(job) => (list.reload(), choose(job._id))} />}
           {canWrite && <SupplierImport ready={ready} onStarted={list.reload} />}
+          {canWrite && <AddColours styles={styles.data?.styles || []} ready={ready} onStarted={list.reload} />}
           <section className="card">
             <h2>Recent</h2>
             {jobs.length === 0 && <p className="muted small-text">Nothing yet. Start with a photo of a piece.</p>}
@@ -69,7 +70,7 @@ export function Studio({ me }: { me: Me }) {
                     <button className={job._id === openId ? "on" : ""} onClick={() => choose(job._id)}>
                       <img src={thumb} alt="" />
                       <span>
-                        <strong>{job.copy?.name || "New piece"}</strong>
+                        <strong>{job.recolour ? `${job.recolour.fromCode} in ${job.draft?.colour || "a new colour"}` : job.copy?.name || "New piece"}</strong>
                         <span className="muted small-text">
                           {ago(job.createdAt)} · {job.status === "working" ? "making…" : job.draft?.state === "made" ? "draft piece made" : job.draft?.state === "failed" ? "draft not made" : job.appliedTo ? "applied" : "ready to check"}
                         </span>
@@ -126,7 +127,7 @@ const rs = (value: number) => `Rs ${value < 10 ? value.toFixed(1) : Math.round(v
  * over the piece. "Use, and cut another" keeps the photo open for the next piece (the back). The crop is
  * made at the photo's full size, so nothing is blurred more than it has to be.
  */
-function CropDialog({ file, onDone, onCancel, onMore }: { file: File; onDone: (file: File) => void; onCancel: () => void; onMore?: (file: File) => void }) {
+function CropDialog({ file, onDone, onCancel, onMore, heading, hint, moreLabel }: { file: File; onDone: (file: File) => void; onCancel: () => void; onMore?: (file: File) => void; heading?: string; hint?: string; moreLabel?: string }) {
   // The photo shown while cropping: a blob: address (the staff app's CSP allows blob: images for this).
   const [url, setUrl] = useState("");
   useEffect(() => {
@@ -182,9 +183,13 @@ function CropDialog({ file, onDone, onCancel, onMore }: { file: File; onDone: (f
   return (
     <div className="dialog-backdrop" role="presentation">
       <div className="dialog crop-dialog" role="dialog" aria-modal="true" aria-label="Crop the piece">
-        <h2>{cut ? `Crop piece ${cut + 1}` : "Crop the piece"}</h2>
+        <h2>{heading || (cut ? `Crop piece ${cut + 1}` : "Crop the piece")}</h2>
         <p className="muted small-text">
-          Drag a box around the piece. Leave out logos, text and other pieces. Front and back in one picture? Box the front, choose <b>Use, and cut another</b>, then box the back.
+          {hint || (
+            <>
+              Drag a box around the piece. Leave out logos, text and other pieces. Front and back in one picture? Box the front, choose <b>Use, and cut another</b>, then box the back.
+            </>
+          )}
           {cut ? ` ${cut} cut so far.` : ""}
         </p>
         <div className="crop-area" onPointerDown={down} onPointerMove={move} onPointerUp={up}>
@@ -198,7 +203,7 @@ function CropDialog({ file, onDone, onCancel, onMore }: { file: File; onDone: (f
           </button>
           {onMore && (
             <button className="btn" onClick={() => use(false, true)} disabled={!box || box.w < 20 || box.h < 20}>
-              Use, and cut another
+              {moreLabel || "Use, and cut another"}
             </button>
           )}
           {!cut && (
@@ -684,6 +689,212 @@ function SupplierImport({ ready, onStarted }: { ready: StudioReady | undefined; 
   );
 }
 
+interface ColourBox {
+  id: number;
+  file: File;
+  preview: string;
+  colour: string;
+  make: boolean;
+}
+
+/**
+ * New colours of a piece already live: the supplier's picture shows the same design in several colours
+ * on hangers. Staff box each colour and name it; for each ticked colour the AI recolours the live
+ * piece's own photos (same model, pose and light) to match the box, the colour check compares each new
+ * photo with the box, and a draft piece is made at the live piece's price and sizes in the same design
+ * group (the website shows them as colour choices). Staff add stock and put each colour live.
+ */
+function AddColours({ styles, ready, onStarted }: { styles: Style[]; ready: StudioReady | undefined; onStarted: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [styleId, setStyleId] = useState("");
+  const [options, setOptions] = useState<{ style: { code: string; name: string; colour: string; pricePaise: number; sizes: string[] }; photos: { url: string; kind: string; part: string; model: boolean; suggested: boolean }[] } | null>(null);
+  const [photos, setPhotos] = useState<string[]>([]);
+  const [picture, setPicture] = useState<File | null>(null);
+  const [boxes, setBoxes] = useState<ColourBox[]>([]);
+  const [cropping, setCropping] = useState(false);
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState("");
+  const [started, setStarted] = useState("");
+  const nextId = useRef(1);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => () => boxes.forEach((box) => URL.revokeObjectURL(box.preview)), []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const live = useMemo(() => styles.filter((style) => style.status === "live" && style.images.length).sort((a, b) => a.code.localeCompare(b.code)), [styles]);
+  const gemini = ready?.prices?.gemini ?? null;
+  const chosen = boxes.filter((box) => box.make);
+  const each = gemini == null ? 0 : photos.length * gemini + (ready?.prices?.copy ?? 0);
+  const total = each * chosen.length;
+  const limit = ready?.monthlyLimit || 0;
+  const spent = ready?.spentThisMonth || 0;
+
+  async function pickStyle(id: string) {
+    setStyleId(id);
+    setOptions(null);
+    setPhotos([]);
+    setError("");
+    if (!id) return;
+    try {
+      const found = await api<NonNullable<typeof options>>(`/api/studio/colours/${id}`);
+      setOptions(found);
+      const suggested = found.photos.filter((photo) => photo.suggested).map((photo) => photo.url);
+      setPhotos((suggested.length ? suggested : found.photos.map((photo) => photo.url)).slice(0, 6));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    }
+  }
+
+  async function choosePicture(files: FileList | null) {
+    const file = files?.[0];
+    if (input.current) input.current.value = "";
+    if (!file) return;
+    try {
+      // A copy in memory: a phone's file picker can take back access to a picked file later.
+      setPicture(new File([await file.arrayBuffer()], file.name, { type: file.type }));
+      setCropping(true);
+    } catch {
+      setError("The picture could not be read; choose it again.");
+    }
+  }
+
+  const addBox = (file: File) => setBoxes((list) => [...list, { id: nextId.current++, file, preview: URL.createObjectURL(file), colour: "", make: true }].slice(0, 8));
+  const change = (id: number, patch: Partial<ColourBox>) => setBoxes((list) => list.map((box) => (box.id === id ? { ...box, ...patch } : box)));
+  const remove = (id: number) =>
+    setBoxes((list) => {
+      const gone = list.find((box) => box.id === id);
+      if (gone) URL.revokeObjectURL(gone.preview);
+      return list.filter((box) => box.id !== id);
+    });
+  const togglePhoto = (url: string) => setPhotos((list) => (list.includes(url) ? list.filter((item) => item !== url) : [...list, url].slice(0, 6)));
+
+  async function start() {
+    if (!styleId || !options) return setError("Choose the live piece first.");
+    if (!photos.length) return setError("Tick at least one of the piece's photos to make in the new colours.");
+    if (!chosen.length) return setError("Box at least one colour in the supplier's picture and tick it.");
+    const unnamed = chosen.find((box) => !/^[\p{L} -]{2,40}$/u.test(box.colour.trim()));
+    if (unnamed) return setError("Name each ticked colour in words (black, camel, dark brown).");
+    if (chosen.some((box) => box.colour.trim().toLowerCase() === options.style.colour.toLowerCase())) return setError(`${options.style.code} is already ${options.style.colour}: untick that colour.`);
+    if (limit > 0 && spent + total > limit) return setError(`This would pass this month's studio limit (${rs(spent)} spent of ${rs(limit)}, these about ${rs(total)}). Fewer photos or colours, or raise the limit in Settings.`);
+    setError("");
+    setRunning(true);
+    try {
+      const colours = [];
+      for (const box of chosen) colours.push({ colour: box.colour.trim().toLowerCase(), image: await uploadPhoto(box.file) });
+      const result = await api<{ jobs: StudioJob[] }>("/api/studio/colours", { method: "POST", body: { styleId, colours, photos } });
+      setStarted(`${result.jobs.length} colour${result.jobs.length === 1 ? "" : "s"} of ${options.style.code} started: they appear under Recent, and as drafts in Catalogue when done.`);
+      setBoxes((list) => list.filter((box) => !box.make));
+      onStarted();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setRunning(false);
+    }
+  }
+
+  if (!open) {
+    return (
+      <section className="card">
+        <h2>Add colours to a live piece</h2>
+        <p className="muted small-text">The supplier&apos;s picture shows a live piece in more colours? Box each colour: the AI makes the piece&apos;s own photos in that colour (same model, pose and light), checks the colour, and makes a draft of each.</p>
+        <button className="btn" onClick={() => setOpen(true)} disabled={gemini == null}>
+          {gemini == null ? "Needs Gemini connected" : "Add colours"}
+        </button>
+      </section>
+    );
+  }
+
+  return (
+    <section className="card add-colours">
+      <div className="detail-head">
+        <h2>Add colours to a live piece</h2>
+        <button className="btn small" onClick={() => setOpen(false)} disabled={running}>
+          Close
+        </button>
+      </div>
+      {cropping && picture && (
+        <CropDialog
+          file={picture}
+          heading={`Box colour ${boxes.length + 1}`}
+          hint="Drag a box round one colour of the piece on its hanger (the whole set of that colour, nothing of the next one). Then Box the next colour, until all are done."
+          moreLabel="Box the next colour"
+          onCancel={() => setCropping(false)}
+          onMore={addBox}
+          onDone={(file) => {
+            addBox(file);
+            setCropping(false);
+          }}
+        />
+      )}
+      <div className="field">
+        <label htmlFor="colours-style">1. The live piece</label>
+        <select id="colours-style" className="input" value={styleId} onChange={(event) => void pickStyle(event.target.value)} disabled={running}>
+          <option value="">Choose…</option>
+          {live.map((style) => (
+            <option key={style._id} value={style._id}>
+              {style.code} · {style.name}
+              {style.attributes?.colour ? ` (${style.attributes.colour})` : ""}
+            </option>
+          ))}
+        </select>
+      </div>
+      {options && (
+        <>
+          <p className="muted small-text">
+            2. Its photos to make in each new colour ({photos.length} ticked): {options.photos.some((photo) => photo.suggested) ? "its model photos and the piece alone are ticked." : "photos added by hand: tick the ones to recolour."}
+          </p>
+          <div className="colour-photos">
+            {options.photos.map((photo) => (
+              <label key={photo.url} className={photos.includes(photo.url) ? "on" : ""}>
+                <img src={photo.url} alt="" />
+                <span className="check">
+                  <input type="checkbox" checked={photos.includes(photo.url)} onChange={() => togglePhoto(photo.url)} disabled={running} /> {photo.model ? "Model" : photo.kind === "product" || photo.kind === "ghost" ? "Alone" : "Photo"}
+                </span>
+              </label>
+            ))}
+          </div>
+          <p className="muted small-text">3. The supplier&apos;s picture of the colours, and a box round each colour.</p>
+          <ul className="import-rows">
+            {boxes.map((box) => (
+              <li key={box.id} className={box.make ? "" : "off"}>
+                <img src={box.preview} alt="" />
+                <div className="import-row-body">
+                  <input className="input" value={box.colour} onChange={(event) => change(box.id, { colour: event.target.value })} placeholder="Colour: black, camel, dark brown" aria-label="This box's colour" disabled={running} />
+                </div>
+                <div className="import-row-actions">
+                  <label className="check">
+                    <input type="checkbox" checked={box.make} onChange={(event) => change(box.id, { make: event.target.checked })} disabled={running} /> Make
+                  </label>
+                  <button className="btn small" onClick={() => remove(box.id)} aria-label="Leave this colour out" disabled={running}>
+                    ×
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <div className="row wrap">
+            <label className="shot-add import-add">
+              <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => void choosePicture(event.target.files)} />
+              <span>{picture ? "+ Another picture" : "+ Choose the supplier's picture"}</span>
+            </label>
+            {picture && (
+              <button className="btn small" onClick={() => setCropping(true)} disabled={running}>
+                Box more colours
+              </button>
+            )}
+          </div>
+          <p className="muted small-text">
+            {chosen.length} colour{chosen.length === 1 ? "" : "s"} × {photos.length} photo{photos.length === 1 ? "" : "s"}: about <strong>{rs(total)}</strong> ({rs(each)} a colour). {limit > 0 ? `This month: ${rs(spent)} of ${rs(limit)}.` : `This month so far: ${rs(spent)}.`} Each becomes a draft at {rs(options.style.pricePaise / 100)}, sizes {options.style.sizes.join(", ") || "FREE"}, beside {options.style.code} on the website once live. Check each photo&apos;s colour against its box before you use it.
+          </p>
+        </>
+      )}
+      <Notice>{error}</Notice>
+      {started && <Notice tone="">{started}</Notice>}
+      <button className="btn primary" onClick={() => void start()} disabled={running || !options || !chosen.length}>
+        {running ? "Starting…" : `Make ${chosen.length || ""} colour${chosen.length === 1 ? "" : "s"}`.replace("  ", " ")}
+      </button>
+    </section>
+  );
+}
+
 /** "white, grey / Black" -> ["white", "grey", "black"]. */
 const colourList = (text: string) => [...new Set(text.split(/[,/;]+/).map((colour) => colour.trim().toLowerCase()).filter(Boolean))].slice(0, 8);
 
@@ -813,13 +1024,20 @@ function JobView({ job, styles, canWrite, canEditStyles, onChanged, usdInr }: { 
 
   const jobCost = job.outputs.reduce((sum, output) => sum + (output.costUsd || 0), 0) + (job.copyCostUsd || 0);
   const photos = [
-    ...job.sources.map((url, index) => ({ key: url, url, label: index === 0 ? "Your photo" : `Your photo ${index + 1}`, status: "done" as const, generated: false, error: "" })),
-    ...job.outputs.map((output) => ({ key: output.key || output.kind, url: output.url, label: output.label || KIND_LABEL[output.kind], status: output.status, generated: output.generated, error: output.error })),
+    ...job.sources.map((url, index) => ({ key: url, url, label: job.recolour ? "The supplier's box (the colour to match)" : index === 0 ? "Your photo" : `Your photo ${index + 1}`, status: "done" as const, generated: false, error: "", check: null as ColourCheck | null, remakable: false })),
+    ...job.outputs.map((output) => ({ key: output.key || output.kind, url: output.url, label: output.label || KIND_LABEL[output.kind], status: output.status, generated: output.generated, error: output.error, check: output.colourCheck || null, remakable: Boolean(job.recolour && output.ref) })),
   ];
+  const remake = (key: string) => run(async () => (await api(`/api/studio/jobs/${job._id}/remake`, { method: "POST", body: { key } }), onChanged()));
 
   return (
     <div className="studio-job">
-      {job.draft?.state === "made" && (
+      {job.recolour && job.draft?.state === "made" && (
+        <Notice tone="warn">
+          New colour of {job.recolour.fromCode}: a draft piece{styles.find((style) => style._id === job.draft?.styleId) ? ` (${styles.find((style) => style._id === job.draft?.styleId)!.code} · ${styles.find((style) => style._id === job.draft?.styleId)!.name})` : ""} at the live piece&apos;s price and sizes, in its design group. Check each photo&apos;s colour against the supplier&apos;s box (first), make again any that is off, then in <a href="#catalogue">Catalogue</a> add the stock and put it live.
+        </Notice>
+      )}
+      {job.recolour && job.status === "working" && <Notice tone="">Making {job.recolour.fromCode}&apos;s photos in {job.draft?.colour || "the new colour"}; the draft piece is made when they are done.</Notice>}
+      {!job.recolour && job.draft?.state === "made" && (
         <Notice tone="warn">
           From the bulk import: this made a draft piece{job.copy?.name ? ` (${job.copy.name})` : ""} at a Rs 1 placeholder price. In <a href="#catalogue">Catalogue</a>, set its selling price, quantity, sizes and colour, check the AI photos match the real piece, then put it live.
         </Notice>
@@ -862,11 +1080,24 @@ function JobView({ job, styles, canWrite, canEditStyles, onChanged, usdInr }: { 
                 <figcaption>
                   <strong>{photo.label}</strong>
                   {photo.generated && photo.status === "done" && <span className="badge warn">AI: check it matches the real piece</span>}
+                  {photo.check && photo.status === "done" && (
+                    <span className={`colour-check ${photo.check.verdict}`} title={`Colour distance ${photo.check.deltaE}${photo.check.accentDeltaE != null ? `, stripes/trims ${photo.check.accentDeltaE}` : ""} (about 2 is just visible)`}>
+                      <img src={job.sources[0]} alt="The supplier's box" />
+                      <i style={{ background: photo.check.swatch }} aria-label="Box colour" />
+                      <i style={{ background: photo.check.found }} aria-label="Colour in this photo" />
+                      {photo.check.verdict === "close" ? "Colour matches" : photo.check.verdict === "check" ? "Check the colour" : "Colour looks off"}
+                    </span>
+                  )}
                   {photo.error && photo.status !== "done" && <span className="muted small-text">{photo.error}</span>}
                   {photo.status === "done" && photo.url && (
                     <a className="small-text" href={photo.url} download={`${(job.copy?.name || "piece").replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-${String(photo.key).replace(/[^a-z0-9-]+/gi, "").slice(-24) || "photo"}.${photo.url.split(".").pop()}`}>
                       Download full size
                     </a>
+                  )}
+                  {photo.remakable && canWrite && (photo.status === "done" || photo.status === "failed") && (
+                    <button className="btn small" onClick={() => remake(String(photo.key))} disabled={busy} title="Gemini makes this photo again (about one photo's cost); the new one replaces it, also on the draft piece">
+                      Make again
+                    </button>
                   )}
                   {photo.status === "done" && photo.url && canWrite && (
                     <label className="check">

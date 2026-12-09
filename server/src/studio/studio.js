@@ -9,6 +9,7 @@ import { nextStyleCode } from "../commerce/codes.js";
 import { CATEGORIES } from "./copywriter.js";
 import { GENERATED_KINDS, MODEL_POSES } from "./photoroom.js";
 import { composeOnColour } from "./compose.js";
+import { colourCheck, swatchOf } from "./colour.js";
 
 // The photo studio's work: a studio job per piece, one queue job per photo kind and one for the
 // write-up (so a slow AI model shot never holds up the clean photo), and "apply" to put the chosen
@@ -249,6 +250,148 @@ export async function addPieceShot({ tenantId, config, services, job, now = new 
   });
 }
 
+// ---- Add colours to a live piece ------------------------------------------------------------------
+
+const titleWord = (text) => String(text || "").trim().replace(/\b\p{L}/gu, (letter) => letter.toUpperCase());
+
+/** "Wine Knit Co-ord Set" in black -> "Black Knit Co-ord Set"; a name without its colour gets it in front. */
+export function colourName(name, baseColour, colour) {
+  const plain = String(name || "").trim();
+  const was = String(baseColour || "").trim();
+  if (was) {
+    const pattern = new RegExp(`\\b${was.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
+    if (pattern.test(plain)) return plain.replace(pattern, titleWord(colour)).slice(0, 120);
+  }
+  return `${titleWord(colour)} ${plain}`.trim().slice(0, 120);
+}
+
+/**
+ * What each of a style's photos is, from the studio jobs that made them: { url: { kind, part } }.
+ * Photos staff uploaded by hand are not in it.
+ */
+async function photoKinds({ tenantId, urls }) {
+  const jobs = await StudioJob.find({ tenantId, "outputs.url": mongoose.trusted({ $in: urls }) }, { outputs: 1 }).lean();
+  const kinds = {};
+  for (const job of jobs) for (const output of job.outputs) if (urls.includes(output.url)) kinds[output.url] = { kind: output.kind, part: output.part || "" };
+  return kinds;
+}
+
+/** The photos of a live piece that "Add colours" can recolour, each with what it is. */
+export async function colourOptions({ tenantId, styleId }) {
+  const style = await Style.findOne({ _id: styleId, tenantId }).lean();
+  if (!style) throw fail(404, "Style not found", "NOT_FOUND");
+  const kinds = await photoKinds({ tenantId, urls: style.images });
+  const sizes = (await Sku.find({ tenantId, styleId: style._id }, { size: 1 }).lean()).map((sku) => sku.size);
+  return {
+    style: { _id: style._id, code: style.code, name: style.name, colour: style.attributes?.colour || "", design: style.design || "", pricePaise: style.pricePaise, sizes },
+    photos: style.images.map((url) => {
+      const found = kinds[url];
+      const kind = found?.kind || "";
+      return { url, kind, part: found?.part || "", model: kind === "model", suggested: kind === "model" || (kind === "product" && found.part === "piece") || kind === "ghost" };
+    }),
+  };
+}
+
+/**
+ * "Add colours": one studio job per colour the supplier's picture shows, each recolouring the live
+ * piece's own chosen photos (same model, pose and light) to that colour, the supplier's box of it the
+ * colour reference. Each job writes its colour's write-up and, when done, makes a draft piece copied
+ * from the live one (price, sizes, category) in the same design group, so the website shows the
+ * colours as choices of one piece.
+ */
+export async function startColourJobs({ tenantId, config, services, styleId, colours, photos, by = "", now = new Date() }) {
+  if (!services.studioGemini?.recolour) throw fail(409, "Adding colours needs Gemini connected.", "NOT_CONNECTED");
+  const style = await Style.findOne({ _id: styleId, tenantId });
+  if (!style) throw fail(404, "Style not found", "NOT_FOUND");
+  const refs = [...new Set(photos)];
+  if (!refs.length) throw fail(400, "Choose at least one of the piece's photos to make in the new colours.", "NO_PHOTOS");
+  const stranger = refs.find((url) => !style.images.includes(url) || !mediaFile(config, url));
+  if (stranger) throw fail(400, "Only the piece's own photos (uploaded to the shop) can be recoloured.", "BAD_PHOTO");
+  const seen = new Set();
+  for (const row of colours) {
+    const key = row.colour.trim().toLowerCase();
+    if (seen.has(key)) throw fail(400, `"${row.colour}" is there twice.`, "DUPLICATE_COLOUR");
+    if (key === String(style.attributes?.colour || "").trim().toLowerCase()) throw fail(400, `${style.code} is already ${row.colour}: leave that colour out.`, "SAME_COLOUR");
+    seen.add(key);
+    const media = mediaFile(config, row.image);
+    if (!media || !(await stat(media.file).catch(() => null))) throw fail(400, "Upload each colour's box first (it must be the shop's own upload).", "BAD_SOURCE");
+  }
+  const kinds = await photoKinds({ tenantId, urls: refs });
+  const plan = refs.map((url, index) => {
+    const known = kinds[url];
+    const model = !known || known.kind === "model";
+    const part = model ? "" : known.part === "detail" ? "detail" : known.kind === "product" && known.part ? known.part : "piece";
+    return { kind: model ? "model" : "product", key: `colour-${index + 1}`, source: 0, part, engine: "gemini", ref: url, label: model ? `On the model ${index + 1}` : part === "piece" ? "The piece alone (for the rail)" : part === "detail" ? "Close-up" : `The ${part} alone` };
+  });
+  const copyReady = Boolean(services.copywriter);
+  const limit = (await getSettings(tenantId)).studio?.monthlyLimit || 0;
+  if (limit > 0) {
+    const spent = inr(await studioSpendUsd({ tenantId, now }), config);
+    const cost = inr(estimateUsd(plan, { config, services, copy: copyReady }), config) * colours.length;
+    if (spent + cost > limit) throw fail(409, `This month's photo studio limit of Rs ${limit.toLocaleString("en-IN")} would be passed (Rs ${Math.round(spent).toLocaleString("en-IN")} spent, these colours about Rs ${Math.ceil(cost)}). Choose fewer photos or colours, or raise the limit in Settings.`, "STUDIO_LIMIT");
+  }
+  // Read each box's colours now (quick, on our server): the colour check compares every photo with them.
+  const swatches = [];
+  for (const row of colours) swatches.push(await swatchOf((await readSource(config, row.image)).buffer));
+  const sizes = (await Sku.find({ tenantId, styleId: style._id }, { size: 1 }).lean()).map((sku) => sku.size);
+  const design = style.design || style.code.slice(0, 24);
+  const about = String(style.description || "").replace(/\s+/g, " ").slice(0, 400);
+  return withTransaction(async (session) => {
+    // The live piece joins (or starts) the design group the new colours will share.
+    if (!style.design) {
+      await Style.updateOne({ _id: style._id, tenantId }, { $set: { design } }, { session });
+      await Sku.updateMany({ tenantId, styleId: style._id }, { $set: { metaDirty: true } }, { session });
+    }
+    const jobs = [];
+    for (const [index, row] of colours.entries()) {
+      const colour = row.colour.trim().toLowerCase();
+      const [job] = await StudioJob.create(
+        [{
+          tenantId,
+          sources: [row.image],
+          notes: [`This is the ${colour} colourway of the shop's piece "${style.name}" (${style.code}); the photo is the supplier's, on a hanger.`, about ? `About the design: ${about}` : "", `Name it like "${colourName(style.name, style.attributes?.colour, colour)}".`].filter(Boolean).join("\n").slice(0, 600),
+          createdBy: by,
+          draft: { sizes: sizes.length ? sizes : ["FREE"], colour, design, state: "waiting" },
+          recolour: { fromStyleId: style._id, fromCode: style.code, swatch: swatches[index].main, accent: swatches[index].accent },
+          outputs: plan.map((shot) => ({ ...shot, generated: true, status: "queued" })),
+          copyStatus: copyReady ? "queued" : "skipped",
+          copyError: copyReady ? "" : "Write-ups not connected",
+        }],
+        { session },
+      );
+      for (const shot of plan) await enqueue("studio.image", { jobId: String(job._id), kind: shot.kind, key: shot.key }, { maxAttempts: MAX_ATTEMPTS, session });
+      if (copyReady) await enqueue("studio.copy", { jobId: String(job._id) }, { maxAttempts: MAX_ATTEMPTS, session });
+      jobs.push(job);
+    }
+    return jobs;
+  });
+}
+
+/**
+ * "Add colours": makes one photo again (staff did not like its colour or look), within the month's
+ * studio limit. The new photo replaces the old one, also on the draft piece when it is already made.
+ */
+export async function remakeShot({ tenantId, config, services, job, key, now = new Date() }) {
+  const output = job.outputs.find((row) => keyOf(row) === key);
+  if (!output) throw fail(404, "No such photo in this job", "NOT_FOUND");
+  if (!job.recolour || !output.ref) throw fail(409, "Only a new colour's photos can be made again here.", "NOT_COLOUR");
+  if (output.status === "queued") throw fail(409, "This photo is being made.", "ALREADY");
+  if (!routeFor(output, services)) throw fail(409, "Making it again needs Gemini connected.", "NOT_CONNECTED");
+  const limit = (await getSettings(tenantId)).studio?.monthlyLimit || 0;
+  if (limit > 0) {
+    const spent = inr(await studioSpendUsd({ tenantId, now }), config);
+    if (spent + inr(estimateUsd([output], { config, services, copy: false }), config) > limit) throw fail(409, `This month's photo studio limit of Rs ${limit.toLocaleString("en-IN")} would be passed. Raise the limit in Settings.`, "STUDIO_LIMIT");
+  }
+  return withTransaction(async (session) => {
+    const fresh = await StudioJob.findOne({ _id: job._id, tenantId }).session(session);
+    const at = fresh.outputs.findIndex((row) => keyOf(row) === key);
+    Object.assign(fresh.outputs[at], { status: "queued", error: "" });
+    await fresh.save({ session });
+    await enqueue("studio.image", { jobId: String(fresh._id), kind: output.kind, key }, { maxAttempts: MAX_ATTEMPTS, session });
+    return fresh;
+  });
+}
+
 /** Queues again the parts that failed (or were skipped because a service was not connected then). */
 export async function retryStudioJob({ tenantId, services, job }) {
   const again = job.outputs.filter((output) => (output.status === "failed" || output.status === "skipped") && routeFor(output, services));
@@ -322,6 +465,9 @@ export function createStudioHandlers({ config, services }) {
           if (!cut.paid) costUsd = 0;
           const colour = output.kind === "white" ? "FFFFFF" : settings.studio?.backdrop || "F4ECE6";
           made = { buffer: await composeOnColour(cut.buffer, { kind: output.kind, colour }), mediaType: "image/jpeg" };
+        } else if (route === "gemini" && output.ref && job.recolour) {
+          // "Add colours": the live piece's own photo, recoloured to the supplier's box of this colour.
+          made = await studioGemini.recolour({ base: await readSource(config, output.ref), swatch: source, swatchHex: job.recolour.swatch, colour: job.draft?.colour || "", accent: job.recolour.accent, alone: output.kind !== "model" });
         } else if (route === "gemini") {
           const images = [await readSource(config, job.sources[0])];
           if (job.sources[1]) images.push(await readSource(config, job.sources[1]));
@@ -332,12 +478,22 @@ export function createStudioHandlers({ config, services }) {
           made = await studioImages.render({ image: source, kind: output.kind, backdrop: settings.studio?.backdrop, pose: output.pose || "standing" });
         }
         const ext = made.mediaType === "image/jpeg" ? "jpg" : made.mediaType === "image/webp" ? "webp" : "png";
-        const name = `studio-${jobId}-${key}.${ext}`;
+        // Made again: a new file name, so no phone or browser shows the old photo from its cache.
+        const before = output.url || "";
+        const name = `studio-${jobId}-${key}${before ? `-${Date.now().toString(36)}` : ""}.${ext}`;
         const dir = path.resolve(config.UPLOAD_DIR);
         await mkdir(dir, { recursive: true });
         await writeFile(path.join(dir, name), made.buffer);
         const url = `${mediaBase(config)}/media/${name}`;
-        await StudioJob.updateOne({ _id: jobId, tenantId }, { $set: { [`outputs.${index}.status`]: "done", [`outputs.${index}.url`]: url, [`outputs.${index}.error`]: "", [`outputs.${index}.costUsd`]: costUsd } });
+        // The colour check: how close the made photo's colour is to the supplier's box. A check that cannot
+        // read the photo leaves it unchecked; it never stops the photo.
+        const check = job.recolour?.swatch ? await colourCheck(made.buffer, job.recolour.swatch, job.recolour.accent).catch(() => null) : null;
+        await StudioJob.updateOne({ _id: jobId, tenantId }, { $set: { [`outputs.${index}.status`]: "done", [`outputs.${index}.url`]: url, [`outputs.${index}.error`]: "", [`outputs.${index}.costUsd`]: (before ? output.costUsd || 0 : 0) + costUsd, ...(check ? { [`outputs.${index}.colourCheck`]: check } : {}) } });
+        // A photo made again for a piece already made: the new one takes the old one's place on the piece.
+        if (before && before !== url && job.appliedTo) {
+          const swapped = await Style.updateOne({ _id: job.appliedTo, tenantId, images: before }, { $set: { "images.$": url } });
+          if (swapped.modifiedCount) await Sku.updateMany({ tenantId, styleId: job.appliedTo }, { $set: { metaDirty: true } });
+        }
         // The piece alone asked for later, for a piece already made: it goes on the piece's photos (last),
         // so the website's rail can hang it.
         if (key === PIECE_SHOT.key && job.appliedTo) {
@@ -448,12 +604,11 @@ export async function makeDraftStyle({ tenantId, jobId }) {
   const claimed = await StudioJob.updateOne({ _id: jobId, tenantId, "draft.state": "waiting" }, { $set: { "draft.state": "making" } });
   if (!claimed.modifiedCount) return null;
   try {
-    const images = job.outputs
-      .filter((output) => output.status === "done" && output.url)
-      .sort((a, b) => (DRAFT_ORDER[a.kind] ?? 9) - (DRAFT_ORDER[b.kind] ?? 9))
-      .map((output) => output.url)
-      .slice(0, 10);
+    const done = job.outputs.filter((output) => output.status === "done" && output.url);
+    // A new colour keeps the live piece's photo order; a bulk-import piece leads with its model photos.
+    const images = (job.recolour ? done : [...done].sort((a, b) => (DRAFT_ORDER[a.kind] ?? 9) - (DRAFT_ORDER[b.kind] ?? 9))).map((output) => output.url).slice(0, 10);
     if (!images.length) throw fail(409, "No photo was made for this piece; try again or make it by hand.", "NO_IMAGES");
+    if (job.recolour) return await makeColourStyle({ tenantId, job, images });
     const copy = job.copy || {};
     const category = CATEGORIES.includes(copy.category) ? copy.category : "other";
     const word = (value) => clip(value, 60);
@@ -485,6 +640,42 @@ export async function makeDraftStyle({ tenantId, jobId }) {
     await StudioJob.updateOne({ _id: jobId, tenantId }, { $set: { "draft.state": "failed", "draft.error": clip(error.message || error, 300) } });
     return null;
   }
+}
+
+/**
+ * An "Add colours" job's draft: a copy of the live piece in the new colour, with its price, sizes,
+ * category and design group, the recoloured photos, and the colour's write-up (else the live piece's
+ * words). Staff add the stock and put it live.
+ */
+async function makeColourStyle({ tenantId, job, images }) {
+  const base = await Style.findOne({ _id: job.recolour.fromStyleId, tenantId }).lean();
+  if (!base) throw fail(404, `${job.recolour.fromCode || "The live piece"} is gone, so the new colour cannot copy it.`, "NOT_FOUND");
+  const copy = job.copy || {};
+  const colour = job.draft.colour;
+  const attributes = { ...(base.attributes || {}), colour: clip(colour, 60) };
+  const fields = {
+    name: colourName(base.name, base.attributes?.colour, colour),
+    category: base.category,
+    description: clip(copy.websiteDescription || base.description, 2000),
+    outfitPart: base.outfitPart || "",
+    highlights: (base.highlights?.length ? base.highlights : copy.highlights || []).map((line) => clip(line, 80)).filter(Boolean).slice(0, 6),
+    altText: clip(copy.altText || `${colourName(base.name, base.attributes?.colour, colour)}`, 300),
+    instagramCaption: clip(copy.instagramCaption || base.social?.instagramCaption, 2200),
+    hashtags: (copy.hashtags?.length ? copy.hashtags : base.social?.hashtags || []).map((tag) => String(tag).replace(/^#/, "").trim()).filter((tag) => /^[\p{L}\p{N}_]{1,60}$/u.test(tag)).slice(0, 30),
+    design: job.draft.design || base.design || "",
+    attributes,
+  };
+  let style;
+  for (let attempt = 0; !style; attempt += 1) {
+    const code = await nextStyleCode({ tenantId, category: base.category });
+    try {
+      style = await applyStudioJob({ tenantId, job, newStyle: { code, sizes: job.draft.sizes.length ? job.draft.sizes : ["FREE"], pricePaise: base.pricePaise }, images, fields });
+    } catch (error) {
+      if (error.code !== "DUPLICATE_CODE" || attempt >= 4) throw error;
+    }
+  }
+  await StudioJob.updateOne({ _id: job._id, tenantId }, { $set: { "draft.state": "made", "draft.styleId": style._id, "draft.error": "" } });
+  return style;
 }
 
 export const isObjectId = (value) => mongoose.isValidObjectId(value);

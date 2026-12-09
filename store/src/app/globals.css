@@ -36,7 +36,10 @@ h1 em, h2 em, h3 em { font-style: italic; font-weight: 300; }
 .small { font-size: 13px; }
 .center { text-align: center; }
 :focus-visible { outline: 2px solid var(--wine); outline-offset: 3px; border-radius: 8px; }
-.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* left: 0 keeps a hidden label inside the page: inside a sideways-scrolling bar (the shop's filters) it
+   otherwise sat at its spot far to the right and made the whole page 1,048px wide on a phone, which older
+   iPhones (no overflow-x: clip) let customers drag sideways. */
+.visually-hidden { position: absolute; left: 0; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* Buttons and fields */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; border: 1px solid var(--ink); background: transparent; border-radius: 999px; padding: 13px 24px; font-weight: 600; font-size: 15px; text-decoration: none; transition: transform 0.35s var(--ease), background 0.3s, color 0.3s, box-shadow 0.3s; }
@@ -374,3 +377,9 @@ footer.site .foot-join { color: var(--wine); font-weight: 600; }
 /* The account page's top: the greeting, and who is signed in with a Sign out button beside it. */
 .account-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .account-who { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-bottom: 6px; }
+
+/* On a touch phone a box or menu under 16px makes iPhone Safari zoom in when it is tapped, and the page
+   stays shifted sideways afterwards. */
+@media (pointer: coarse) {
+  .filters select { font-size: 16px; }
+}

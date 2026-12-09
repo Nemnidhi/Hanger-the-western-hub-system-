@@ -29,6 +29,16 @@ const outputSchema = new mongoose.Schema(
     url: { type: String, default: "" },
     // AI-generated (a model or mannequin that was not in the photo): staff check the piece matches.
     generated: { type: Boolean, default: false },
+    // "Add colours": the live piece's own photo this one recolours (our /media URL), and how close the
+    // made photo's colour came to the supplier's box (swatch, the colour found, delta E, verdict).
+    ref: { type: String, default: "" },
+    colourCheck: {
+      type: new mongoose.Schema(
+        { swatch: String, found: String, deltaE: Number, share: Number, accent: String, accentFound: String, accentDeltaE: Number, verdict: { type: String, enum: ["close", "check", "off"] } },
+        { _id: false },
+      ),
+      default: null,
+    },
     error: { type: String, default: "" },
   },
   { _id: false },
@@ -85,6 +95,20 @@ const studioJobSchema = new mongoose.Schema(
           state: { type: String, enum: ["waiting", "making", "made", "failed"], default: "waiting" },
           styleId: { type: ObjectId, ref: "Style", default: null },
           error: { type: String, default: "" },
+        },
+        { _id: false },
+      ),
+      default: null,
+    },
+    // "Add colours" to a live piece: the piece its photos are recoloured from, and the main and accent
+    // colours read from the supplier's box (sources[0]) for the colour check.
+    recolour: {
+      type: new mongoose.Schema(
+        {
+          fromStyleId: { type: ObjectId, ref: "Style", required: true },
+          fromCode: { type: String, default: "" },
+          swatch: { type: String, default: "" },
+          accent: { type: String, default: "" },
         },
         { _id: false },
       ),

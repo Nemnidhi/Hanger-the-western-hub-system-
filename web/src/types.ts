@@ -324,18 +324,31 @@ export interface StudioCopy {
   writtenBy: string;
 }
 
+/** How close a recoloured photo's colour came to the supplier's box (delta E: about 2 just visible). */
+export interface ColourCheck {
+  swatch: string;
+  found: string;
+  deltaE: number;
+  accent?: string;
+  accentFound?: string;
+  accentDeltaE?: number;
+  verdict: "close" | "check" | "off";
+}
+
 export interface StudioJob {
   _id: string;
   status: "working" | "ready";
   sources: string[];
   notes: string;
   styleId: string | null;
-  outputs: { kind: StudioKind; key?: string; label?: string; source?: number; part?: string; engine?: string; costUsd?: number; status: PartStatus; url: string; generated: boolean; error: string }[];
+  outputs: { kind: StudioKind; key?: string; label?: string; source?: number; part?: string; engine?: string; costUsd?: number; status: PartStatus; url: string; generated: boolean; error: string; ref?: string; colourCheck?: ColourCheck | null }[];
   copyStatus: PartStatus;
   copyCostUsd?: number;
   preorder?: boolean;
   /** Bulk import from a supplier's pictures: the draft style the job makes by itself. */
-  draft?: { sizes: string[]; state: "waiting" | "making" | "made" | "failed"; styleId: string | null; error: string } | null;
+  draft?: { sizes: string[]; colour?: string; design?: string; state: "waiting" | "making" | "made" | "failed"; styleId: string | null; error: string } | null;
+  /** "Add colours": the live piece this colour's photos are recoloured from, and the box's colours. */
+  recolour?: { fromStyleId: string; fromCode: string; swatch: string; accent: string } | null;
   copyError: string;
   copy: StudioCopy | null;
   appliedTo: string | null;
