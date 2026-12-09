@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import { Contact, Conversation, Location, Order, OPEN_STATUSES, Sku, Style, getSettings, nextNumber } from "../models/index.js";
 import { enqueue } from "../jobs/queue.js";
+import { queuePush } from "../push/push.js";
 import { queueOutbound } from "../whatsapp/outbound.js";
 import { rateForPiece } from "./gst.js";
 import { findPincode, stateForAddress } from "./pincode.js";
@@ -214,6 +215,7 @@ export async function choosePayment({ tenantId, order, method, razorpayReady, by
   order.chatStep = "awaiting_cod_confirm";
   order.holdUntil = new Date(now.getTime() + settings.cod.confirmHours * 3600_000);
   await scheduleExpiry(order, session);
+  await queuePush("cod", order._id, { session });
   const content = band === "high" ? say.codPrepayOnly(order, settings.orderPrefix) : say.codConfirm(order, settings.orderPrefix);
   if (!options.prepaidAllowed) content.buttons = content.buttons.filter((button) => button.id !== "pay_prepaid");
   await tellCustomer({ tenantId, order, content, settings, session, now });
@@ -247,6 +249,8 @@ export async function confirmOrder({ tenantId, order, by, session, now = new Dat
   await order.save({ session });
   // The sale to Meta's Conversions API (nothing happens there unless a pixel is set on the server).
   await enqueue("meta.purchase", { orderId: String(order._id) }, { session, dedupeKey: `capi:${order._id}`, runAt: new Date(now.getTime() + 60_000) });
+  // A new online order to pack, on staff phones.
+  if (order.channel !== "store") await queuePush("order", order._id, { session });
   return order;
 }
 

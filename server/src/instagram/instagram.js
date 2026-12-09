@@ -6,6 +6,7 @@ import { cardFor, loadPieces } from "../replies/engine.js";
 import { detectIntent } from "../replies/intents.js";
 import { waIdFromPhone } from "../commerce/picks.js";
 import { enqueue, RetryableError } from "../jobs/queue.js";
+import { queuePush } from "../push/push.js";
 import { isDuplicateKeyError, withTransaction } from "../db.js";
 import { isValidMetaSignature } from "../whatsapp/signature.js";
 
@@ -265,6 +266,7 @@ export function createInstagramHandlers({ config, fetchImpl = fetch, now = () =>
         const profileDue = !thread.profileAt || (!thread.username && at - new Date(thread.profileAt) > 6 * 60 * 60 * 1000);
         const profileKey = `igprofile:${thread._id}:${thread.profileAt ? new Date(thread.profileAt).getTime() : 0}`;
         if (profileDue && !(await Job.exists({ dedupeKey: profileKey }).session(session))) await enqueue("instagram.profile", { threadId: String(thread._id) }, { session, dedupeKey: profileKey });
+        if (!echo) await queuePush("instagram", saved._id, { session });
         if (!echo && (await getSettings(tenantId, session)).replies?.instagram) await enqueue("replies.instagram", { messageId: String(saved._id) }, { session, dedupeKey: `reply-ig:${saved._id}` });
       });
     } catch (error) {
@@ -299,6 +301,7 @@ export function createInstagramHandlers({ config, fetchImpl = fetch, now = () =>
           [{ tenantId, commentId: String(value.id), mediaId, parentId, fromId, username: String(value.from?.username || ""), text: text.slice(0, 2000), at: now(), keyword }],
           { session },
         );
+        await queuePush("comment", comment._id, { session });
         if (keyword && client) await enqueue("instagram.commentReply", { commentId: String(comment._id) }, { session, dedupeKey: `igcomment:${comment._id}` });
       });
     } catch (error) {

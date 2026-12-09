@@ -119,6 +119,14 @@ const schema = z.object({
   SHIPROCKET_WEBHOOK_TOKEN: optional(z.string().min(16, "SHIPROCKET_WEBHOOK_TOKEN must be at least 16 characters")),
   // Only tests and the demo point this elsewhere (a local stand-in for Shiprocket).
   SHIPROCKET_API_BASE: z.url().default("https://apiv2.shiprocket.in/v1/external"),
+
+  // Notifications on staff phones and computers (web push). One key pair for the shop, made once with
+  // "npx web-push generate-vapid-keys"; changing it signs every device out of notifications.
+  // Empty: no push (the staff app still shows new chats and orders while it is open).
+  WEB_PUSH_PUBLIC_KEY: optional(z.string().regex(/^[A-Za-z0-9_-]{80,100}$/, "WEB_PUSH_PUBLIC_KEY: the public key from generate-vapid-keys")),
+  WEB_PUSH_PRIVATE_KEY: optional(z.string().regex(/^[A-Za-z0-9_-]{40,50}$/, "WEB_PUSH_PRIVATE_KEY: the private key from generate-vapid-keys")),
+  // Who the push services may contact about this sender: mailto: or the shop's https address.
+  WEB_PUSH_SUBJECT: optional(z.string().regex(/^(mailto:\S+@\S+|https:\/\/\S+)$/, "WEB_PUSH_SUBJECT: mailto:someone@shop or https://the-shop")),
 }).superRefine((value, ctx) => {
   const razorpay = [value.RAZORPAY_KEY_ID, value.RAZORPAY_KEY_SECRET, value.RAZORPAY_WEBHOOK_SECRET].filter(Boolean).length;
   if (razorpay && razorpay < 3) ctx.addIssue({ code: "custom", path: ["RAZORPAY_KEY_ID"], message: "Set all three Razorpay settings, or none" });
@@ -129,6 +137,7 @@ const schema = z.object({
   if (value.STYLIST_STAND_IN && live) ctx.addIssue({ code: "custom", path: ["STYLIST_STAND_IN"], message: "STYLIST_STAND_IN is for development only" });
   if ((value.META_PIXEL_ID || value.META_AD_ACCOUNT_ID) && !value.META_ADS_TOKEN) ctx.addIssue({ code: "custom", path: ["META_ADS_TOKEN"], message: "META_ADS_TOKEN is needed for META_PIXEL_ID / META_AD_ACCOUNT_ID" });
   if (Boolean(value.INSTAGRAM_ACCOUNT_ID) !== Boolean(value.INSTAGRAM_ACCESS_TOKEN)) ctx.addIssue({ code: "custom", path: ["INSTAGRAM_ACCOUNT_ID"], message: "Set INSTAGRAM_ACCOUNT_ID and INSTAGRAM_ACCESS_TOKEN together" });
+  if (Boolean(value.WEB_PUSH_PUBLIC_KEY) !== Boolean(value.WEB_PUSH_PRIVATE_KEY)) ctx.addIssue({ code: "custom", path: ["WEB_PUSH_PUBLIC_KEY"], message: "Set WEB_PUSH_PUBLIC_KEY and WEB_PUSH_PRIVATE_KEY together" });
   if (value.SHOP_CODE_STAND_IN && live) ctx.addIssue({ code: "custom", path: ["SHOP_CODE_STAND_IN"], message: "SHOP_CODE_STAND_IN is for development only" });
   if (value.SHIPPING_PROVIDER === "shiprocket") {
     for (const name of ["SHIPROCKET_EMAIL", "SHIPROCKET_PASSWORD", "SHIPROCKET_WEBHOOK_TOKEN"]) {

@@ -14,6 +14,7 @@ import { createStylistHandlers } from "./commerce/stylist.js";
 import { createAdsHandlers } from "./ads/meta.js";
 import { createInstagramHandlers } from "./instagram/instagram.js";
 import { createReplyHandlers } from "./replies/handlers.js";
+import { createPushHandlers } from "./push/push.js";
 import { Order } from "./models/index.js";
 import { withTransaction } from "./db.js";
 import { expireHold } from "./commerce/orders.js";
@@ -23,7 +24,7 @@ export function createHandlers({ config, now = () => new Date(), services = crea
   const { client, razorpay, sms, courier, fetchImpl } = services;
   return {
     // Each new inbound message also gets an "order.intake" job, in the same transaction as the message.
-    ...createWhatsAppHandlers({ config, client, now, afterInbound: ["order.intake"] }),
+    ...createWhatsAppHandlers({ config, client, now, afterInbound: ["order.intake", "push.chat"] }),
     ...createChatHandlers({ config, razorpay, now }),
     ...createPaymentHandlers({ config, razorpay, now }),
     ...createMetaCatalogHandlers({ config, fetchImpl, now }),
@@ -38,6 +39,7 @@ export function createHandlers({ config, now = () => new Date(), services = crea
     ...createAdsHandlers({ config, fetchImpl, now }),
     ...createInstagramHandlers({ config, fetchImpl, now }),
     ...createReplyHandlers({ config, now }),
+    ...createPushHandlers({ config, now, send: services.pushSend }),
     // A held cart that was not paid / confirmed / given an address in time gives its stock back.
     async "order.holdExpiry"({ orderId }) {
       await withTransaction(async (session) => {

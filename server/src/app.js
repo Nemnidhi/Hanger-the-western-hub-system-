@@ -29,6 +29,7 @@ import { createShowcaseRouter } from "./routes/showcase.js";
 import { createAdsRouter } from "./routes/ads.js";
 import { createInstagramRouter } from "./routes/instagram.js";
 import { createInstagramWebhookRouter } from "./instagram/instagram.js";
+import { createPushRouter } from "./routes/push.js";
 
 // Jobs waiting longer than this mean the worker is down or stuck: the readiness check fails so the
 // uptime monitor alerts someone.
@@ -97,6 +98,7 @@ export function createApp({ config, logger, fetchImpl, services = createServices
   app.use(createShowcaseRouter({ config }));
   app.use(createAdsRouter({ config, services }));
   app.use(createInstagramRouter({ config, fetchImpl: services.fetchImpl }));
+  app.use(createPushRouter({ config, logger, send: services.pushSend }));
 
   // The Google Merchant Center product feed (public, outside /api).
   app.use(createFeedRouter({ config }));
@@ -106,6 +108,8 @@ export function createApp({ config, logger, fetchImpl, services = createServices
   if (webDir && existsSync(path.join(webDir, "index.html"))) {
     app.use(express.static(webDir, { index: false, maxAge: "1h", setHeaders: (res, file) => {
       if (file.includes(`${path.sep}assets${path.sep}`)) res.set("Cache-Control", "public, max-age=31536000, immutable");
+      // The service worker and the install manifest are checked for updates on every visit.
+      else if (/(sw\.js|manifest\.webmanifest)$/.test(file)) res.set("Cache-Control", "no-cache");
     } }));
     app.get(/^(?!\/api\/|\/webhooks\/|\/feeds\/).*/, (req, res) => {
       res.set("Cache-Control", "no-cache");

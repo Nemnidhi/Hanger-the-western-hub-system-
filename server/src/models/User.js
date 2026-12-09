@@ -24,6 +24,17 @@ const userSchema = new mongoose.Schema(
       lastStep: { type: Number, default: -1 },
       recoveryCodeHashes: { type: [String], default: [] },
     },
+    // Which notifications reach this person's devices, and the hours they stay quiet (India time,
+    // "22:00" to "09:00"; empty: never quiet).
+    notify: {
+      chats: { type: Boolean, default: true },
+      handover: { type: Boolean, default: true },
+      instagram: { type: Boolean, default: true },
+      orders: { type: Boolean, default: true },
+      cod: { type: Boolean, default: true },
+      quietFrom: { type: String, default: "", match: /^$|^([01]\d|2[0-3]):[0-5]\d$/ },
+      quietTo: { type: String, default: "", match: /^$|^([01]\d|2[0-3]):[0-5]\d$/ },
+    },
   },
   { timestamps: true },
 );

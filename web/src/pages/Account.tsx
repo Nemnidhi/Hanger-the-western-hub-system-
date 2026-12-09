@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { api, ApiError, type Me } from "../api";
 import { roleLabel } from "../format";
+import { NotificationsCard } from "./Notifications";
 
 export function Account({ me }: { me: Me }) {
   const [current, setCurrent] = useState("");
@@ -29,13 +30,14 @@ export function Account({ me }: { me: Me }) {
   }
 
   return (
-    <div className="page" style={{ maxWidth: 520 }}>
+    <div className="page" style={{ maxWidth: 680 }}>
       <h1>My account</h1>
       <p>
         <strong>{me.user.name}</strong> · {me.user.email} · {roleLabel[me.user.role]}
         <br />
         <span className="muted">Two-step login: {me.user.twoFactorEnabled ? "on" : "off"}</span>
       </p>
+      <NotificationsCard />
       <h2 style={{ fontSize: 16, margin: "24px 0 12px" }}>Change password</h2>
       {notice && <div className={`notice ${notice.kind}`} role="status">{notice.text}</div>}
       <form onSubmit={submit}>

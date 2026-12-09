@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto
 import mongoose from "mongoose";
 import { Contact, Conversation, CustomerSession, LoginCode, Order, Sku, StockLevel, Style, getSettings, nextNumber, orderLabel } from "../models/index.js";
 import { enqueue } from "../jobs/queue.js";
+import { queuePush } from "../push/push.js";
 import { queueOutbound } from "../whatsapp/outbound.js";
 import { outfitPart, waIdFromPhone } from "./picks.js";
 import { confirmOrder, historyEntry, httpError, onlineLocation, paymentOptions, priceLines, scheduleExpiry, scoreCod } from "./orders.js";
@@ -47,7 +48,7 @@ export function publicStyle(style, skus, stock, now = new Date()) {
   return {
     code: style.code,
     slug: style.code.toLowerCase(),
-    name: style.name,
+    name: pieceName(style.name),
     category: style.category,
     part: outfitPart(style),
     description: style.description || "",
@@ -89,6 +90,26 @@ const SORTS = {
   price_low: (a, b) => shelf(b) - shelf(a) || a.pricePaise - b.pricePaise,
   price_high: (a, b) => shelf(b) - shelf(a) || b.pricePaise - a.pricePaise,
 };
+
+// Small words stay small inside a name ("Knit Cape with Belt"); the first word is always capital.
+const SMALL_WORDS = new Set(["a", "an", "and", "at", "by", "for", "in", "of", "on", "or", "the", "to", "with"]);
+
+/**
+ * A piece's name as the website shows it: every word capitalised the same way, so "Fur trim cape
+ * coat" sits beside "Faux Fur Trim Cape Coat" without looking like a mistake. A word already in
+ * capitals (a code, "LBD") and the rest of a hyphenated word ("Co-ord") are left as staff typed them.
+ */
+export function pieceName(name) {
+  return String(name || "")
+    .trim()
+    .split(/\s+/)
+    .map((word, index) => {
+      if (!word) return word;
+      if (index > 0 && SMALL_WORDS.has(word.toLowerCase())) return word.toLowerCase();
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    })
+    .join(" ");
+}
 
 /** The live collection, sold-out styles last. Filters: category, size in stock, occasion, on sale. */
 export async function shopCatalog({ tenantId, category = "", size = "", occasion = "", sale = false, sort = "new" }) {
@@ -409,6 +430,7 @@ export async function placeWebsiteOrder({ tenantId, contact, items, address, met
   order.status = "awaiting_confirmation";
   order.holdUntil = new Date(now.getTime() + settings.cod.confirmHours * 3600_000);
   await scheduleExpiry(order, session);
+  await queuePush("cod", order._id, { session });
   await order.save({ session });
   return order;
 }

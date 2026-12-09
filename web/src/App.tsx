@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, can, type Me } from "./api";
-import { roleLabel } from "./format";
 import { useShopName } from "./brand";
+import { Shell, type NavLink } from "./Shell";
+import { turnOff } from "./notify";
 import { SignIn } from "./pages/SignIn";
 import { Today } from "./pages/Today";
 import { Inbox } from "./pages/Inbox";
@@ -70,55 +71,38 @@ export function App() {
   if (route.challanId) return <Challan id={route.challanId} me={me} />;
 
   async function signOut() {
+    // A shared shop phone stops buzzing for the person who signed out.
+    await turnOff().catch(() => undefined);
     await api("/api/auth/logout", { method: "POST", body: {} }).catch(() => undefined);
     setMe(null);
   }
 
-  const links: { id: Page; label: string; show: boolean }[] = [
-    { id: "today", label: "Today", show: can(me, "orders:read") },
-    { id: "inbox", label: "Chats", show: can(me, "inbox:read") },
-    { id: "instagram", label: "Instagram", show: can(me, "inbox:read") },
-    { id: "orders", label: "Orders", show: can(me, "orders:read") },
-    { id: "counter", label: "Counter", show: can(me, "orders:write") },
-    { id: "trial", label: "Trial room", show: can(me, "catalog:read") },
-    { id: "catalogue", label: "Catalogue", show: can(me, "catalog:read") },
-    { id: "studio", label: "Photo studio", show: can(me, "catalog:write") || can(me, "studio:use") },
-    { id: "stock", label: "Stock", show: can(me, "stock:read") },
-    { id: "reports", label: "Reports", show: can(me, "reports:read") },
-    { id: "ads", label: "Ads", show: can(me, "reports:read") },
-    { id: "buying", label: "Buying", show: can(me, "reports:read") },
-    { id: "customers", label: "Customers", show: can(me, "orders:read") },
-    { id: "broadcasts", label: "Broadcasts", show: can(me, "broadcasts:send") },
-    { id: "templates", label: "Templates", show: can(me, "templates:read") },
-    { id: "settings", label: "Settings", show: can(me, "settings:read") },
-    { id: "team", label: "Team", show: can(me, "users:manage") },
-    { id: "account", label: "My account", show: true },
+  const links: (NavLink & { id: Page; show: boolean })[] = [
+    { id: "today", label: "Today", icon: "today", group: "Sell", show: can(me, "orders:read") },
+    { id: "counter", label: "Counter", icon: "counter", group: "Sell", show: can(me, "orders:write") },
+    { id: "orders", label: "Orders", icon: "orders", group: "Sell", show: can(me, "orders:read") },
+    { id: "trial", label: "Trial room", icon: "trial", group: "Sell", show: can(me, "catalog:read") },
+    { id: "customers", label: "Customers", icon: "customers", group: "Sell", show: can(me, "orders:read") },
+    { id: "inbox", label: "Chats", icon: "chats", group: "Chat", show: can(me, "inbox:read") },
+    { id: "instagram", label: "Instagram", icon: "instagram", group: "Chat", show: can(me, "inbox:read") },
+    { id: "broadcasts", label: "Broadcasts", icon: "broadcasts", group: "Chat", show: can(me, "broadcasts:send") },
+    { id: "templates", label: "Templates", icon: "templates", group: "Chat", show: can(me, "templates:read") },
+    { id: "catalogue", label: "Catalogue", icon: "hanger", group: "Products", show: can(me, "catalog:read") },
+    { id: "studio", label: "Photo studio", icon: "studio", group: "Products", show: can(me, "catalog:write") || can(me, "studio:use") },
+    { id: "stock", label: "Stock", icon: "stock", group: "Products", show: can(me, "stock:read") },
+    { id: "buying", label: "Buying", icon: "buying", group: "Products", show: can(me, "reports:read") },
+    { id: "reports", label: "Reports", icon: "reports", group: "Grow", show: can(me, "reports:read") },
+    { id: "ads", label: "Ads", icon: "ads", group: "Grow", show: can(me, "reports:read") },
+    { id: "settings", label: "Settings", icon: "settings", group: "Shop", show: can(me, "settings:read") },
+    { id: "team", label: "Team", icon: "team", group: "Shop", show: can(me, "users:manage") },
+    { id: "account", label: "My account", icon: "account", group: "You", show: true },
   ];
   const visible = links.filter((link) => link.show);
   const current = visible.some((link) => link.id === route.page) ? route.page : visible[0].id;
   const fullHeight = current === "inbox" || current === "orders" || current === "instagram";
 
   return (
-    <div className="shell">
-      <nav className="nav" aria-label="Main">
-        <div className="brand">
-          {shopName}<span className="muted"> · staff</span>
-        </div>
-        {visible.map((link) => (
-          <a key={link.id} href={`#${link.id}`} className={current === link.id ? "active" : ""} aria-current={current === link.id ? "page" : undefined}>
-            {link.label}
-          </a>
-        ))}
-        <div className="spacer" />
-        <div className="who">
-          <div>{me.user.name}</div>
-          <div className="muted">{roleLabel[me.user.role]}</div>
-        </div>
-        <button className="btn small" onClick={signOut}>
-          Sign out
-        </button>
-      </nav>
-      <main style={{ minHeight: 0, overflow: fullHeight ? "hidden" : "auto" }}>
+    <Shell me={me} shopName={shopName} links={visible} current={current} fullHeight={fullHeight} onSignOut={signOut}>
         {current === "today" && <Today me={me} />}
         {current === "inbox" && <Inbox me={me} />}
         {current === "orders" && <Orders me={me} />}
@@ -137,7 +121,6 @@ export function App() {
         {current === "settings" && <SettingsPage me={me} />}
         {current === "team" && <Team me={me} />}
         {current === "account" && <Account me={me} />}
-      </main>
-    </div>
+    </Shell>
   );
 }

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { Contact, Conversation, Message, Order, getSettings } from "../models/index.js";
 import { withTransaction } from "../db.js";
 import { RetryableError } from "../jobs/queue.js";
+import { queuePush } from "../push/push.js";
 import { queueOutbound } from "../whatsapp/outbound.js";
 import { asJobError } from "../studio/copywriter.js";
 import { bestSize, customerProfile, loadCandidates, orderSizes, pickLocation } from "./picks.js";
@@ -232,11 +233,13 @@ export function createStylistHandlers({ config, stylist = stylistFromConfig(conf
           await queueOutbound({ tenantId, session }, { conversationId: conversation._id, content: { ...content, replyTo: message._id } });
         }
         if (answer.handoff) {
+          const offUntil = new Date(at.getTime() + (setup.handoffHours ?? 24) * HOUR_MS);
           await Conversation.updateOne(
             { _id: conversation._id },
-            { $set: { stylistOffUntil: new Date(at.getTime() + (setup.handoffHours ?? 24) * HOUR_MS), stylistNote: `${answer.reason.replace(/_/g, " ")}: ${answer.note || ""}`.slice(0, 300), status: "open" }, $inc: { unread: 1 } },
+            { $set: { stylistOffUntil: offUntil, stylistNote: `${answer.reason.replace(/_/g, " ")}: ${answer.note || ""}`.slice(0, 300), status: "open" }, $inc: { unread: 1 } },
             { session },
           );
+          await queuePush("handover", conversation._id, { session, key: `${conversation._id}:${offUntil.getTime()}` });
         }
       });
     },

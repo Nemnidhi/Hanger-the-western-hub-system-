@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import { Contact, Conversation, InstagramMessage, InstagramThread, Message, ReplyLog, getSettings } from "../models/index.js";
 import { withTransaction } from "../db.js";
 import { enqueue } from "../jobs/queue.js";
+import { queuePush } from "../push/push.js";
 import { queueOutbound } from "../whatsapp/outbound.js";
 import { queueInstagramMessage } from "../instagram/instagram.js";
 import { decideReply, introFor, logReply } from "./engine.js";
@@ -106,6 +107,7 @@ export function createReplyHandlers({ config, now = () => new Date() }) {
           update.$inc = { unread: 1 };
         }
         await Conversation.updateOne({ _id: conversation._id }, update, { session });
+        if (decision.handoff) await queuePush("handover", conversation._id, { session, key: `${conversation._id}:${set.stylistOffUntil.getTime()}` });
         await logReply({ tenantId, channel: "whatsapp", decision, ref: message._id, at, session });
       });
     },
@@ -182,6 +184,7 @@ export function createReplyHandlers({ config, now = () => new Date() }) {
           update.$inc = { unread: 1 };
         }
         await InstagramThread.updateOne({ _id: thread._id }, update, { session });
+        if (decision.handoff) await queuePush("ighandover", thread._id, { session, key: `${thread._id}:${set.assistantOffUntil.getTime()}` });
         await logReply({ tenantId, channel: "instagram", decision, ref: message._id, at, session });
       });
     },
