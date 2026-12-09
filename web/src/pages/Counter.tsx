@@ -241,7 +241,7 @@ export function Counter() {
       <div className="page">
         <h1>Counter</h1>
         <Notice tone="warn">
-          No store is set up yet. Add one in <a href="#settings">Settings</a> (kind: store).
+          No store is set up yet. Add one in <a href="#settings/locations">Settings</a> (kind: store).
         </Notice>
       </div>
     );
@@ -542,7 +542,7 @@ export function Counter() {
                 </>
               ) : (
                 <p className="small-text muted">
-                  Take {rupees(due)} on the shop's UPI. To show a QR with the amount here, add the shop's UPI ID in <a href="#settings">Settings</a> (Website and contact).
+                  Take {rupees(due)} on the shop's UPI. To show a QR with the amount here, add the shop's UPI ID in <a href="#settings/website">Settings</a> (Website and contact).
                 </p>
               )}
             </div>

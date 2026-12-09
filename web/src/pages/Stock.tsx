@@ -60,7 +60,7 @@ export function Stock({ me }: { me: Me }) {
       <Notice>{styles.error || locations.error}</Notice>
       {!locs.length && locations.data && (
         <Notice tone="warn">
-          Add a location first in <a href="#settings">Settings</a>.
+          Add a location first in <a href="#settings/locations">Settings</a>.
         </Notice>
       )}
       {locs.length > 0 && tab === "receive" && <ItemsForm mode="receive" sizes={sizes} locs={locs} suppliers={suppliers.data?.suppliers || []} onDone={styles.reload} />}

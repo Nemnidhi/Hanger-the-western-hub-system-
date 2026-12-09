@@ -2,6 +2,10 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api } from "./api";
 
 /** Runs an action with a busy flag and a readable error. */
+/** A page with unsaved changes can stop the app from switching page: it returns false (after putting the
+ *  address back) to stay. The app asks it on every address change, before anything else. */
+export const leaveGuard: { current: null | (() => boolean) } = { current: null };
+
 export function useRun() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

@@ -3,6 +3,7 @@ import { api, ApiError, can, type Me } from "./api";
 import { useShopName } from "./brand";
 import { Shell, type NavLink } from "./Shell";
 import { turnOff } from "./notify";
+import { leaveGuard } from "./ui";
 import { SignIn } from "./pages/SignIn";
 import { Today } from "./pages/Today";
 import { Inbox } from "./pages/Inbox";
@@ -53,7 +54,10 @@ export function App() {
 
   useEffect(() => {
     loadMe();
-    const onHash = () => setRoute(readHash());
+    const onHash = () => {
+      if (leaveGuard.current && !leaveGuard.current()) return;
+      setRoute(readHash());
+    };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, [loadMe]);

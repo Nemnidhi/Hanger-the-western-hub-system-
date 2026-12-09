@@ -1,59 +1,407 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { LoyaltyForm } from "./Customers";
 import { BuyingForm } from "./Buying";
 import { BriefForm } from "./Brief";
 import { DEFAULT_LOOK, TAG_SIZES, type TagLook } from "../tags";
 import { TagPreview } from "./Tags";
 import { api, can, type Me } from "../api";
-import { Dialog, Notice, toPaise, useLoad, useRun } from "../ui";
+import { Dialog, Notice, leaveGuard, toPaise, useLoad, useRun } from "../ui";
 import type { Location, PickPart, PickSettings, Settings, Supplier } from "../types";
 
-// The owner's settings: business and GST details, cash-on-delivery rules, locations and suppliers.
+type TabId = "shop" | "website" | "chats" | "products" | "customers";
+const TABS: { id: TabId; label: string }[] = [
+  { id: "shop", label: "Shop" },
+  { id: "website", label: "Website" },
+  { id: "chats", label: "Chats" },
+  { id: "products", label: "Products" },
+  { id: "customers", label: "Customers" },
+];
+
+type SettingsData = { settings: Settings; paymentsReady: boolean; courierReady: boolean };
+type Ctx = SettingsData & { me: Me; canWrite: boolean; onSaved: () => void; locations: ReturnType<typeof useLoad<{ locations: Location[] }>> };
+type SectionDef = { id: string; tab: TabId; title: string; words: string; summary: (c: Ctx) => string; body: (c: Ctx) => ReactNode };
+
+const onOff = (value: boolean | undefined) => (value ? "On" : "Off");
+const rs = (paise: number) => `Rs ${(paise / 100).toLocaleString("en-IN")}`;
+const hhmm = (hour: number, minute = 0) => `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+const join = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).join(" · ");
+
+/** Every settings section: its tab, a one-line summary of what is saved, and words "Find a setting" matches. */
+const SECTIONS: SectionDef[] = [
+  {
+    id: "business",
+    tab: "shop",
+    title: "Business and GST",
+    words: "brand name city what you sell website colour about legal name invoices gstin gst registered address order number prefix hsn",
+    summary: ({ settings: s }) => join(s.brandName, s.gstin ? `GSTIN ${s.gstin}` : "GSTIN not set", `order numbers ${s.orderPrefix || "ORD"}-…`),
+    body: (c) => <BusinessForm settings={c.settings} canWrite={c.canWrite} onSaved={c.onSaved} />,
+  },
+  {
+    id: "cod",
+    tab: "shop",
+    title: "Cash on delivery",
+    words: "cod cash on delivery risk score band prepaid only confirm medium risk limit",
+    summary: ({ settings: s }) => ((s.cod?.enabled ?? true) ? join("On", s.cod?.maxOrderPaise ? `none above ${rs(s.cod.maxOrderPaise)}` : "no limit", `ships at once below ${s.cod?.lowBelow ?? 0.35}`) : "Off: customers pay online"),
+    body: (c) => <CodForm settings={c.settings} canWrite={c.canWrite} onSaved={c.onSaved} />,
+  },
+  {
+    id: "payments",
+    tab: "shop",
+    title: "WhatsApp and payments",
+    words: "razorpay online payment upi card window minutes order update template whatsapp meta online orders ship from location",
+    summary: ({ settings: s, paymentsReady }) => join(`Razorpay ${paymentsReady ? "connected" : "not connected"}`, `pay within ${s.paymentHoldMinutes || 30} min`, `order updates: ${s.templates?.orderUpdate?.name || "no template"}`),
+    body: (c) => <PaymentsForm settings={c.settings} paymentsReady={c.paymentsReady} locations={c.locations.data?.locations || []} canWrite={c.canWrite} onSaved={c.onSaved} />,
+  },
+  {
+    id: "locations",
+    tab: "shop",
+    title: "Locations",
+    words: "store stock room warehouse branch invoice series prefix address pincode",
+    summary: ({ locations }) => {
+      const list = locations.data?.locations || [];
+      return list.length ? `${list.length} · ${list.map((row) => row.name).join(", ")}` : "None yet";
+    },
+    body: (c) => <Locations canWrite={c.canWrite} onlineCode={c.settings.onlineLocationCode || ""} list={c.locations} />,
+  },
+  {
+    id: "suppliers",
+    tab: "shop",
+    title: "Suppliers",
+    words: "supplier vendor buy purchase whatsapp",
+    summary: () => "Who you buy from, for the buying desk and receiving stock",
+    body: (c) => <Suppliers canWrite={can(c.me, "catalog:write")} />,
+  },
+  {
+    id: "eway",
+    tab: "shop",
+    title: "E-way bills",
+    words: "eway e-way bill delivery challan stock transfer distance km",
+    summary: ({ settings: s }) => join(`From ${rs(s.eway?.thresholdPaise ?? 50_000_00)}`, `usual distance ${s.eway?.defaultDistanceKm ?? 0} km`),
+    body: (c) => <EwayForm settings={c.settings} canWrite={c.canWrite} onSaved={c.onSaved} />,
+  },
+  {
+    id: "website",
+    tab: "website",
+    title: "Website and contact",
+    words: "customer care email phone whatsapp number upi id qr instagram handle grievance officer store opening hours rail mood cards lead delivery promise returns exchange policy sign-in login code template",
+    summary: ({ settings: s }) => join(s.shop?.supportPhone || "care phone missing", s.shop?.storeHours ? `hours ${s.shop.storeHours}` : "store hours not set", s.shop?.upiId ? "UPI ID set" : "no UPI ID"),
+    body: (c) => <WebsiteForm settings={c.settings} canWrite={c.canWrite} onSaved={c.onSaved} />,
+  },
+  {
+    id: "ring",
+    tab: "website",
+    title: "Home page ring",
+    words: "home page ring models turning hero top first screen",
+    summary: ({ settings: s }) => (s.shop?.heroRing?.length ? `${s.shop.heroRing.length} pieces picked` : "None picked: the 8 newest turn"),
+    body: (c) => <HeroRingForm settings={c.settings} canWrite={c.canWrite} onSaved={c.onSaved} />,
+  },
+  {
+    id: "shipping",
+    tab: "website",
+    title: "Shipping",
+    words: "shiprocket courier pickup address parcel weight box size dimensions delivery",
+    summary: ({ settings: s, courierReady }) => {
+      const p = s.shipping;
+      return join(courierReady ? "Shiprocket connected" : "couriers typed by hand", `pickup: ${p?.pickupLocation || "not chosen"}`, p && `${p.lengthCm}x${p.breadthCm}x${p.heightCm} cm, ${p.weightGrams} g`);
+    },
+    body: (c) => <ShippingForm settings={c.settings} courierReady={c.courierReady} canWrite={c.canWrite} onSaved={c.onSaved} />,
+  },
+  {
+    id: "replies",
+    tab: "chats",
+    title: "Automatic replies",
+    words: "auto reply bot assistant welcome hi store hours quiet pause handover rules keywords answers whatsapp instagram",
+    summary: ({ settings: s }) => join(`WhatsApp ${onOff(s.replies?.whatsapp)}`, `Instagram ${onOff(s.replies?.instagram)}`, `${s.replies?.rules?.length || 0} word rules`),
+    body: (c) => <RepliesForm settings={c.settings} canWrite={c.canWrite} onSaved={c.onSaved} />,
+  },
+  {
+    id: "stylist",
+    tab: "chats",
+    title: "WhatsApp stylist (AI)",
+    words: "ai stylist gemini whatsapp answer questions notes",
+    summary: ({ settings: s }) => (s.stylist?.enabled ? join("On", `up to ${s.stylist.dailyLimit} replies a chat a day`) : "Off"),
+    body: (c) => <StylistForm settings={c.settings} canWrite={c.canWrite} onSaved={c.onSaved} />,
+  },
+  {
+    id: "instagram",
+    tab: "chats",
+    title: "Instagram",
+    words: "instagram comments private reply public reply human agent 7 days screenshot photo match reel ai reminder nudge 24 hour window",
+    summary: ({ settings: s }) => join(`comment replies ${onOff(s.instagram?.commentReplies)}`, `screenshot matching ${onOff(s.instagram?.matchScreenshots)}`, `reminder ${onOff(s.instagram?.nudge ?? true)}`),
+    body: (c) => <InstagramForm settings={c.settings} canWrite={c.canWrite} onSaved={c.onSaved} />,
+  },
+  {
+    id: "broadcasts",
+    tab: "chats",
+    title: "WhatsApp broadcasts",
+    words: "broadcast offer campaign marketing daily limit hours send",
+    summary: ({ settings: s }) => {
+      const b = s.broadcasts;
+      return join(`one offer every ${b?.minGapDays ?? 3} days`, `up to ${b?.dailyLimit ?? 1000} a day`, `${hhmm(b?.sendFromHour ?? 10)}-${hhmm(b?.sendUntilHour ?? 20)}`);
+    },
+    body: (c) => <BroadcastsForm settings={c.settings} canWrite={c.canWrite} onSaved={c.onSaved} />,
+  },
+  {
+    id: "picks",
+    tab: "chats",
+    title: "Outfit picks",
+    words: "outfit picks trial room score weights recommend suggestions automatic whatsapp template new slow",
+    summary: ({ settings: s }) => join(`automatic picks ${onOff(s.picks?.autoSend)}`, `new for ${s.picks?.newDays ?? 14} days`, `slow after ${s.picks?.slowDays ?? 45}`),
+    body: (c) => <PicksForm settings={c.settings} canWrite={c.canWrite} onSaved={c.onSaved} />,
+  },
+  {
+    id: "studio",
+    tab: "products",
+    title: "Photo studio",
+    words: "photo studio backdrop colour voice write-up hashtags model gemini photoroom monthly limit spend",
+    summary: ({ settings: s }) => join(`model photos by ${s.studio?.modelEngine === "photoroom" ? "Photoroom" : "Gemini"}`, s.studio?.monthlyLimit ? `up to Rs ${s.studio.monthlyLimit.toLocaleString("en-IN")} a month` : "no monthly limit"),
+    body: (c) => <StudioForm settings={c.settings} canWrite={c.canWrite} onSaved={c.onSaved} />,
+  },
+  {
+    id: "tags",
+    tab: "products",
+    title: "Price tags",
+    words: "price tag label printer barcode qr size",
+    summary: ({ settings: s }) => {
+      const look = { ...DEFAULT_LOOK, ...(s.tags || {}) };
+      return join(`${look.widthMm} x ${look.heightMm} mm`, look.showName ? "with the piece's name" : "no name");
+    },
+    body: (c) => <TagsForm settings={c.settings} canWrite={c.canWrite} onSaved={c.onSaved} />,
+  },
+  {
+    id: "buying",
+    tab: "products",
+    title: "Buying desk",
+    words: "buying reorder cover lead days markup trial calendar season festival",
+    summary: ({ settings: s }) => join(`stock for ${s.buying?.coverDays ?? 45} days`, `supplier takes ${s.buying?.leadDays ?? 14} days`, `${s.buying?.calendar?.length || 0} dates in the calendar`),
+    body: (c) => <BuyingForm settings={c.settings} canWrite={c.canWrite} onSaved={c.onSaved} />,
+  },
+  {
+    id: "members",
+    tab: "customers",
+    title: "Members' circle",
+    words: "loyalty points members circle referral friend tiers reward redeem",
+    summary: ({ settings: s }) => ((s.loyalty?.enabled ?? true) ? join("On", `1 point per Rs ${s.loyalty?.rupeesPerPoint ?? 100}`, `${s.loyalty?.tiers?.length || 0} tiers`) : "Off"),
+    body: (c) => <LoyaltyForm settings={c.settings} canWrite={c.canWrite} onSaved={c.onSaved} />,
+  },
+  {
+    id: "brief",
+    tab: "customers",
+    title: "Morning brief",
+    words: "morning brief daily summary whatsapp report owner",
+    summary: ({ settings: s }) => (s.brief?.enabled ? join(`On at ${hhmm(s.brief.hour, s.brief.minute)}`, `to ${s.brief.phones.length} number${s.brief.phones.length === 1 ? "" : "s"}`) : "Off"),
+    body: (c) => <BriefForm settings={c.settings} canWrite={c.canWrite} onSaved={c.onSaved} />,
+  },
+  {
+    id: "ads",
+    tab: "customers",
+    title: "Meta ads",
+    words: "meta ads facebook pixel conversions api purchases",
+    summary: ({ settings: s }) => ((s.ads?.sendPurchases ?? true) ? `Confirmed orders go to Meta (${(s.ads?.channels || ["website", "whatsapp", "store"]).join(", ")})` : "Off"),
+    body: (c) => <AdsForm settings={c.settings} canWrite={c.canWrite} onSaved={c.onSaved} />,
+  },
+];
+const sectionById = (id: string | null) => SECTIONS.find((section) => section.id === id);
+
+/** The section named in the address (#settings/cod), if any. */
+function sectionFromHash(): string | null {
+  const [first, second] = window.location.hash.replace(/^#\/?/, "").split("/");
+  return first === "settings" && sectionById(second || "") ? second : null;
+}
+
+/** What the inputs of an open section hold now; compared with what they held before staff touched them. */
+function snapshot(root: HTMLElement): string {
+  return [...root.querySelectorAll<HTMLElement>("input, select, textarea, [aria-pressed], [data-watch]")]
+    .filter((field) => !(field instanceof HTMLInputElement && field.type === "search"))
+    .map((field) => {
+      if (field instanceof HTMLInputElement) return field.type === "checkbox" || field.type === "radio" ? String(field.checked) : field.value;
+      if (field instanceof HTMLSelectElement || field instanceof HTMLTextAreaElement) return field.value;
+      return `${field.getAttribute("aria-pressed") ?? ""}${field.hasAttribute("data-watch") ? field.textContent : ""}`;
+    })
+    .join("\u0001");
+}
+
+// The owner's settings, in five tabs of closed rows; one row opens at a time.
 export function SettingsPage({ me }: { me: Me }) {
-  const loaded = useLoad<{ settings: Settings; paymentsReady: boolean; courierReady: boolean }>("/api/settings");
+  const loaded = useLoad<SettingsData>("/api/settings");
   const locations = useLoad<{ locations: Location[] }>("/api/locations");
   const canWrite = can(me, "settings:write");
+  const [open, setOpen] = useState<string | null>(sectionFromHash);
+  const [tab, setTab] = useState<TabId>(() => sectionById(sectionFromHash())?.tab || "shop");
+  const [query, setQuery] = useState("");
+  const isDirty = useRef<() => boolean>(() => false);
+  const openRef = useRef(open);
+  openRef.current = open;
+
+  const mayLeave = () => {
+    if (!isDirty.current()) return true;
+    const ok = window.confirm(`Your changes in "${sectionById(openRef.current)?.title}" are not saved. Leave them?`);
+    if (ok) isDirty.current = () => false;
+    return ok;
+  };
+  const show = (id: string | null) => {
+    if (id === open) return;
+    if (open && !mayLeave()) return;
+    setOpen(id);
+    const section = sectionById(id);
+    if (section) setTab(section.tab);
+  };
+  const chooseTab = (next: TabId) => {
+    if (open && sectionById(open)?.tab !== next) {
+      if (!mayLeave()) return;
+      setOpen(null);
+    }
+    setQuery("");
+    setTab(next);
+  };
+
+  // The open section is part of the address, so a link can open it (#settings/website).
+  useEffect(() => {
+    const want = `#settings${open ? `/${open}` : ""}`;
+    if (window.location.hash !== want) window.history.replaceState(null, "", want);
+    if (open) requestAnimationFrame(() => document.getElementById(`set-${open}`)?.scrollIntoView({ block: "start", behavior: "smooth" }));
+  }, [open]);
+
+  // Leaving with unsaved changes asks first: another page of the app or a link to another section
+  // (the app asks leaveGuard before it switches page; staying puts the address back), or closing the tab.
+  useEffect(() => {
+    const target = () => {
+      const [first] = window.location.hash.replace(/^#\/?/, "").split("/");
+      return first === "settings" ? sectionFromHash() : undefined;
+    };
+    leaveGuard.current = () => {
+      if (target() === openRef.current || mayLeave()) return true;
+      window.history.replaceState(null, "", `#settings${openRef.current ? `/${openRef.current}` : ""}`);
+      return false;
+    };
+    const onHash = () => {
+      const next = target();
+      if (next === undefined || next === openRef.current) return;
+      setOpen(next);
+      const section = sectionById(next);
+      if (section) setTab(section.tab);
+    };
+    const onUnload = (event: BeforeUnloadEvent) => {
+      if (isDirty.current()) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    };
+    window.addEventListener("hashchange", onHash);
+    window.addEventListener("beforeunload", onUnload);
+    return () => {
+      leaveGuard.current = null;
+      window.removeEventListener("hashchange", onHash);
+      window.removeEventListener("beforeunload", onUnload);
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const ctx: Ctx | null = loaded.data ? { ...loaded.data, me, canWrite, onSaved: loaded.reload, locations } : null;
+  const matches = (section: SectionDef) => {
+    const text = `${section.title} ${ctx ? section.summary(ctx) : ""} ${section.words}`.toLowerCase();
+    return words.every((word) => text.includes(word));
+  };
+  const found = words.length ? SECTIONS.filter(matches) : [];
+  const rows = words.length ? SECTIONS.filter((section) => matches(section) || section.id === open) : SECTIONS.filter((section) => section.tab === tab);
+
   return (
     <div className="page settings">
       <h1>Settings</h1>
       <Notice>{loaded.error}</Notice>
-      {loaded.data && locations.data && <BusinessForm settings={loaded.data.settings} paymentsReady={loaded.data.paymentsReady} locations={locations.data.locations} canWrite={canWrite} onSaved={loaded.reload} />}
-      {loaded.data && <WebsiteForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
-      {loaded.data && <HeroRingForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
-      {loaded.data && <ShippingForm settings={loaded.data.settings} courierReady={loaded.data.courierReady} canWrite={canWrite} onSaved={loaded.reload} />}
-      {loaded.data && <PicksForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
-      {loaded.data && <StudioForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
-      {loaded.data && <TagsForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
-      {loaded.data && <BroadcastsForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
-      {loaded.data && <LoyaltyForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
-      {loaded.data && <BriefForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
-      {loaded.data && <BuyingForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
-      {loaded.data && <EwayForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
-      {loaded.data && <RepliesForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
-      {loaded.data && <StylistForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
-      {loaded.data && <InstagramForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
-      {loaded.data && <AdsForm settings={loaded.data.settings} canWrite={canWrite} onSaved={loaded.reload} />}
-      <Locations canWrite={canWrite} onlineCode={loaded.data?.settings.onlineLocationCode || ""} list={locations} />
-      <Suppliers canWrite={can(me, "catalog:write")} />
+      <div className="set-tools">
+        <div className="set-tabs" role="tablist" aria-label="Settings">
+          {TABS.map((row) => (
+            <button key={row.id} type="button" role="tab" aria-selected={!words.length && tab === row.id} className={!words.length && tab === row.id ? "on" : ""} onClick={() => chooseTab(row.id)}>
+              {row.label}
+            </button>
+          ))}
+        </div>
+        <input
+          type="search"
+          className="input set-find"
+          aria-label="Find a setting"
+          placeholder="Find a setting: UPI, COD, store hours…"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && found.length === 1) {
+              show(found[0].id);
+              setQuery("");
+            }
+          }}
+        />
+      </div>
+      {words.length > 0 && found.length === 0 && <p className="muted">Nothing matches "{query}". Try another word, like GST, Instagram or tags.</p>}
+      {ctx && (
+        <div className="set-list">
+          {rows.map((section) => (
+            <SettingsRow
+              key={section.id}
+              section={section}
+              ctx={ctx}
+              open={open === section.id}
+              showTab={words.length > 0}
+              version={loaded.data}
+              isDirty={isDirty}
+              onToggle={() => {
+                show(open === section.id ? null : section.id);
+                if (words.length) setQuery("");
+              }}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
-function BusinessForm({ settings, paymentsReady, locations, canWrite, onSaved }: { settings: Settings; paymentsReady: boolean; locations: Location[]; canWrite: boolean; onSaved: () => void }) {
+function SettingsRow({ section, ctx, open, showTab, version, isDirty, onToggle }: { section: SectionDef; ctx: Ctx; open: boolean; showTab: boolean; version: unknown; isDirty: React.MutableRefObject<() => boolean>; onToggle: () => void }) {
+  const body = useRef<HTMLDivElement>(null);
+  const before = useRef<string | null>(null);
+  // A save reloads the settings: what is on screen now is what is saved.
+  useEffect(() => {
+    before.current = null;
+  }, [version]);
+  useEffect(() => {
+    if (!open) return;
+    before.current = null;
+    isDirty.current = () => before.current !== null && !!body.current && snapshot(body.current) !== before.current;
+    return () => {
+      isDirty.current = () => false;
+    };
+  }, [open, isDirty]);
+  // The "before" picture is taken the moment staff first touch the section (after its own data has loaded).
+  const touch = () => {
+    if (before.current === null && body.current) before.current = snapshot(body.current);
+  };
+  return (
+    <section className={`set-row${open ? " open" : ""}`} id={`set-${section.id}`}>
+      <button type="button" className="set-head" aria-expanded={open} onClick={onToggle}>
+        <span className="set-title">
+          {section.title}
+          {showTab && <small className="set-tab">{TABS.find((row) => row.id === section.tab)?.label}</small>}
+        </span>
+        <span className="set-sum">{section.summary(ctx)}</span>
+      </button>
+      {open && (
+        <div className="set-body" ref={body} onFocusCapture={touch} onPointerDownCapture={touch} onKeyDownCapture={touch}>
+          {section.body(ctx)}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Brand and GST details for invoices and the website. */
+function BusinessForm({ settings, canWrite, onSaved }: { settings: Settings; canWrite: boolean; onSaved: () => void }) {
   const { busy, error, run } = useRun();
   const [saved, setSaved] = useState("");
   const [form, setForm] = useState(() => toForm(settings));
   useEffect(() => setForm(toForm(settings)), [settings]);
-  const set = (key: keyof ReturnType<typeof toForm>) => (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
-    setForm({ ...form, [key]: event.target.type === "checkbox" ? (event.target as HTMLInputElement).checked : event.target.value });
-
+  const set = (key: keyof ReturnType<typeof toForm>) => (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm({ ...form, [key]: event.target.value });
   const save = () =>
     run(async () => {
-      const low = Number(form.lowBelow);
-      const high = Number(form.highFrom);
-      if (!(low >= 0 && high <= 1 && low < high)) throw new Error("COD bands: 'ships at once below' must be lower than 'prepaid only from', both between 0 and 1.");
-      const maxOrder = form.maxOrder.trim() ? toPaise(form.maxOrder) : 0;
-      if (Number.isNaN(maxOrder)) throw new Error("COD limit must be an amount in rupees.");
       await api("/api/settings", {
         method: "PATCH",
         body: {
@@ -63,11 +411,7 @@ function BusinessForm({ settings, paymentsReady, locations, canWrite, onSaved }:
           ...(form.gstin.trim() ? { gstin: form.gstin.trim().toUpperCase() } : {}),
           registeredAddress: form.registeredAddress.trim(),
           orderPrefix: form.orderPrefix.trim().toUpperCase(),
-          onlineLocationCode: form.onlineLocationCode,
           defaultHsn: form.defaultHsn.trim(),
-          paymentHoldMinutes: Number(form.paymentHoldMinutes),
-          cod: { enabled: form.codEnabled, maxOrderPaise: maxOrder, lowBelow: low, highFrom: high, confirmHours: Number(form.confirmHours) },
-          templates: { orderUpdate: { name: form.template.trim(), language: form.templateLanguage.trim() || "en" } },
         },
       });
       setSaved("Saved.");
@@ -119,16 +463,44 @@ function BusinessForm({ settings, paymentsReady, locations, canWrite, onSaved }:
             <label htmlFor="hsn">Default HSN</label>
             <input id="hsn" className="input" value={form.defaultHsn} onChange={set("defaultHsn")} />
           </div>
-          <div className="field">
-            <label htmlFor="hold">Online payment window (minutes)</label>
-            <input id="hold" className="input" type="number" min={5} max={1440} value={form.paymentHoldMinutes} onChange={set("paymentHoldMinutes")} />
-          </div>
         </div>
+      </fieldset>
+      <Notice>{error}</Notice>
+      <Notice tone="ok">{saved}</Notice>
+      {canWrite && (
+        <button className="btn primary" disabled={busy}>
+          Save business details
+        </button>
+      )}
+    </form>
+  );
+}
 
-        <h2>Cash on delivery</h2>
-        <p className="muted small-text">
-          Every COD order gets a risk score from 0 (safe) to 1 (likely to be refused), from the customer's and the pincode's record, the order value and the address. You choose what each band does.
-        </p>
+/** Cash on delivery: whether it is offered and what each risk band does. */
+function CodForm({ settings, canWrite, onSaved }: { settings: Settings; canWrite: boolean; onSaved: () => void }) {
+  const { busy, error, run } = useRun();
+  const [saved, setSaved] = useState("");
+  const [form, setForm] = useState(() => toForm(settings));
+  useEffect(() => setForm(toForm(settings)), [settings]);
+  const set = (key: keyof ReturnType<typeof toForm>) => (event: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [key]: event.target.type === "checkbox" ? event.target.checked : event.target.value });
+  const save = () =>
+    run(async () => {
+      const low = Number(form.lowBelow);
+      const high = Number(form.highFrom);
+      if (!(low >= 0 && high <= 1 && low < high)) throw new Error("COD bands: 'ships at once below' must be lower than 'prepaid only from', both between 0 and 1.");
+      const maxOrder = form.maxOrder.trim() ? toPaise(form.maxOrder) : 0;
+      if (Number.isNaN(maxOrder)) throw new Error("COD limit must be an amount in rupees.");
+      await api("/api/settings", { method: "PATCH", body: { cod: { enabled: form.codEnabled, maxOrderPaise: maxOrder, lowBelow: low, highFrom: high, confirmHours: Number(form.confirmHours) } } });
+      setSaved("Saved.");
+      onSaved();
+    });
+  return (
+    <form className="card form-card" onSubmit={(event) => (event.preventDefault(), save())}>
+      <h2>Cash on delivery</h2>
+      <p className="muted small-text">
+        Every COD order gets a risk score from 0 (safe) to 1 (likely to be refused), from the customer's and the pincode's record, the order value and the address. You choose what each band does.
+      </p>
+      <fieldset disabled={!canWrite}>
         <div className="form-grid">
           <label className="check span-3">
             <input type="checkbox" checked={form.codEnabled} onChange={set("codEnabled")} /> Offer cash on delivery
@@ -150,9 +522,48 @@ function BusinessForm({ settings, paymentsReady, locations, canWrite, onSaved }:
             <input id="max" className="input" inputMode="decimal" value={form.maxOrder} onChange={set("maxOrder")} />
           </div>
         </div>
+      </fieldset>
+      <Notice>{error}</Notice>
+      <Notice tone="ok">{saved}</Notice>
+      {canWrite && (
+        <button className="btn primary" disabled={busy}>
+          Save cash on delivery
+        </button>
+      )}
+    </form>
+  );
+}
 
-        <h2>WhatsApp and payments</h2>
+/** Online payment window, where online orders ship from, and the WhatsApp order-update template. */
+function PaymentsForm({ settings, paymentsReady, locations, canWrite, onSaved }: { settings: Settings; paymentsReady: boolean; locations: Location[]; canWrite: boolean; onSaved: () => void }) {
+  const { busy, error, run } = useRun();
+  const [saved, setSaved] = useState("");
+  const [form, setForm] = useState(() => toForm(settings));
+  useEffect(() => setForm(toForm(settings)), [settings]);
+  const set = (key: keyof ReturnType<typeof toForm>) => (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm({ ...form, [key]: event.target.value });
+  const save = () =>
+    run(async () => {
+      await api("/api/settings", {
+        method: "PATCH",
+        body: {
+          onlineLocationCode: form.onlineLocationCode,
+          paymentHoldMinutes: Number(form.paymentHoldMinutes),
+          templates: { orderUpdate: { name: form.template.trim(), language: form.templateLanguage.trim() || "en" } },
+        },
+      });
+      setSaved("Saved.");
+      onSaved();
+    });
+  return (
+    <form className="card form-card" onSubmit={(event) => (event.preventDefault(), save())}>
+      <h2>WhatsApp and payments</h2>
+      <p className="muted small-text">Online payments (Razorpay): {paymentsReady ? "connected." : "not connected yet; customers can only choose cash on delivery."}</p>
+      <fieldset disabled={!canWrite}>
         <div className="form-grid">
+          <div className="field">
+            <label htmlFor="hold">Online payment window (minutes)</label>
+            <input id="hold" className="input" type="number" min={5} max={1440} value={form.paymentHoldMinutes} onChange={set("paymentHoldMinutes")} />
+          </div>
           <div className="field">
             <label htmlFor="online">Online orders ship from</label>
             <select id="online" className="input" value={form.onlineLocationCode} onChange={set("onlineLocationCode")}>
@@ -164,6 +575,7 @@ function BusinessForm({ settings, paymentsReady, locations, canWrite, onSaved }:
               ))}
             </select>
           </div>
+          <div />
           <div className="field">
             <label htmlFor="template">Order update template (approved by Meta)</label>
             <input id="template" className="input" value={form.template} onChange={set("template")} placeholder="Type the name, e.g. order_update" />
@@ -173,13 +585,12 @@ function BusinessForm({ settings, paymentsReady, locations, canWrite, onSaved }:
             <input id="lang" className="input" value={form.templateLanguage} onChange={set("templateLanguage")} placeholder="en" />
           </div>
         </div>
-        <p className="muted small-text">Online payments (Razorpay): {paymentsReady ? "connected." : "not connected yet; customers can only choose cash on delivery."}</p>
       </fieldset>
       <Notice>{error}</Notice>
       <Notice tone="ok">{saved}</Notice>
       {canWrite && (
         <button className="btn primary" disabled={busy}>
-          Save settings
+          Save WhatsApp and payments
         </button>
       )}
     </form>
@@ -420,7 +831,7 @@ function HeroRingForm({ settings, canWrite, onSaved }: { settings: Settings; can
         {picks.length === 0 ? (
           <p className="muted small-text">None picked: the ring shows the {max} newest.</p>
         ) : (
-          <ol className="hero-order">
+          <ol className="hero-order" data-watch>
             {picks.map((code, index) => {
               const option = byCode.get(code);
               return (
