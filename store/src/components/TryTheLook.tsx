@@ -222,6 +222,8 @@ export function TryTheLook({ looks, city }: { looks: Look[]; city?: string }) {
     setAdded((rows) => ({ ...rows, [piece.code]: true }));
     return true;
   };
+  // A look that is one piece (a dress, a co-ord set) reads as that piece, not as "all 1 piece".
+  const single = look.pieces.length === 1;
   const addAll = () => {
     if (missing.length) {
       setOpen(missing[0].code);
@@ -229,7 +231,7 @@ export function TryTheLook({ looks, city }: { looks: Look[]; city?: string }) {
       return;
     }
     for (const piece of look.pieces) addPiece(piece, true);
-    setNotice(`The whole look is in your bag: ${look.pieces.length} piece${look.pieces.length > 1 ? "s" : ""}, ${rupees(total)}.`);
+    setNotice(single ? `In your bag: ${look.pieces[0].name}, ${rupees(total)}.` : `The whole look is in your bag: ${look.pieces.length} pieces, ${rupees(total)}.`);
   };
 
   const pins = look.pieces.map((piece, index) => {
@@ -339,9 +341,7 @@ export function TryTheLook({ looks, city }: { looks: Look[]; city?: string }) {
         <aside className="tl-panel" aria-live="polite">
           <div className="tl-panel-head">
             <span>In this look</span>
-            <span>
-              {look.pieces.length} piece{look.pieces.length > 1 ? "s" : ""}
-            </span>
+            {!single && <span>{look.pieces.length} pieces</span>}
           </div>
           <h3>{look.title}</h3>
           {look.occasion && <p className="tl-for">For {look.occasion}</p>}
@@ -401,19 +401,17 @@ export function TryTheLook({ looks, city }: { looks: Look[]; city?: string }) {
           </ol>
           <div className="tl-total">
             <div>
-              <b>Complete the look</b>
-              <span>
-                All {look.pieces.length} piece{look.pieces.length > 1 ? "s" : ""}
-              </span>
+              <b>{single ? "The price" : "Complete the look"}</b>
+              {!single && <span>All {look.pieces.length} pieces</span>}
             </div>
             <strong>{rupees(total)}</strong>
           </div>
           <button type="button" className="tl-add-all" onClick={addAll}>
-            Add full look to bag <span aria-hidden="true">→</span>
+            {single ? "Add to bag" : "Add full look to bag"} <span aria-hidden="true">→</span>
           </button>
           {notice && (
             <p className="tl-notice" role="status">
-              {notice} {notice.startsWith("The whole") && <Link href="/bag">See your bag</Link>}
+              {notice} {(notice.startsWith("The whole") || notice.startsWith("In your bag")) && <Link href="/bag">See your bag</Link>}
             </p>
           )}
           <p className="tl-fine">The model photo is made from our own photo of the piece; colours can look a little different on your screen.</p>

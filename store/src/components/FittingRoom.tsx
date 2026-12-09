@@ -382,10 +382,11 @@ export function FittingRoom({ pieces, styled, start, whatsapp, brand }: { pieces
               );
             }
             return (
-              <figure key={part} className={`fr-slot slot-${part}${fresh === style.code ? " fresh" : ""}`} style={{ "--bg": backdrop(style.code) } as CSSProperties}>
-                {style.images[0] ? (
+              <figure key={part} className={`fr-slot slot-${part}${style.form ? " cut" : ""}${fresh === style.code ? " fresh" : ""}`} style={{ "--bg": backdrop(style.code) } as CSSProperties}>
+                {style.form || style.images[0] ? (
+                  // On the form as a see-through copy of the piece alone; else its photo on a card.
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={photo(style.images[0], 640)} alt={style.imageAlt || style.name} />
+                  <img src={photo(style.form || style.images[0], 640)} alt={style.imageAlt || style.name} />
                 ) : (
                   <span className="none">{style.name.charAt(0)}</span>
                 )}

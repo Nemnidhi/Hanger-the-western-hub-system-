@@ -18,7 +18,11 @@ export function stockWords(style: Style): string {
 
 /** A style in a grid: photo on its backdrop, what is special about it, name, colour and price. */
 export function ProductCard({ style, priority = false }: { style: Style; priority?: boolean }) {
-  const stock = stockWords(style);
+  // One badge a card, the most telling: sold out or coming soon, then a price cut, then new; the
+  // stock note ("Last one") only on a card with none of those, so no badge is on every card at once.
+  const tag = !style.inStock ? (style.preorder ? "Coming soon" : "Sold out") : style.offPct > 0 ? `${style.offPct}% off` : style.isNew ? "New" : "";
+  const tagTone = !style.inStock ? "" : style.offPct > 0 ? " wine" : " gold";
+  const stock = tag ? "" : stockWords(style);
   return (
     <Link className={`card${style.inStock ? "" : " out"}`} href={`/p/${style.slug}`} style={{ "--bg": backdrop(style.code) } as CSSProperties}>
       <div className="frame">
@@ -30,11 +34,7 @@ export function ProductCard({ style, priority = false }: { style: Style; priorit
             {style.name.charAt(0)}
           </span>
         )}
-        <div className="tags">
-          {!style.inStock && <span className="tag">{style.preorder ? "Coming soon" : "Sold out"}</span>}
-          {style.offPct > 0 && <span className="tag wine">{style.offPct}% off</span>}
-          {style.isNew && style.inStock && <span className="tag gold">New</span>}
-        </div>
+        <div className="tags">{tag && <span className={`tag${tagTone}`}>{tag}</span>}</div>
       </div>
       {/* Name and price side by side on a wide screen; stacked on a phone, so long names never squeeze. */}
       <div className="info">

@@ -15,6 +15,8 @@ import "./showcase.css";
 
 type Side = "front" | "back";
 const MAX = 36;
+// The hanger's hook above each piece, in px (the piece hangs this much lower on the rail).
+const HOOK = 34;
 
 function useWidth<T extends HTMLElement>() {
   const ref = useRef<T>(null);
@@ -273,7 +275,7 @@ export function HangerRail({
       <div
         className={`hr-stage${fit ? " fit" : ""}${focus !== null ? " focus" : ""}${leaving ? " leaving" : ""}`}
         ref={stageRef}
-        style={fit ? ({ "--fit": `${Math.round((phone ? 78 : 98) + itemW * 2.2 + (phone ? 36 : 64))}px` } as CSSProperties) : undefined}
+        style={fit ? ({ "--fit": `${Math.round((phone ? 78 : 98) + HOOK + itemW * 2.2 + (phone ? 36 : 64))}px` } as CSSProperties) : undefined}
       >
         <div className="hr-scroll" ref={scrollRef} onScroll={swiped ? undefined : (event) => event.currentTarget.scrollLeft > 24 && setSwiped(true)}>
           <div
@@ -311,6 +313,12 @@ export function HangerRail({
                 tabIndex={focus === null ? 0 : -1}
               >
                 <span className="hr-swing" ref={(element) => void (swings.current[index] = element)}>
+                  {/* The hanger: a chrome hook over the rail and the neck of its wooden body above the collar. */}
+                  <svg className="hr-hook" viewBox="0 0 36 34" aria-hidden="true">
+                    <path className="wire" d="M18 30 V17 A6.5 6.5 0 1 0 12.37 13.75" />
+                    <path className="shine" d="M18 30 V17 A6.5 6.5 0 1 0 12.37 13.75" />
+                    <rect className="neck" x="14.5" y="26" width="7" height="8" rx="2.2" />
+                  </svg>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img ref={(element) => void (photos.current[index] = element)} src={photo(hangPhoto(row), 640)} alt="" loading={index < 8 ? "eager" : "lazy"} draggable={false} />
                 </span>

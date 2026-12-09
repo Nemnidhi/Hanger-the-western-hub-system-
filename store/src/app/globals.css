@@ -19,7 +19,8 @@
   color-scheme: light;
 }
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; }
+/* Nothing may make a phone page wider than the screen (a long word, a wide strip): it would slide sideways. */
+html { scroll-behavior: smooth; overflow-x: clip; }
 body { margin: 0; background: var(--ivory); color: var(--ink); font-family: var(--font-sans), system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 16px; line-height: 1.55; -webkit-font-smoothing: antialiased; overflow-x: hidden; }
 body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 60; background: var(--ivory); }
 a { color: inherit; }
@@ -355,3 +356,6 @@ footer.site .foot-join { color: var(--wine); font-weight: 600; }
 .pdp-more summary::after { content: "+"; font-size: 20px; font-weight: 400; transition: transform 0.25s; }
 .pdp-more[open] summary::after { transform: rotate(45deg); }
 .pdp-more > :last-child { margin-bottom: 14px; }
+
+/* The Instagram handle is one long word: it may break anywhere rather than widen a phone page. */
+.insta-handle { overflow-wrap: anywhere; }

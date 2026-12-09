@@ -15,6 +15,7 @@ import {
   customerOrder,
   endCustomerSession,
   googleFeed,
+  pieceName,
   placeWebsiteOrder,
   sendLoginCode,
   setShopCookie,
@@ -69,7 +70,7 @@ export function createShopRouter({ config, services }) {
         .filter((post) => post.images[0])
         .map((post) => {
           const style = styles.get(String(post.styleId));
-          return { image: post.images[0], permalink: post.permalink, slug: style ? style.code.toLowerCase() : "", name: style?.name || "" };
+          return { image: post.images[0], permalink: post.permalink, slug: style ? style.code.toLowerCase() : "", name: pieceName(style?.name || "") };
         }),
     });
   }));
@@ -77,7 +78,7 @@ export function createShopRouter({ config, services }) {
   router.get("/api/shop/search", route(async (req, res) => res.json(await shopSearch({ tenantId, q: String(req.query.q || "").slice(0, 100) }))));
 
   // ---- The fitting room ----------------------------------------------------------------------------
-  router.get("/api/shop/fitting", route(async (req, res) => res.json(await fittingRoom({ tenantId }))));
+  router.get("/api/shop/fitting", route(async (req, res) => res.json(await fittingRoom({ tenantId, config }))));
 
   // Picks for the look on the form. Public; her size and history count when she is signed in.
   router.post("/api/shop/fitting/picks", route(async (req, res) => {

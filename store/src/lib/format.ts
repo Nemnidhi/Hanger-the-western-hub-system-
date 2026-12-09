@@ -42,8 +42,12 @@ export const OCCASION_WORDS: Record<string, { title: string; line: string }> = {
   travel: { title: "Travel", line: "Light layers that pack small and land well" },
   evening: { title: "Evening", line: "From the last meeting to the first drink" },
   holiday: { title: "Holiday", line: "Packs flat, photographs well" },
+  airport: { title: "Airport", line: "Soft knits and co-ords for the flight and the photo after" },
+  shopping: { title: "Shopping", line: "Easy to move in, easy to try things on over" },
+  winter: { title: "Winter", line: "Knits, capes and coats for the cold months" },
+  dinner: { title: "Dinner", line: "Dressed up just enough" },
 };
-export const occasionWords = (key: string) => OCCASION_WORDS[key.toLowerCase().replace(/[-_]+/g, " ").trim()] || { title: titleCase(key), line: "Pieces picked for it" };
+export const occasionWords = (key: string) => OCCASION_WORDS[key.toLowerCase().replace(/[-_]+/g, " ").trim()] || { title: titleCase(key), line: `Pieces we'd wear for ${key.toLowerCase()}` };
 
 /** One-size pieces: FREE, FREESIZE, FS, ONESIZE or OS, shown as "Free size". */
 export const isFreeSize = (size: string) => /^(FREE(SIZE)?|FS|ONESIZE|OS)$/i.test(size.trim());

@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import { SavedLook, Style } from "../models/index.js";
 import { outfitPart, picksFor } from "./picks.js";
 import { shopCatalog } from "./shop.js";
+import { formPhotos } from "./showcase.js";
 import { httpError } from "./orders.js";
 
 // The website's fitting room: she puts a dress, or a top and a bottom, and a layer on the form and
@@ -67,10 +68,12 @@ export function styledLooks(styles, limit = 6) {
 }
 
 /** What the fitting room page needs: every live piece that is part of a look, and the styled looks. */
-export async function fittingRoom({ tenantId }) {
+export async function fittingRoom({ tenantId, config = null }) {
   const { styles } = await shopCatalog({ tenantId });
   const pieces = styles.filter((style) => PARTS.includes(style.part));
-  return { pieces, styled: styledLooks(pieces) };
+  // Each piece on the form as a see-through copy of its photo alone, when there is one.
+  const forms = config ? await formPhotos({ tenantId, config, styles: pieces }) : {};
+  return { pieces: pieces.map((style) => ({ ...style, form: forms[style.code] || "" })), styled: styledLooks(pieces) };
 }
 
 /** Customer words for why a pick suits what she has on. No staff notes, no shop reasons. */

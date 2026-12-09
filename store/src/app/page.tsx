@@ -19,20 +19,24 @@ export default async function Home() {
   const rail = inStock.filter((style) => style.images[0]).slice(0, 3);
   const newIn = inStock.slice(0, 8);
   const onSale = inStock.filter((style) => style.listPaise > 0).slice(0, 4);
-  // Each mood card wears a model photo of a piece for it, never the same photo twice. Once the owner
-  // picks the pieces the home page leads with (Settings > Website), only those are used, so the moods
-  // show the pieces she wants seen first; a mood with none of them is a words-only card, after the rest.
+  // Each mood card wears a photo of a piece for it, never the same piece twice: the pieces the owner
+  // leads with (Settings > Website) first, in her order, then any other piece in stock, newest first,
+  // so every mood with a piece in stock has a photo.
   const lead = info?.heroFirst || [];
-  const photoPool = inStock.filter((style) => style.images[0] && (!lead.length || lead.includes(style.code))).sort((a, b) => (lead.length ? lead.indexOf(a.code) - lead.indexOf(b.code) : 0));
+  const leadRank = (code: string) => (lead.includes(code) ? lead.indexOf(code) : lead.length);
+  const photoPool = inStock.filter((style) => style.images[0]).sort((a, b) => leadRank(a.code) - leadRank(b.code));
   const usedPhotos = new Set<string>();
   const moodPhoto: Record<string, string> = {};
-  for (const occasion of (catalog?.facets.occasions || []).slice(0, 8)) {
+  // The 8 moods with the most pieces in stock (a mood with one piece is a thin page to land on).
+  const moodCount = (occasion: string) => inStock.filter((style) => style.occasion.includes(occasion)).length;
+  const topMoods = [...(catalog?.facets.occasions || [])].filter((occasion) => moodCount(occasion) > 0).sort((a, b) => moodCount(b) - moodCount(a)).slice(0, 8);
+  for (const occasion of topMoods) {
     const pick = photoPool.find((style) => style.occasion.includes(occasion) && !usedPhotos.has(style.code));
     if (!pick) continue;
     usedPhotos.add(pick.code);
     moodPhoto[occasion] = pick.images[0];
   }
-  const occasions = (catalog?.facets.occasions || []).slice(0, 8).sort((a, b) => Number(Boolean(moodPhoto[b])) - Number(Boolean(moodPhoto[a])));
+  const occasions = topMoods.sort((a, b) => Number(Boolean(moodPhoto[b])) - Number(Boolean(moodPhoto[a])));
   const instaPosts = (insta?.posts || []).slice(0, 6);
   const wa = (info?.whatsapp || "").replace(/\D/g, "");
   const phoneDigits = (info?.phone || info?.whatsapp || "").replace(/[^\d+]/g, "");
@@ -267,7 +271,7 @@ export default async function Home() {
             <div className="sec-head">
               <div>
                 <div className="eyebrow">On Instagram</div>
-                <h2>
+                <h2 className="insta-handle">
                   @{info.instagram.replace(/^@/, "")} <em>this week</em>
                 </h2>
               </div>

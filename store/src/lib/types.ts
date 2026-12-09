@@ -9,6 +9,8 @@ export interface Size {
 }
 
 export interface Style {
+  /** In the fitting room: a see-through copy of the photo of the piece alone, for the form. */
+  form?: string;
   code: string;
   slug: string;
   name: string;

@@ -183,8 +183,9 @@ export function ModelRing({ figures, label, compact = false, caption = true }: {
             else if (figure.href !== here) router.push(figure.href);
           }}
         >
+          {/* The model in front loads first (the page's largest picture); the rest after it. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={photo(figure.clear || figure.src, 960)} srcSet={photoSet(figure.clear || figure.src)} sizes={`${Math.round(figH * 0.8)}px`} alt="" draggable={false} loading={k < 4 ? "eager" : "lazy"} />
+          <img src={photo(figure.clear || figure.src, 960)} srcSet={photoSet(figure.clear || figure.src)} sizes={`${Math.round(figH * 0.8)}px`} alt="" draggable={false} loading={k < 4 ? "eager" : "lazy"} decoding="async" fetchPriority={k === 0 ? "high" : "low"} />
         </button>
       ))}
       <div className="mr-fog" aria-hidden="true" />

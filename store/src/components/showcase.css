@@ -69,8 +69,13 @@
 
 .hr-piece { position: absolute; top: 98px; width: var(--item); padding: 0; border: 0; background: none; cursor: pointer; display: flex; flex-direction: column; align-items: center; transition: left 0.6s var(--ease), filter 0.65s var(--ease), opacity 0.65s var(--ease); }
 .hr-piece.blend { mix-blend-mode: darken; }
-.hr-swing { position: relative; display: block; width: 100%; height: calc(var(--item) * 2.2); transform-origin: 50% 5px; will-change: transform; perspective: 900px; }
-.hr-swing img { width: 100%; height: 100%; object-fit: contain; object-position: 50% 0; filter: drop-shadow(0 22px 18px rgba(40, 30, 24, 0.2)) drop-shadow(0 2px 3px rgba(40, 30, 24, 0.12)); pointer-events: none; user-select: none; transition: transform 0.55s var(--ease), filter 0.55s var(--ease); transform-origin: 50% 0; }
+.hr-swing { position: relative; display: block; width: 100%; height: calc(var(--item) * 2.2 + 34px); transform-origin: 50% 10px; will-change: transform; perspective: 900px; }
+/* The hanger: its hook rides on the rail (the rail's centre is 9.5px below the piece's top). */
+.hr-hook { display: block; width: 36px; height: 34px; margin: 0 auto; overflow: visible; position: relative; z-index: 1; }
+.hr-hook .wire { fill: none; stroke: #8b8f96; stroke-width: 2.3; stroke-linecap: round; }
+.hr-hook .shine { fill: none; stroke: #f3f4f6; stroke-width: 0.8; stroke-linecap: round; transform: translate(-0.45px, -0.35px); }
+.hr-hook .neck { fill: #b98d5e; stroke: #8a6238; stroke-width: 0.8; }
+.hr-swing img { display: block; width: 100%; height: calc(100% - 34px); object-fit: contain; object-position: 50% 0; filter: drop-shadow(0 22px 18px rgba(40, 30, 24, 0.2)) drop-shadow(0 2px 3px rgba(40, 30, 24, 0.12)); pointer-events: none; user-select: none; transition: transform 0.55s var(--ease), filter 0.55s var(--ease); transform-origin: 50% 0; }
 .hr-piece.blend .hr-swing img { filter: none; -webkit-mask-image: linear-gradient(180deg, #000 86%, transparent); mask-image: linear-gradient(180deg, #000 86%, transparent); }
 /* On the rail each piece hangs side-on, as on a real rail; brushed (or tabbed to), it turns to face you. */
 .hr-swing img { transform: rotateY(64deg); }
@@ -164,7 +169,7 @@
 /* ============ Try the Look ============ */
 .tl { --fog: #e2e0dc; background: var(--fog); }
 .tl-grid { display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, 27vw, 400px); min-height: clamp(660px, 94vh, 940px); }
-.tl-main { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; background: radial-gradient(70% 62% at 50% 62%, #e8e6e3 0%, var(--fog) 72%); }
+.tl-main { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; background: radial-gradient(70% 62% at 50% 62%, #e8e6e3 0%, var(--fog) 72%); }
 .tl-head { padding: 38px clamp(18px, 3vw, 48px) 0; position: relative; z-index: 2; }
 .tl-head h2 { font-family: var(--font-serif), serif; font-weight: 400; font-size: clamp(44px, 5.6vw, 84px); letter-spacing: -0.02em; line-height: 0.95; }
 .tl-head h2 em { color: var(--wine); }
@@ -294,6 +299,7 @@
   .tl-stage { height: min(128vw, 600px); }
   .tl-panel { border-left: 0; border-top: 1px solid rgba(20, 20, 22, 0.1); padding: 26px max(18px, env(safe-area-inset-left, 0px)) 28px; }
   .tl-timeline li:not(.on) .tl-no { display: none; }
+  .tl-timeline ol { gap: 5px; }
   .tl-detail { position: fixed; inset: 0; z-index: 90; grid-template-columns: minmax(0, 1fr); grid-template-rows: 44vh auto; align-items: start; overflow-y: auto; padding: 56px max(20px, env(safe-area-inset-left, 0px)) 32px; gap: 8px; }
   .tl-arc { order: -1; min-height: 0; height: 44vh; }
   .tl-arc-piece { width: min(62vw, 300px); }
@@ -376,9 +382,11 @@
 /* The home page's hero with the ring */
 .hero.hero-ring { --fog: #eeebe7; background: radial-gradient(52% 64% at 66% 58%, #f4f2ef 0%, var(--fog) 74%); height: clamp(620px, 88vh, 860px); }
 .hero.hero-ring::before { display: none; }
-.hero-ring-stage { position: absolute; top: 0; bottom: 0; left: 30%; right: 0; }
+/* On a wide screen the words keep the left third to themselves and the models turn to the right of
+   them, so the paragraph never runs over a model. */
+.hero-ring-stage { position: absolute; top: 0; bottom: 0; left: 38%; right: 0; }
 .hero-ring-text { position: relative; z-index: 110; height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; pointer-events: none; }
-.hero-ring-text > * { max-width: 560px; }
+.hero-ring-text > * { max-width: min(560px, 33vw); }
 .hero-ring-text a, .hero-ring-text button, .hero-ring-text .greet { pointer-events: auto; }
 .hero-ring h1 { font-size: clamp(44px, 5.6vw, 88px); }
 .hero-ring .greet { background: rgba(250, 249, 247, 0.7); }

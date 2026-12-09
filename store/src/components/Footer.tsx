@@ -37,7 +37,19 @@ export function Footer({ info, sale = true }: { info: ShopInfo | null; sale?: bo
           <p className="muted" style={{ maxWidth: 420 }}>
             {about || `${line} picked piece by piece${city ? ` in ${city}` : ""}. Try it on at the store, or order here and on WhatsApp.`}
           </p>
-          {info?.address && <p className="small muted">{info.address}</p>}
+          {info?.address && (
+            <p className="small muted">
+              <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(info.address)}`} target="_blank" rel="noopener">
+                {info.address}
+              </a>
+              {info.storeHours && (
+                <>
+                  <br />
+                  Open {info.storeHours}
+                </>
+              )}
+            </p>
+          )}
           {(wa || insta) && (
             <div className="foot-social">
               {wa && (

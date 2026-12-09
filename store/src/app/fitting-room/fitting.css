@@ -122,3 +122,8 @@
 @media (prefers-reduced-motion: reduce) {
   .fr-slot.fresh { animation: none; }
 }
+
+/* A piece as a see-through copy: no card, it sits on the form with a soft shadow of its own. */
+.fr-slot.cut { background: transparent; box-shadow: none; overflow: visible; border-radius: 0; }
+.fr-slot.cut img { object-fit: contain; filter: drop-shadow(0 18px 22px rgba(31, 26, 30, 0.28)); }
+.fr-slot.cut figcaption { left: 50%; transform: translateX(-50%); right: auto; }

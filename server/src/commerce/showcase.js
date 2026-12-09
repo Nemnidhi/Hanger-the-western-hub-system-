@@ -336,6 +336,23 @@ export async function showcase({ tenantId, config, only = "" }) {
 }
 
 /**
+ * For the fitting room's form: code -> a see-through copy of the photo of the piece alone (the ghost,
+ * clean white or piece-alone shot), so the piece sits on the form instead of a photo card. A piece
+ * with no photo of itself alone, or no copy made yet, has none and keeps its photo.
+ */
+export async function formPhotos({ tenantId, config, styles }) {
+  const photos = await studioPhotos({ tenantId, config, styles });
+  const out = {};
+  for (const style of styles) {
+    const flat = photos.get(style.code)?.flat;
+    if (!flat) continue;
+    const clear = await clearImage(config, flat, { wait: false });
+    if (clear) out[style.code] = clear;
+  }
+  return out;
+}
+
+/**
  * What staff can pick for the home page's ring: every piece in stock with a model photo they ticked
  * "Use" on, newest first, with that photo.
  */
