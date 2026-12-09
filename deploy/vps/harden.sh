@@ -46,7 +46,7 @@ cat > /etc/nginx/conf.d/hanger-limits.conf <<'EOF'
 limit_req_zone $binary_remote_addr zone=hanger_login:10m rate=10r/m;
 limit_req_zone $binary_remote_addr zone=hanger_api:20m rate=20r/s;
 limit_req_status 429;
-limit_req_log_level warn;
+limit_req_log_level error;
 EOF
 
 mkdir -p /etc/nginx/snippets
@@ -139,6 +139,8 @@ maxretry = 6
 [nginx-limit-req]
 enabled = true
 port = http,https
+# Ubuntu's default backend reads the journal; nginx writes a file.
+backend = polling
 logpath = /var/log/nginx/error.log
 ngx_limit_req_zones = hanger_login
 maxretry = 20
