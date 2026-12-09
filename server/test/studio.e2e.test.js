@@ -530,6 +530,8 @@ test("add colours to a live piece: each boxed colour recolours the piece's own p
   const { style } = await withTransaction((session) => createStyle({ tenantId: config.TENANT_ID, data: { code: "CRD-010", name: "Wine Striped Knit Co-ord Set", category: "co-ords", pricePaise: 349900, attributes: { colour: "wine" }, images: [modelUrl, aloneUrl] }, sizes: ["S", "M", "L"], session }));
   await StudioJob.create({ tenantId: config.TENANT_ID, sources: [modelUrl], outputs: [{ kind: "model", key: "model", url: modelUrl, status: "done", generated: true }, { kind: "product", key: "product-piece", part: "piece", url: aloneUrl, status: "done", generated: true }], copyStatus: "done", appliedTo: style._id });
 
+  // Not live yet: a new design gets its colours while still a draft (the first colour made or uploaded).
+  assert.equal((await Style.findById(style._id).lean()).status, "draft");
   const options = await client(`/api/studio/colours/${style._id}`);
   assert.equal(options.status, 200, JSON.stringify(options.data));
   assert.deepEqual(options.data.photos.map((photo) => [photo.kind, photo.suggested]), [["model", true], ["product", true]]);

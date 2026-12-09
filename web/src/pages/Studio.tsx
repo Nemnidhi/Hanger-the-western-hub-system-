@@ -698,10 +698,11 @@ interface ColourBox {
 }
 
 /**
- * New colours of a piece already live: the supplier's picture shows the same design in several colours
- * on hangers. Staff box each colour and name it; for each ticked colour the AI recolours the live
+ * New colours of a piece (live, or a draft made in the studio or uploaded in the catalogue): the supplier's
+ * picture shows the same design in several colours on hangers. Staff box each colour and name it; for each
+ * ticked colour the AI recolours the
  * piece's own photos (same model, pose and light) to match the box, the colour check compares each new
- * photo with the box, and a draft piece is made at the live piece's price and sizes in the same design
+ * photo with the box, and a draft piece is made at that piece's price and sizes in the same design
  * group (the website shows them as colour choices). Staff add stock and put each colour live.
  */
 function AddColours({ styles, ready, onStarted }: { styles: Style[]; ready: StudioReady | undefined; onStarted: () => void }) {
@@ -719,7 +720,11 @@ function AddColours({ styles, ready, onStarted }: { styles: Style[]; ready: Stud
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => () => boxes.forEach((box) => URL.revokeObjectURL(box.preview)), []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const live = useMemo(() => styles.filter((style) => style.status === "live" && style.images.length).sort((a, b) => a.code.localeCompare(b.code)), [styles]);
+  // Live pieces first, then drafts: a new design can get its colours before any of them goes live.
+  const live = useMemo(
+    () => styles.filter((style) => (style.status === "live" || style.status === "draft") && style.images.length).sort((a, b) => (a.status === b.status ? a.code.localeCompare(b.code) : a.status === "live" ? -1 : 1)),
+    [styles],
+  );
   const gemini = ready?.prices?.gemini ?? null;
   const chosen = boxes.filter((box) => box.make);
   const each = gemini == null ? 0 : photos.length * gemini + (ready?.prices?.copy ?? 0);
@@ -767,7 +772,7 @@ function AddColours({ styles, ready, onStarted }: { styles: Style[]; ready: Stud
   const togglePhoto = (url: string) => setPhotos((list) => (list.includes(url) ? list.filter((item) => item !== url) : [...list, url].slice(0, 6)));
 
   async function start() {
-    if (!styleId || !options) return setError("Choose the live piece first.");
+    if (!styleId || !options) return setError("Choose the piece first.");
     if (!photos.length) return setError("Tick at least one of the piece's photos to make in the new colours.");
     if (!chosen.length) return setError("Box at least one colour in the supplier's picture and tick it.");
     const unnamed = chosen.find((box) => !/^[\p{L} -]{2,40}$/u.test(box.colour.trim()));
@@ -793,8 +798,8 @@ function AddColours({ styles, ready, onStarted }: { styles: Style[]; ready: Stud
   if (!open) {
     return (
       <section className="card">
-        <h2>Add colours to a live piece</h2>
-        <p className="muted small-text">The supplier&apos;s picture shows a live piece in more colours? Box each colour: the AI makes the piece&apos;s own photos in that colour (same model, pose and light), checks the colour, and makes a draft of each.</p>
+        <h2>Add colours to a piece</h2>
+        <p className="muted small-text">The supplier&apos;s picture shows a piece in more colours? Box each colour: the AI makes the piece&apos;s own photos in that colour (same model, pose and light), checks the colour, and makes a draft of each. A brand-new design: make or upload the first colour as a draft (New piece here, or Catalogue), set its price and sizes, then add the other colours to it.</p>
         <button className="btn" onClick={() => setOpen(true)} disabled={gemini == null}>
           {gemini == null ? "Needs Gemini connected" : "Add colours"}
         </button>
@@ -805,7 +810,7 @@ function AddColours({ styles, ready, onStarted }: { styles: Style[]; ready: Stud
   return (
     <section className="card add-colours">
       <div className="detail-head">
-        <h2>Add colours to a live piece</h2>
+        <h2>Add colours to a piece</h2>
         <button className="btn small" onClick={() => setOpen(false)} disabled={running}>
           Close
         </button>
@@ -825,17 +830,23 @@ function AddColours({ styles, ready, onStarted }: { styles: Style[]; ready: Stud
         />
       )}
       <div className="field">
-        <label htmlFor="colours-style">1. The live piece</label>
+        <label htmlFor="colours-style">1. The piece (live, or a draft)</label>
         <select id="colours-style" className="input" value={styleId} onChange={(event) => void pickStyle(event.target.value)} disabled={running}>
           <option value="">Choose…</option>
           {live.map((style) => (
             <option key={style._id} value={style._id}>
               {style.code} · {style.name}
               {style.attributes?.colour ? ` (${style.attributes.colour})` : ""}
+              {style.status === "draft" ? " · draft" : ""}
             </option>
           ))}
         </select>
       </div>
+      {options && options.style.pricePaise <= 100 && (
+        <div className="notice warn">
+          {options.style.code} has no real price yet ({rs(options.style.pricePaise / 100)}). Every colour copies its price and sizes, so set them in <a href="#catalogue">Catalogue</a> first, then come back.
+        </div>
+      )}
       {options && (
         <>
           <p className="muted small-text">
@@ -1033,7 +1044,7 @@ function JobView({ job, styles, canWrite, canEditStyles, onChanged, usdInr }: { 
     <div className="studio-job">
       {job.recolour && job.draft?.state === "made" && (
         <Notice tone="warn">
-          New colour of {job.recolour.fromCode}: a draft piece{styles.find((style) => style._id === job.draft?.styleId) ? ` (${styles.find((style) => style._id === job.draft?.styleId)!.code} · ${styles.find((style) => style._id === job.draft?.styleId)!.name})` : ""} at the live piece&apos;s price and sizes, in its design group. Check each photo&apos;s colour against the supplier&apos;s box (first), make again any that is off, then in <a href="#catalogue">Catalogue</a> add the stock and put it live.
+          New colour of {job.recolour.fromCode}: a draft piece{styles.find((style) => style._id === job.draft?.styleId) ? ` (${styles.find((style) => style._id === job.draft?.styleId)!.code} · ${styles.find((style) => style._id === job.draft?.styleId)!.name})` : ""} at its piece&apos;s price and sizes, in its design group. Check each photo&apos;s colour against the supplier&apos;s box (first), make again any that is off, then in <a href="#catalogue">Catalogue</a> add the stock and put it live.
         </Notice>
       )}
       {job.recolour && job.status === "working" && <Notice tone="">Making {job.recolour.fromCode}&apos;s photos in {job.draft?.colour || "the new colour"}; the draft piece is made when they are done.</Notice>}

@@ -649,7 +649,7 @@ export async function makeDraftStyle({ tenantId, jobId }) {
  */
 async function makeColourStyle({ tenantId, job, images }) {
   const base = await Style.findOne({ _id: job.recolour.fromStyleId, tenantId }).lean();
-  if (!base) throw fail(404, `${job.recolour.fromCode || "The live piece"} is gone, so the new colour cannot copy it.`, "NOT_FOUND");
+  if (!base) throw fail(404, `${job.recolour.fromCode || "The piece"} is gone, so the new colour cannot copy it.`, "NOT_FOUND");
   const copy = job.copy || {};
   const colour = job.draft.colour;
   const attributes = { ...(base.attributes || {}), colour: clip(colour, 60) };
