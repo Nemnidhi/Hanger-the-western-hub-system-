@@ -92,7 +92,7 @@ export function Orders({ me }: { me: Me }) {
                 <span>{rupees(order.totals.totalPaise)}</span>
               </div>
               <div className="muted small-text">
-                {CHANNEL_LABEL[order.channel]} · {PAYMENT_LABEL[order.payment.method]} · {order.lines.reduce((total, line) => total + line.qty, 0)} pc · {when(order.createdAt)}
+                {CHANNEL_LABEL[order.channel]}{order.attribution?.source === "instagram" ? " (Instagram)" : ""} · {PAYMENT_LABEL[order.payment.method]} · {order.lines.reduce((total, line) => total + line.qty, 0)} pc · {when(order.createdAt)}
               </div>
             </a>
           ))}
@@ -136,6 +136,13 @@ function OrderDetail({ me, prefix, order, invoices, courierReady, onChanged }: {
           </h1>
           <div className="muted">
             {CHANNEL_LABEL[order.channel]} · {when(order.createdAt)} · {pieces} piece{pieces > 1 ? "s" : ""}
+            {order.attribution?.source === "instagram" && (
+              <>
+                {" · "}
+                {order.attribution.igThreadId ? <a href={`#instagram/${order.attribution.igThreadId}`}>from an Instagram chat</a> : "from Instagram"}
+                {order.attribution.mediaId ? " (about a reel)" : ""}
+              </>
+            )}
           </div>
         </div>
         <span className={`badge big ${STATUS_TONE[order.status] || ""}`}>{STATUS_LABEL[order.status]}</span>

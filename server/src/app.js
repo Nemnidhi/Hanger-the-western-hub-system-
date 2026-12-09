@@ -97,7 +97,7 @@ export function createApp({ config, logger, fetchImpl, services = createServices
   app.use(createShopRouter({ config, services }));
   app.use(createShowcaseRouter({ config }));
   app.use(createAdsRouter({ config, services }));
-  app.use(createInstagramRouter({ config, fetchImpl: services.fetchImpl }));
+  app.use(createInstagramRouter({ config, fetchImpl: services.fetchImpl, matcher: services.photoMatcher }));
   app.use(createPushRouter({ config, logger, send: services.pushSend }));
 
   // The Google Merchant Center product feed (public, outside /api).

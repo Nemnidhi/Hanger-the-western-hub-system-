@@ -9,7 +9,8 @@ import { useEffect } from "react";
 const KEY = "hanger-attr-v1";
 const DAYS_30 = 30 * 24 * 60 * 60 * 1000;
 
-export interface Attribution { source: string; medium: string; campaign: string; content: string; fbclid: string; landedAt: string }
+// ig: from a link we sent in an Instagram chat, the chat it came from (signed by the shop).
+export interface Attribution { source: string; medium: string; campaign: string; content: string; fbclid: string; ig?: string; landedAt: string }
 
 export function readAttribution(): Attribution | null {
   try {
@@ -31,6 +32,7 @@ export function AttributionKeeper() {
       campaign: value("utm_campaign", 120),
       content: value("utm_content", 120),
       fbclid: /^[\w-]{1,500}$/.test(params.get("fbclid") || "") ? String(params.get("fbclid")) : "",
+      ig: /^[a-f0-9]{24}\.[\w-]{12}$/.test(params.get("ig") || "") ? String(params.get("ig")) : "",
       landedAt: new Date().toISOString(),
     };
     if (!found.source && !found.campaign && !found.fbclid) return;

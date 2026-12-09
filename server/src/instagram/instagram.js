@@ -1,6 +1,6 @@
 import express from "express";
 import mongoose from "mongoose";
-import { InstagramComment, InstagramMessage, InstagramPost, InstagramThread, Job, MediaTag, ReplyLog, WebhookEvent, getSettings } from "../models/index.js";
+import { InstagramComment, InstagramMessage, InstagramPost, InstagramThread, Job, MediaTag, Order, ReplyLog, WebhookEvent, getSettings } from "../models/index.js";
 import { instagramPhoto } from "./photos.js";
 import { cardFor, loadPieces } from "../replies/engine.js";
 import { detectIntent } from "../replies/intents.js";
@@ -9,6 +9,8 @@ import { enqueue, RetryableError } from "../jobs/queue.js";
 import { queuePush } from "../push/push.js";
 import { isDuplicateKeyError, withTransaction } from "../db.js";
 import { isValidMetaSignature } from "../whatsapp/signature.js";
+import { igRef } from "./links.js";
+import { sheetTiles } from "./matcher.js";
 
 // Instagram direct messages and comments on the brand's own professional account (Instagram API with
 // Facebook Login through the shop's Page, or with Instagram Login). Meta's webhook is saved first and processed by the worker, like WhatsApp's.
@@ -17,6 +19,28 @@ import { isValidMetaSignature } from "../whatsapp/signature.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const igReplyWindowOpen = (thread, now = new Date()) => Boolean(thread?.lastInboundAt && now - new Date(thread.lastInboundAt) < DAY_MS);
+
+// The nudge: this long before the reply window closes, staff hear that pieces were sent and no order came.
+export const NUDGE_BEFORE_MS = 4 * 60 * 60 * 1000;
+// The AI's confidence for its answer to be sent on its own; below it, staff choose from its guesses.
+export const SURE_MATCH = 0.8;
+
+/** After pieces are sent in a chat: the nudge job, timed for 4 hours before her reply window closes. */
+export async function scheduleNudge({ thread, at = new Date(), session }) {
+  if (!thread.lastInboundAt) return;
+  const end = new Date(thread.lastInboundAt).getTime() + DAY_MS;
+  if (end <= at.getTime()) return;
+  const dedupeKey = `ignudge:${thread._id}:${end}`;
+  if (await Job.exists({ dedupeKey }).session(session || null)) return;
+  await enqueue("instagram.nudge", { threadId: String(thread._id) }, { session, dedupeKey, runAt: new Date(Math.max(at.getTime(), end - NUDGE_BEFORE_MS)) });
+}
+
+/** The live pieces and tagged reels as tiles for the photo matcher's sheet. */
+export async function catalogueTiles({ tenantId, settings }) {
+  const pieces = await loadPieces({ tenantId, settings });
+  const tags = await MediaTag.find({ tenantId, "codes.0": mongoose.trusted({ $exists: true }), thumbnail: mongoose.trusted({ $ne: "" }) }).sort({ postedAt: -1 }).limit(15).lean();
+  return { pieces, tiles: sheetTiles(pieces.filter((piece) => piece.inStock.length).sort((a, b) => b.since - a.since), tags) };
+}
 
 /** Meta's Instagram webhook body as events to store: one per message and per comment. */
 export function extractInstagramEvents(body, { accountId }) {
@@ -134,7 +158,9 @@ export function createInstagramClient({ config, fetchImpl = fetch, wait = (ms) =
     /** Text with tap-to-answer buttons; the tap comes back as a message with quick_reply.payload. */
     sendQuickReplies: (recipientId, text, replies) => send(recipientId, { text, quick_replies: replies.slice(0, 13).map((reply) => ({ content_type: "text", title: reply.title.slice(0, 20), payload: reply.payload })) }),
     /** Product cards (photo, name, price and sizes, Buy now / Order on WhatsApp), swiped sideways. */
-    sendCards: (recipientId, cards) => send(recipientId, cardsMessage(cards)),
+    sendCards: (recipientId, cards, options) => send(recipientId, cardsMessage(cards), options),
+    /** Text with up to three link buttons (an order link's "Check out"). */
+    sendButtons: (recipientId, text, buttons, options) => send(recipientId, buttonsMessage(text, buttons), options),
     sendImage: (recipientId, url) => send(recipientId, { attachment: { type: "image", payload: { url } } }),
     /** The account's recent posts and reels, for tagging the pieces in them. */
     media: () => call(`${config.INSTAGRAM_ACCOUNT_ID}/media?fields=id,caption,media_type,media_url,thumbnail_url,permalink,timestamp&limit=30`),
@@ -184,7 +210,11 @@ export function cardsMessage(cards) {
           subtitle: card.subtitle.slice(0, 80),
           ...(card.image ? { image_url: card.image } : {}),
           ...(card.buyUrl ? { default_action: { type: "web_url", url: card.buyUrl } } : {}),
-          buttons: [card.buyUrl && { type: "web_url", url: card.buyUrl, title: "Buy now" }, card.waUrl && { type: "web_url", url: card.waUrl, title: "Order on WhatsApp" }].filter(Boolean),
+          buttons: [
+            card.buyUrl && { type: "web_url", url: card.buyUrl, title: "Buy now" },
+            card.waUrl && { type: "web_url", url: card.waUrl, title: "Order on WhatsApp" },
+            card.lookUrl && { type: "web_url", url: card.lookUrl, title: "Buy the whole look" },
+          ].filter(Boolean),
         })),
       },
     },
@@ -218,7 +248,7 @@ export async function queueInstagramMessage({ tenantId, thread, text, kind = "dm
   return message;
 }
 
-export function createInstagramHandlers({ config, fetchImpl = fetch, now = () => new Date() }) {
+export function createInstagramHandlers({ config, fetchImpl = fetch, now = () => new Date(), matcher = null }) {
   const tenantId = config.TENANT_ID;
   const client = createInstagramClient({ config, fetchImpl });
 
@@ -239,6 +269,9 @@ export function createInstagramHandlers({ config, fetchImpl = fetch, now = () =>
       title: String(attachment.payload?.title || "").slice(0, 200),
     }));
     const kind = item.message.reply_to?.story ? "story_reply" : attachments.some((attachment) => attachment.type === "story_mention") ? "story_mention" : "dm";
+    // A photo she sent (no reel or post attached): the AI looks for our pieces in it, when the owner has it on.
+    const photo = !echo && kind === "dm" && attachments.some((attachment) => attachment.type === "image" && attachment.url && !attachment.mediaId);
+    const matching = photo && matcher && (await getSettings(tenantId)).instagram?.matchScreenshots;
     try {
       await withTransaction(async (session) => {
         const update = echo ? { $max: { lastMessageAt: at } } : { $max: { lastInboundAt: at, lastMessageAt: at }, $inc: { unread: 1 }, $set: { status: "open" } };
@@ -257,11 +290,13 @@ export function createInstagramHandlers({ config, fetchImpl = fetch, now = () =>
               replyToMediaId: String(item.message.reply_to?.story?.id || item.message.reply_to?.post?.id || ""),
               status: echo ? "sent" : "received",
               sentBy: echo ? "Instagram app" : "",
+              matchStatus: matching ? "pending" : "",
               at,
             },
           ],
           { session },
         );
+        if (matching) await enqueue("instagram.match", { messageId: String(saved._id) }, { session, dedupeKey: `igmatch:${saved._id}` });
         // Her name and @username; a lookup that failed is tried again after 6 hours.
         const profileDue = !thread.profileAt || (!thread.username && at - new Date(thread.profileAt) > 6 * 60 * 60 * 1000);
         const profileKey = `igprofile:${thread._id}:${thread.profileAt ? new Date(thread.profileAt).getTime() : 0}`;
@@ -355,8 +390,17 @@ export function createInstagramHandlers({ config, fetchImpl = fetch, now = () =>
           }
         });
       } else {
-        if (message.text) parts.push(() => (message.quickReplies.length && !buttonsAfter ? client.sendQuickReplies(thread.igsid, message.text, message.quickReplies) : client.sendText(thread.igsid, message.text, { tag: message.tag })));
-        if (message.cards.length) parts.push(() => client.sendCards(thread.igsid, message.cards));
+        const linkButtons = message.buttons.length && !message.cards.length;
+        if (message.text || linkButtons) {
+          parts.push(() =>
+            linkButtons
+              ? client.sendButtons(thread.igsid, message.text, message.buttons, { tag: message.tag })
+              : message.quickReplies.length && !buttonsAfter
+                ? client.sendQuickReplies(thread.igsid, message.text, message.quickReplies)
+                : client.sendText(thread.igsid, message.text, { tag: message.tag }),
+          );
+        }
+        if (message.cards.length) parts.push(() => client.sendCards(thread.igsid, message.cards, { tag: message.tag }));
         for (const url of message.images) parts.push(() => client.sendImage(thread.igsid, url));
         if (buttonsAfter) parts.push(() => client.sendQuickReplies(thread.igsid, "Anything else?", message.quickReplies));
       }
@@ -388,7 +432,10 @@ export function createInstagramHandlers({ config, fetchImpl = fetch, now = () =>
       const tag = comment.mediaId ? await MediaTag.findOne({ tenantId, mediaId: comment.mediaId }).lean() : null;
       const pieces = tag?.codes?.length ? (await loadPieces({ tenantId, settings, codes: tag.codes })).slice(0, 4) : [];
       const waNumber = waIdFromPhone(settings.shop?.whatsappNumber || "") || "";
-      const cards = pieces.map((piece) => cardFor(piece, { storeUrl: config.PUBLIC_STORE_URL, waNumber }));
+      // Her chat with us (made now if this is the first time): the links carry it and the post.
+      const thread = await InstagramThread.findOneAndUpdate({ tenantId, igsid: comment.fromId }, { $setOnInsert: { username: comment.username, status: "open" } }, { upsert: true, new: true });
+      const track = { ref: igRef(config, thread._id), mediaId: comment.mediaId };
+      const cards = pieces.map((piece) => cardFor(piece, { storeUrl: config.PUBLIC_STORE_URL, waNumber, track }));
       const lines = cards.map((card) => `• ${card.title}: ${card.subtitle}${card.buyUrl ? `\n  ${card.buyUrl}` : ""}`).join("\n");
       const link = config.PUBLIC_STORE_URL ? `${config.PUBLIC_STORE_URL}/shop` : settings.shop?.instagram || "";
       const name = comment.username ? `@${comment.username}` : "";
@@ -405,11 +452,7 @@ export function createInstagramHandlers({ config, fetchImpl = fetch, now = () =>
             waNumber && { title: "Order on WhatsApp", url: `https://wa.me/${waNumber}?text=${encodeURIComponent("Hi, I saw your post on Instagram")}` },
           ].filter(Boolean);
       await withTransaction(async (session) => {
-        const thread = await InstagramThread.findOneAndUpdate(
-          { tenantId, igsid: comment.fromId },
-          { $setOnInsert: { username: comment.username, status: "open" }, ...(pieces.length ? { $set: { contextCodes: pieces.map((piece) => piece.code), contextAt: now() } } : {}) },
-          { upsert: true, new: true, session },
-        );
+        if (pieces.length) await InstagramThread.updateOne({ _id: thread._id }, { $set: { contextCodes: pieces.map((piece) => piece.code), contextAt: now(), contextMediaId: comment.mediaId } }, { session });
         await queueInstagramMessage({ tenantId, thread, text: text.slice(0, 1000), kind: "comment_reply", commentId: comment.commentId, cards, buttons, sentBy: rule ? `comment rule "${rule.keyword}"` : "assistant (comment)", session });
         await InstagramComment.updateOne({ _id: comment._id }, { $set: { privateReply: { status: "queued", at: now(), error: "" } } }, { session });
         await ReplyLog.create([{ tenantId, channel: "comment", layer: rule ? "flow" : "context", intent: auto ? comment.keyword.slice(5) : "rule", ref: String(comment._id), at: now() }], { session });
@@ -446,6 +489,83 @@ export function createInstagramHandlers({ config, fetchImpl = fetch, now = () =>
         if (error instanceof RetryableError) throw error;
         await InstagramPost.updateOne({ _id: post._id }, { $set: { status: "failed", error: String(error.message || error).slice(0, 300) } });
       }
+    },
+
+    /**
+     * A photo she sent: which of our pieces it shows. Sure (one or more at 0.8 or more): the chat is about
+     * those pieces, and the assistant answers. Not sure: the guesses wait for staff in the inbox, and the
+     * assistant hands the chat to a person. Then the assistant looks at her latest message.
+     */
+    async "instagram.match"({ messageId }) {
+      const message = await InstagramMessage.findOne({ _id: messageId, tenantId, direction: "in" });
+      if (!message || message.matchStatus !== "pending") return;
+      const settings = await getSettings(tenantId);
+      const photo = message.attachments.find((attachment) => attachment.type === "image" && attachment.url && !attachment.mediaId);
+      let result = null;
+      let error = "";
+      if (!matcher || !photo) error = "The photo matcher is not set up on the server.";
+      else {
+        try {
+          const { tiles } = await catalogueTiles({ tenantId, settings });
+          result = await matcher.match({ photo: photo.url, tiles, note: message.text });
+        } catch (caught) {
+          if (caught instanceof RetryableError) throw caught;
+          error = String(caught.message || caught).slice(0, 300);
+        }
+      }
+      const top = (result?.matches || []).slice(0, 3);
+      const sure = top.filter((match) => match.confidence >= SURE_MATCH);
+      const status = error ? "failed" : sure.length ? "sure" : top.length ? "unsure" : "none";
+      await withTransaction(async (session) => {
+        await InstagramMessage.updateOne({ _id: message._id }, { $set: { matchStatus: status, matches: top, matchError: error, matchUsage: result?.usage || { input: 0, output: 0 } } }, { session });
+        if (sure.length) await InstagramThread.updateOne({ _id: message.threadId }, { $set: { contextCodes: sure.map((match) => match.code), contextAt: message.at, contextMediaId: "" } }, { session });
+        if (!settings.replies?.instagram) return;
+        const latest = await InstagramMessage.findOne({ tenantId, threadId: message.threadId, direction: "in" }).sort({ at: -1 }).session(session);
+        const dedupeKey = `reply-ig-photo:${latest._id}`;
+        if (!(await Job.exists({ dedupeKey }).session(session))) await enqueue("replies.instagram", { messageId: String(latest._id) }, { session, dedupeKey });
+      });
+    },
+
+    /** Pieces were sent, no order came, and her reply window closes in 4 hours: a push to staff. */
+    async "instagram.nudge"({ threadId }) {
+      const thread = await InstagramThread.findOne({ _id: threadId, tenantId }).lean();
+      if (!thread?.cardsSentAt || !thread.lastInboundAt || thread.status === "closed") return;
+      if (thread.orderedAt && thread.orderedAt >= thread.cardsSentAt) return;
+      if (thread.contactId && (await Order.exists({ tenantId, contactId: thread.contactId, status: mongoose.trusted({ $ne: "draft" }), createdAt: mongoose.trusted({ $gte: thread.cardsSentAt }) }))) return;
+      const settings = await getSettings(tenantId);
+      if (settings.instagram?.nudge === false) return;
+      const at = now();
+      const end = new Date(thread.lastInboundAt).getTime() + DAY_MS;
+      if (end <= at.getTime()) return;
+      // She wrote again since: the window moved, and so does the nudge.
+      if (end - at.getTime() > NUDGE_BEFORE_MS + 60_000) return withTransaction((session) => scheduleNudge({ thread, at, session }));
+      await queuePush("ignudge", thread._id, { key: `${thread._id}:${new Date(thread.cardsSentAt).getTime()}` });
+    },
+
+    /** Staff asked for suggestions: the AI looks at each untagged reel's cover (and its caption). */
+    async "instagram.suggestTags"({ posts = [] }) {
+      if (!matcher) return;
+      const settings = await getSettings(tenantId);
+      const { tiles } = await catalogueTiles({ tenantId, settings });
+      let failure = "";
+      for (const post of posts.slice(0, 12)) {
+        const existing = await MediaTag.findOne({ tenantId, mediaId: post.mediaId }).lean();
+        if (existing?.codes?.length || !post.thumbnail) continue;
+        try {
+          const found = await matcher.match({ photo: post.thumbnail, tiles: tiles.filter((tile) => tile.url !== post.thumbnail), note: post.caption });
+          const suggested = found.matches.filter((match) => match.confidence >= 0.5).slice(0, 4).map((match) => match.code);
+          await MediaTag.updateOne(
+            { tenantId, mediaId: post.mediaId },
+            { $set: { suggested, suggestedBy: "ai", suggestedAt: now() }, $setOnInsert: { tenantId, mediaId: post.mediaId, mediaType: post.mediaType || "", permalink: post.permalink || "", caption: String(post.caption || "").slice(0, 300), thumbnail: post.thumbnail, postedAt: post.postedAt ? new Date(post.postedAt) : null } },
+            { upsert: true },
+          );
+        } catch (error) {
+          failure = String(error.message || error);
+          // No credit or a refused key: the rest would fail the same way.
+          if (error.permanent && /credit|refused|key/i.test(failure)) break;
+        }
+      }
+      if (failure) throw Object.assign(new Error(`Some suggestions failed: ${failure}`.slice(0, 300)), { permanent: true });
     },
 
     async "instagram.profile"({ threadId }) {

@@ -1,7 +1,10 @@
 import express from "express";
 import mongoose from "mongoose";
 import { z } from "zod";
-import { InstagramPost, Order, Style, getSettings } from "../models/index.js";
+import { InstagramCartLink, InstagramPost, InstagramThread, Order, Style, getSettings } from "../models/index.js";
+import { loadPieces } from "../replies/engine.js";
+import { sizeLabel } from "../commerce/catalog.js";
+import { readIgRef } from "../instagram/links.js";
 import { withTransaction } from "../db.js";
 import { httpError, parseBody, route } from "./validate.js";
 import * as orders from "../commerce/orders.js";
@@ -58,6 +61,48 @@ export function createShopRouter({ config, services }) {
   }));
 
   router.get("/api/shop/styles/:code", route(async (req, res) => res.json(await shopStyle({ tenantId, code: req.params.code }))));
+
+  // ---- From an Instagram chat: an order link, or "Buy the whole look" -------------------------------
+  /** Pieces for the quick bag: each with its sizes (in stock or not) and the size picked for her. */
+  async function quickBag(items) {
+    const settings = await getSettings(tenantId);
+    const pieces = await loadPieces({ tenantId, settings, codes: items.map((item) => item.code) });
+    return items
+      .map((item) => {
+        const piece = pieces.find((entry) => entry.code === item.code);
+        if (!piece) return null;
+        const size = item.size && piece.stock[item.size] > 0 ? item.size : piece.inStock.length === 1 ? piece.inStock[0] : "";
+        return {
+          code: piece.code,
+          slug: piece.code.toLowerCase(),
+          name: piece.name,
+          colour: piece.colour,
+          pricePaise: piece.pricePaise,
+          image: piece.images[0] || "",
+          sizes: piece.sizes.map((entry) => ({ size: entry, label: sizeLabel(entry), skuCode: piece.skuBySize[entry] || "", inStock: (piece.stock[entry] || 0) > 0 })),
+          size,
+          qty: Math.max(1, Math.min(5, item.qty || 1)),
+        };
+      })
+      .filter(Boolean);
+  }
+
+  router.get("/api/shop/cart-links/:token", route(async (req, res) => {
+    const token = String(req.params.token || "");
+    if (!/^[\w-]{12,40}$/.test(token)) throw httpError(404, "This link is not valid.", "NOT_FOUND");
+    const link = await InstagramCartLink.findOne({ tenantId, token }).lean();
+    if (!link) throw httpError(404, "This link is not valid.", "NOT_FOUND");
+    if (link.expiresAt < new Date()) throw httpError(410, "This link has expired. Message us on Instagram and we'll send a fresh one.", "EXPIRED");
+    if (!link.openedAt) await InstagramCartLink.updateOne({ _id: link._id }, { $set: { openedAt: new Date() } });
+    res.json({ pieces: await quickBag(link.items), mediaId: link.mediaId });
+  }));
+
+  router.get("/api/shop/look", route(async (req, res) => {
+    const query = z.object({ codes: z.string().max(200), size: z.string().trim().max(10).default("") }).parse(req.query);
+    const codes = [...new Set(query.codes.toUpperCase().split(",").map((code) => code.trim()).filter((code) => /^[A-Z0-9-]{2,20}$/.test(code)))].slice(0, 5);
+    if (!codes.length) throw httpError(404, "No pieces in this look.", "NOT_FOUND");
+    res.json({ pieces: await quickBag(codes.map((code) => ({ code, size: query.size, qty: 1 }))) });
+  }));
 
   // The shop's latest Instagram posts made from the staff app (our own photos, so no Meta call and no
   // expiring links): the photo, the post's link and the piece it shows, for the home page's strip.
@@ -202,16 +247,29 @@ export function createShopRouter({ config, services }) {
             campaign: z.string().trim().max(120).default(""),
             content: z.string().trim().max(120).default(""),
             fbclid: z.string().trim().regex(/^[\w-]{0,500}$/).default(""),
+            // An Instagram chat's signed reference, from a link we sent her there.
+            ig: z.string().trim().max(60).default(""),
             landedAt: z.iso.datetime().optional(),
           })
           .optional(),
       }),
       req,
     );
-    const attribution = body.attribution && (body.attribution.source || body.attribution.campaign || body.attribution.fbclid)
-      ? { ...body.attribution, landedAt: body.attribution.landedAt ? new Date(body.attribution.landedAt) : null, ip: String(req.ip || "").slice(0, 60), userAgent: String(req.get("user-agent") || "").slice(0, 300) }
+    const { ig = "", ...given } = body.attribution || {};
+    const attribution = given.source || given.campaign || given.fbclid
+      ? { ...given, landedAt: given.landedAt ? new Date(given.landedAt) : null, ip: String(req.ip || "").slice(0, 60), userAgent: String(req.get("user-agent") || "").slice(0, 300) }
       : { ip: String(req.ip || "").slice(0, 60), userAgent: String(req.get("user-agent") || "").slice(0, 300) };
-    const order = await withTransaction((session) => placeWebsiteOrder({ tenantId, contact, items: body.items, address: body.address, method: body.method, code: body.code, redeem: body.redeem, attribution, razorpayReady, review: Boolean(reviewWaId) && contact.waId === reviewWaId, session }));
+    // From a link we sent in an Instagram chat: the chat (when its reference is genuine) and the reel.
+    const threadId = given.source === "instagram" ? readIgRef(config, ig) : "";
+    if (given.source === "instagram" && /^\d{5,30}$/.test(given.content || "")) attribution.mediaId = given.content;
+    const thread = threadId ? await InstagramThread.findOne({ _id: threadId, tenantId }).lean() : null;
+    if (thread) attribution.igThreadId = thread._id;
+    const order = await withTransaction(async (session) => {
+      const placed = await placeWebsiteOrder({ tenantId, contact, items: body.items, address: body.address, method: body.method, code: body.code, redeem: body.redeem, attribution, razorpayReady, review: Boolean(reviewWaId) && contact.waId === reviewWaId, session });
+      // The chat now knows her: her orders show there, and staff are not nudged about it.
+      if (thread) await InstagramThread.updateOne({ _id: thread._id }, { $set: { orderedAt: new Date(), ...(thread.contactId ? {} : { contactId: contact._id, phone: contact.waId || "" }) } }, { session });
+      return placed;
+    });
     res.status(201).json({ order: customerOrder(order, await getSettings(tenantId)) });
   }));
 

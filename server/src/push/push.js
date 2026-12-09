@@ -20,7 +20,7 @@ export const PUSH_KINDS = ["chats", "handover", "instagram", "orders", "cod"];
 export const KIND_PERMISSION = { chats: "inbox:read", handover: "inbox:read", instagram: "inbox:read", orders: "orders:read", cod: "orders:write" };
 
 // The job's own kinds, and the person's setting each one follows.
-const JOB_KINDS = { chat: "chats", handover: "handover", ighandover: "handover", instagram: "instagram", comment: "instagram", order: "orders", cod: "cod" };
+const JOB_KINDS = { chat: "chats", handover: "handover", ighandover: "handover", instagram: "instagram", igstaff: "instagram", ignudge: "instagram", comment: "instagram", order: "orders", cod: "cod" };
 
 // Older than this when the worker gets to it (a backlog after downtime): not worth a buzz any more.
 const STALE_MS = 2 * 60 * 60 * 1000;
@@ -146,14 +146,15 @@ export async function compose({ tenantId, kind, ref, at = new Date() }) {
     };
   }
 
-  if (kind === "instagram") {
+  // "igstaff": the assistant is on but could not answer this message, so a person should.
+  if (kind === "instagram" || kind === "igstaff") {
     const message = await InstagramMessage.findOne({ _id: ref, tenantId, direction: "in" }).lean();
     if (!message || !fresh(message.createdAt)) return null;
     const thread = await InstagramThread.findOne({ _id: message.threadId, tenantId }).lean();
     if (!thread) return null;
     const settings = await getSettings(tenantId);
     const handedOver = thread.assistantOffUntil && new Date(thread.assistantOffUntil) > at;
-    if (settings.replies?.instagram && !handedOver) return null;
+    if (kind === "instagram" && settings.replies?.instagram && !handedOver) return null;
     return {
       kind: "instagram",
       title: `${thread.name || (thread.username ? `@${thread.username}` : "Someone")} · Instagram`,
@@ -161,6 +162,25 @@ export async function compose({ tenantId, kind, ref, at = new Date() }) {
       url: `/#instagram/${thread._id}`,
       tag: `ig-${thread._id}`,
       ttl: 6 * 60 * 60,
+    };
+  }
+
+  // Pieces were sent in this chat, no order came, and the reply window closes soon.
+  if (kind === "ignudge") {
+    const thread = await InstagramThread.findOne({ _id: ref, tenantId }).lean();
+    if (!thread?.lastInboundAt || !thread.cardsSentAt || (thread.orderedAt && thread.orderedAt >= thread.cardsSentAt)) return null;
+    const left = new Date(thread.lastInboundAt).getTime() + 24 * 60 * 60 * 1000 - at.getTime();
+    if (left <= 0) return null;
+    const hours = Math.floor(left / 3_600_000);
+    const minutes = Math.round((left % 3_600_000) / 60_000);
+    const pieces = (thread.contextCodes || []).slice(0, 3).join(", ");
+    return {
+      kind: "instagram",
+      title: `${thread.name || (thread.username ? `@${thread.username}` : "Someone")}: no order yet · Instagram`,
+      body: `${pieces ? `Sent ${pieces}. ` : ""}Replies close in ${hours ? `${hours} h ` : ""}${minutes} min: a quick follow-up, or send her an order link.`,
+      url: `/#instagram/${thread._id}`,
+      tag: `ig-${thread._id}`,
+      ttl: Math.max(60, Math.floor(left / 1000)),
     };
   }
 

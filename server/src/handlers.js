@@ -37,7 +37,7 @@ export function createHandlers({ config, now = () => new Date(), services = crea
     ...createBriefHandlers({ config, now }),
     ...createStylistHandlers({ config, now }),
     ...createAdsHandlers({ config, fetchImpl, now }),
-    ...createInstagramHandlers({ config, fetchImpl, now }),
+    ...createInstagramHandlers({ config, fetchImpl, now, matcher: services.photoMatcher }),
     ...createReplyHandlers({ config, now }),
     ...createPushHandlers({ config, now, send: services.pushSend }),
     // A held cart that was not paid / confirmed / given an address in time gives its stock back.

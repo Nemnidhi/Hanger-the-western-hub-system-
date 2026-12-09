@@ -65,6 +65,9 @@ const orderSchema = new mongoose.Schema(
       landedAt: { type: Date, default: null },
       ip: { type: String, default: "" },
       userAgent: { type: String, default: "" },
+      // From an Instagram chat: the thread whose link she used, and the reel or post it was about.
+      igThreadId: { type: ObjectId, ref: "InstagramThread", default: null },
+      mediaId: { type: String, default: "" },
     },
     // The Purchase sent to Meta's Conversions API (status "", sent, skipped, failed).
     metaEvent: {

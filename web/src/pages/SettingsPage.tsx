@@ -1139,6 +1139,8 @@ function InstagramForm({ settings, canWrite, onSaved }: { settings: Settings; ca
   const start = settings.instagram || { commentReplies: false, rules: [] };
   const [enabled, setEnabled] = useState(start.commentReplies);
   const [humanAgent, setHumanAgent] = useState(Boolean(start.humanAgent));
+  const [matchScreenshots, setMatchScreenshots] = useState(Boolean(start.matchScreenshots));
+  const [nudge, setNudge] = useState(start.nudge !== false);
   const [autoPublic, setAutoPublic] = useState(start.publicReply ?? "Sent you the details in DM!");
   const [rules, setRules] = useState(start.rules.length ? start.rules : [{ keyword: "price", reply: "Hi! Here are the details and the sizes in stock: {link}", publicReply: "Sent you a DM!" }]);
   const { busy, error, run } = useRun();
@@ -1146,7 +1148,7 @@ function InstagramForm({ settings, canWrite, onSaved }: { settings: Settings; ca
   const change = (index: number, key: "keyword" | "reply" | "publicReply", value: string) => setRules(rules.map((rule, i) => (i === index ? { ...rule, [key]: value } : rule)));
   const save = () =>
     run(async () => {
-      await api("/api/settings", { method: "PATCH", body: { instagram: { commentReplies: enabled, humanAgent, publicReply: autoPublic.trim(), rules: rules.filter((rule) => rule.keyword.trim() && rule.reply.trim()) } } });
+      await api("/api/settings", { method: "PATCH", body: { instagram: { commentReplies: enabled, humanAgent, matchScreenshots, nudge, publicReply: autoPublic.trim(), rules: rules.filter((rule) => rule.keyword.trim() && rule.reply.trim()) } } });
       setSaved("Saved.");
       onSaved();
     });
@@ -1170,6 +1172,14 @@ function InstagramForm({ settings, canWrite, onSaved }: { settings: Settings; ca
         <label className="check">
           <input type="checkbox" checked={humanAgent} onChange={(event) => setHumanAgent(event.target.checked)} /> Staff may reply up to 7 days after her last message (Human Agent: tick only after Meta
           approves it for the app)
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={matchScreenshots} onChange={(event) => setMatchScreenshots(event.target.checked)} /> Find the piece in a photo she sends (a screenshot of a reel): the AI
+          looks at it and suggests the piece (Gemini, under a rupee a photo). When it is sure and automatic replies are on, she gets the piece's card; otherwise staff see its guesses in the chat.
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={nudge} onChange={(event) => setNudge(event.target.checked)} /> Remind staff when pieces were sent in a chat, no order came, and the 24-hour reply window
+          closes in 4 hours
         </label>
         {rules.map((rule, index) => (
           <div key={index} className="form-grid">

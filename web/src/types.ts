@@ -92,6 +92,8 @@ export interface Order {
   number: number;
   channel: "whatsapp" | "website" | "store" | "phone" | "marketplace";
   conversationId: string | null;
+  // Where it came from; source "instagram": a link sent in an Instagram chat (the chat, and the reel).
+  attribution?: { source?: string; medium?: string; campaign?: string; mediaId?: string; igThreadId?: string | null };
   customer: { name: string; phone: string };
   shipTo: { name: string; address: string; pincode: string; stateCode: string; state: string; stateSure: boolean };
   locationId: string;
@@ -179,7 +181,7 @@ export interface Settings {
   eway?: { thresholdPaise: number; defaultDistanceKm: number };
   stylist?: { enabled: boolean; dailyLimit: number; pauseMinutes: number; handoffHours: number; notes: string };
   ads?: { sendPurchases: boolean; channels: string[] };
-  instagram?: { commentReplies: boolean; humanAgent?: boolean; publicReply?: string; rules: { keyword: string; reply: string; publicReply: string }[] };
+  instagram?: { commentReplies: boolean; humanAgent?: boolean; matchScreenshots?: boolean; nudge?: boolean; publicReply?: string; rules: { keyword: string; reply: string; publicReply: string }[] };
   replies?: { whatsapp: boolean; instagram: boolean; welcome: string; storeHours: string; pauseMinutes: number; handoffHours: number; dailyLimit: number; rules: ReplyRule[] };
   brief?: { enabled: boolean; hour: number; minute: number; phones: string[]; template: { name: string; language: string } };
   buying?: { coverDays: number; leadDays: number; minMarkupPct: number; trialDays: number; calendar: { name: string; date: string; yearly: boolean; buyWeeksBefore: number; categories: string[]; note: string }[] };

@@ -5,6 +5,7 @@ import { shiprocketFromConfig } from "./shipping/shiprocket.js";
 import { copywriterFromConfig } from "./studio/copywriter.js";
 import { cutoutFromConfig, photoroomFromConfig } from "./studio/photoroom.js";
 import { geminiFromConfig } from "./studio/gemini.js";
+import { matcherFromConfig } from "./instagram/matcher.js";
 import { createStandInCopywriter, createStandInGemini, createStandInImages } from "./studio/standIn.js";
 
 /** The outside services, built once per process from the settings. Tests pass a stand-in fetch. */
@@ -21,5 +22,7 @@ export function createServices(config, { fetchImpl } = {}) {
     // The cheaper routes: Photoroom's cut-out for the white and backdrop photos, Gemini for model photos.
     studioCutout: cutoutFromConfig(config, fetchImpl),
     studioGemini: geminiFromConfig(config, fetchImpl) || (config.STUDIO_STAND_IN && config.STUDIO_STAND_IN_GEMINI ? createStandInGemini() : null),
+    // Finds our pieces in a photo she sends on Instagram (a screenshot of a reel), and in reel covers.
+    photoMatcher: matcherFromConfig(config, fetchImpl),
   };
 }

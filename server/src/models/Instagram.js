@@ -26,9 +26,15 @@ const threadSchema = new mongoose.Schema(
     // stays quiet here (it handed over, or staff paused it), with the reason for staff.
     contextCodes: { type: [String], default: [] },
     contextAt: { type: Date, default: null },
+    // The reel or post those pieces came from ("" when she named them), for the links' marks.
+    contextMediaId: { type: String, default: "" },
     assistantIntroAt: { type: Date, default: null },
     assistantOffUntil: { type: Date, default: null },
     assistantNote: { type: String, default: "" },
+    // The last time pieces (cards or an order link) were sent here, and her last order from a link we
+    // sent: no order since the cards, and staff get a nudge before the 24-hour reply window closes.
+    cardsSentAt: { type: Date, default: null },
+    orderedAt: { type: Date, default: null },
   },
   { timestamps: true },
 );
@@ -52,7 +58,7 @@ const messageSchema = new mongoose.Schema(
     // Outbound from the assistant: product cards (Buy now / Order on WhatsApp), extra photos and
     // quick-reply buttons, sent after the text. sentParts counts the parts already sent, so a retry
     // never sends the text twice. tag HUMAN_AGENT: a staff reply after 24 hours (up to 7 days).
-    cards: { type: [{ _id: false, code: String, title: String, subtitle: String, image: String, buyUrl: String, waUrl: String }], default: [] },
+    cards: { type: [{ _id: false, code: String, title: String, subtitle: String, image: String, buyUrl: String, waUrl: String, lookUrl: String }], default: [] },
     images: { type: [String], default: [] },
     quickReplies: { type: [{ _id: false, title: String, payload: String }], default: [] },
     // A private reply to a comment with no piece to show: link buttons (Shop now / Order on WhatsApp).
@@ -68,6 +74,12 @@ const messageSchema = new mongoose.Schema(
     status: { type: String, enum: ["received", "queued", "sent", "failed"], required: true },
     error: { type: String, default: "" },
     sentBy: { type: String, default: "" },
+    // A photo she sent (a screenshot of a reel): the pieces the AI saw in it, best first. "pending"
+    // while it looks; "sure" (the assistant may answer with them), "unsure" (staff choose), "none", "failed".
+    matchStatus: { type: String, enum: ["", "pending", "sure", "unsure", "none", "failed"], default: "" },
+    matches: { type: [{ _id: false, code: String, confidence: Number }], default: [] },
+    matchError: { type: String, default: "" },
+    matchUsage: { input: { type: Number, default: 0 }, output: { type: Number, default: 0 } },
     at: { type: Date, default: () => new Date() },
   },
   { timestamps: true },
@@ -120,6 +132,24 @@ const postSchema = new mongoose.Schema(
 );
 postSchema.index({ tenantId: 1, styleId: 1, createdAt: -1 });
 
+// An order link staff send in an Instagram chat: the pieces and sizes, made into her bag when she opens
+// it on the website, straight to checkout. The token in the link is the only key; it lasts 7 days.
+const cartLinkSchema = new mongoose.Schema(
+  {
+    ...tenantField,
+    token: { type: String, required: true },
+    threadId: { type: ObjectId, ref: "InstagramThread", default: null },
+    mediaId: { type: String, default: "" },
+    items: { type: [{ _id: false, code: String, size: String, qty: Number }], default: [] },
+    createdBy: { type: String, default: "" },
+    expiresAt: { type: Date, required: true },
+    openedAt: { type: Date, default: null },
+  },
+  { timestamps: true },
+);
+cartLinkSchema.index({ token: 1 }, { unique: true });
+
+export const InstagramCartLink = mongoose.models.InstagramCartLink || mongoose.model("InstagramCartLink", cartLinkSchema);
 export const InstagramPost = mongoose.models.InstagramPost || mongoose.model("InstagramPost", postSchema);
 export const InstagramThread = mongoose.models.InstagramThread || mongoose.model("InstagramThread", threadSchema);
 export const InstagramMessage = mongoose.models.InstagramMessage || mongoose.model("InstagramMessage", messageSchema);

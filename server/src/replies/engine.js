@@ -5,6 +5,7 @@ import { sizeLabel } from "../commerce/catalog.js";
 import { statusWords } from "../commerce/messages.js";
 import { stateForAddress } from "../commerce/pincode.js";
 import { detectIntent, HANDOFF_INTENTS } from "./intents.js";
+import { lookUrl, trackLink } from "../instagram/links.js";
 
 // The reply engine (docs/MESSAGING_AUTOMATION.md). One decision for a customer's message, the same for
 // Instagram DMs and WhatsApp; the channel only changes how the answer is sent. Layers, first that
@@ -63,21 +64,29 @@ export async function loadPieces({ tenantId, settings, codes = null }) {
   });
 }
 
-/** The pieces a chat is about: codes she wrote or linked, the tagged post / reel / ad, or what it was about lately. */
-export async function contextCodesFor({ tenantId, found, mediaIds = [], remembered = [], rememberedAt = null, now = new Date() }) {
-  if (found.codes.length) return { codes: found.codes, source: "message" };
+/**
+ * The pieces a chat is about: codes she wrote or linked, the tagged post / reel / ad, the pieces the AI
+ * was sure it saw in her photo, or what it was about lately. `mediaId`: the tagged post it came from.
+ */
+export async function contextCodesFor({ tenantId, found, mediaIds = [], photoCodes = [], remembered = [], rememberedAt = null, rememberedMediaId = "", now = new Date() }) {
+  if (found.codes.length) return { codes: found.codes, source: "message", mediaId: "" };
   const ids = mediaIds.filter(Boolean).map(String);
   if (ids.length) {
     const tags = await MediaTag.find({ tenantId, mediaId: mongoose.trusted({ $in: ids }) }).lean();
-    const codes = tags.flatMap((tag) => tag.codes);
-    if (codes.length) return { codes: [...new Set(codes)], source: "post" };
+    const tagged = tags.filter((tag) => tag.codes.length);
+    const codes = tagged.flatMap((tag) => tag.codes);
+    if (codes.length) return { codes: [...new Set(codes)], source: "post", mediaId: tagged[0].mediaId };
   }
-  if (remembered.length && rememberedAt && now - new Date(rememberedAt) < CONTEXT_MS) return { codes: remembered, source: "earlier" };
-  return { codes: [], source: "" };
+  if (photoCodes.length) return { codes: [...new Set(photoCodes)], source: "photo", mediaId: "" };
+  if (remembered.length && rememberedAt && now - new Date(rememberedAt) < CONTEXT_MS) return { codes: remembered, source: "earlier", mediaId: rememberedMediaId || "" };
+  return { codes: [], source: "", mediaId: "" };
 }
 
-/** A product card: photo, name, price, sizes in stock, and the two ways to buy it. */
-export function cardFor(piece, { size = "", storeUrl = "", waNumber = "" } = {}) {
+/**
+ * A product card: photo, name, price, sizes in stock, and the two ways to buy it. `track` (Instagram):
+ * { ref, mediaId } marks the Buy now link, so her order is counted for the chat and the reel.
+ */
+export function cardFor(piece, { size = "", storeUrl = "", waNumber = "", track = null, look = "" } = {}) {
   const wanted = size && piece.stock[size] > 0 ? size : "";
   const store = String(storeUrl || "").replace(/\/$/, "");
   const ask = `Hi, I want ${piece.code}${wanted ? ` in ${wanted}` : ""} (${piece.name})`;
@@ -86,8 +95,9 @@ export function cardFor(piece, { size = "", storeUrl = "", waNumber = "" } = {})
     title: piece.name.slice(0, 80),
     subtitle: `${rupees(piece.pricePaise)} · ${piece.inStock.length ? `Sizes ${piece.inStock.map(sizeLabel).join(" ")}` : "Sold out"}`.slice(0, 80),
     image: piece.images[0] || "",
-    buyUrl: store ? `${store}/p/${encodeURIComponent(piece.code.toLowerCase())}${wanted ? `?size=${encodeURIComponent(wanted)}` : ""}` : "",
+    buyUrl: store ? (track ? trackLink : (url) => url)(`${store}/p/${encodeURIComponent(piece.code.toLowerCase())}${wanted ? `?size=${encodeURIComponent(wanted)}` : ""}`, track || {}) : "",
     waUrl: waNumber ? `https://wa.me/${waNumber}?text=${encodeURIComponent(ask)}` : "",
+    ...(look ? { lookUrl: look } : {}),
     skuCode: piece.skuBySize[wanted] || piece.skuBySize[piece.inStock[0]] || "",
   };
 }
@@ -143,10 +153,12 @@ const firstLine = (pieces) => pieces.slice(0, 3).map((piece) => `${piece.name}: 
 /**
  * Decides the answer to one message. `channel` is "whatsapp" or "instagram". `customer` is
  * { contactId } when the shop knows her. `mediaIds` are the posts / reels / ads her message comes from;
- * `remembered` / `rememberedAt` what the chat was about before.
- * Returns { layer, intent, text, cards, images, buttons, handoff, reason, note, codes, link }.
+ * `remembered` / `rememberedAt` what the chat was about before. `photoCodes`: the pieces the AI was sure
+ * it saw in her photo; `photoUnsure`: she sent a photo lately that the AI could not place (a person
+ * looks at it). `track` (Instagram): { ref } the signed chat, put on every link we send.
+ * Returns { layer, intent, text, cards, images, buttons, handoff, reason, note, codes, link, mediaId }.
  */
-export async function decideReply({ tenantId, config, settings, channel, text, payload = "", mediaIds = [], remembered = [], rememberedAt = null, customer = null, now = new Date() }) {
+export async function decideReply({ tenantId, config, settings, channel, text, payload = "", mediaIds = [], photoCodes = [], photoUnsure = false, remembered = [], rememberedAt = null, rememberedMediaId = "", customer = null, track = null, now = new Date() }) {
   const setup = settings.replies || {};
   const brand = settings.brandName || "our shop";
   const prefix = settings.orderPrefix || "ORD";
@@ -154,14 +166,14 @@ export async function decideReply({ tenantId, config, settings, channel, text, p
   const waNumber = waIdFromPhone(settings.shop?.whatsappNumber || "") || "";
   const found = detectIntent(text, { orderPrefix: prefix, storeUrl });
   let intent = BUTTON_INTENTS[payload] || found.intent;
-  const out = { layer: "intent", intent, text: "", cards: [], images: [], buttons: [], handoff: false, reason: "", note: "", codes: [], link: null };
+  const out = { layer: "intent", intent, text: "", cards: [], images: [], buttons: [], handoff: false, reason: "", note: "", codes: [], link: null, mediaId: "" };
   const handTo = (reason, reply) => Object.assign(out, { layer: "handoff", intent: reason, handoff: true, reason, note: String(text || "").slice(0, 200), text: reply || "Thank you for telling us. A person from our team will reply here shortly." });
 
   // Layer 0: the owner's own rules.
   const rule = payload ? null : matchOwnerRule(text, setup.rules);
   if (rule) {
     const pieces = rule.codes?.length ? await loadPieces({ tenantId, settings, codes: rule.codes }) : [];
-    Object.assign(out, { layer: "flow", intent: "rule", text: String(rule.reply || "").replaceAll("{brand}", brand).replaceAll("{link}", storeUrl).trim(), cards: pieces.map((piece) => cardFor(piece, { storeUrl, waNumber })) });
+    Object.assign(out, { layer: "flow", intent: "rule", text: String(rule.reply || "").replaceAll("{brand}", brand).replaceAll("{link}", storeUrl).trim(), cards: pieces.map((piece) => cardFor(piece, { storeUrl, waNumber, track })) });
     if (rule.handoff) Object.assign(out, { handoff: true, reason: "rule", note: String(text || "").slice(0, 200) });
     if (!out.text) out.text = out.handoff ? "A person from our team will reply here shortly." : "";
     return out;
@@ -173,14 +185,25 @@ export async function decideReply({ tenantId, config, settings, channel, text, p
   if (intent === "ack") return { ...out, layer: "none", intent: "ack" };
 
   // Layer 1: what the chat is about.
-  const context = await contextCodesFor({ tenantId, found, mediaIds, remembered, rememberedAt, now });
-  const named = context.codes.length ? await loadPieces({ tenantId, settings, codes: context.codes }) : [];
+  const context = await contextCodesFor({ tenantId, found, mediaIds, photoCodes, remembered, rememberedAt, rememberedMediaId, now });
+  // In the order staff tagged them (or the AI ranked them): the first is the main piece.
+  const named = context.codes.length ? (await loadPieces({ tenantId, settings, codes: context.codes })).sort((a, b) => context.codes.indexOf(a.code) - context.codes.indexOf(b.code)) : [];
+  // She sent a screenshot the AI could not place, or a reel or post not tagged yet: a person checks it,
+  // rather than asking her for the reel she just sent.
+  const pieceQuestion = ["", "price", "availability", "photo", "colours", "fabric", "how_to_buy", "greeting"].includes(intent || "");
+  if (!named.length && pieceQuestion && (photoUnsure || (channel === "instagram" && mediaIds.some(Boolean)))) {
+    return handTo(photoUnsure ? "screenshot" : "untagged_post", "Thank you! Let me check this piece for you. A person from our team will reply here shortly.");
+  }
   // A code that is not one of ours may be her order number ("TH-1042").
   if (!named.length && found.codes.length && found.orderNumber && !intent) intent = "order_status";
   if (!named.length && found.codes.length && intent === "price" && found.orderNumber && found.codes.every((code) => code.startsWith(`${prefix}-`))) intent = "order_status";
-  if (named.length) Object.assign(out, { layer: context.source === "message" || context.source === "post" ? "context" : "intent", codes: named.map((piece) => piece.code) });
+  if (named.length) Object.assign(out, { layer: ["message", "post", "photo"].includes(context.source) ? "context" : "intent", codes: named.map((piece) => piece.code), mediaId: context.mediaId });
   const size = found.size;
-  const cards = (pieces) => pieces.slice(0, MAX_CARDS).map((piece) => cardFor(piece, { size, storeUrl, waNumber }));
+  const tracking = track ? { ref: track.ref || "", mediaId: context.mediaId || "" } : null;
+  // A reel with several pieces (or a photo showing them): each card also offers the whole look at once.
+  const namedCodes = new Set(named.map((piece) => piece.code));
+  const look = track && named.length >= 2 ? lookUrl(storeUrl, named.map((piece) => piece.code), { size, ...tracking }) : "";
+  const cards = (pieces) => pieces.slice(0, MAX_CARDS).map((piece) => cardFor(piece, { size, storeUrl, waNumber, track: tracking, look: namedCodes.has(piece.code) ? look : "" }));
   const newest = async (filter = () => true) => (await loadPieces({ tenantId, settings })).filter((piece) => piece.inStock.length && filter(piece)).sort((a, b) => b.since - a.since);
   const whichPiece = async (lead) => {
     const fresh = (await newest(size ? (piece) => piece.stock[size] > 0 : undefined)).slice(0, 4);

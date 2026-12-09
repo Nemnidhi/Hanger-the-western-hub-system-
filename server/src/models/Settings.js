@@ -254,6 +254,11 @@ const settingsSchema = new mongoose.Schema(
       // Under a comment answered because its post is tagged with pieces (no keyword rule matched).
       publicReply: { type: String, default: "Sent you the details in DM!", maxlength: 200 },
       commentReplies: { type: Boolean, default: false },
+      // A photo she sends (a screenshot of a reel): the AI finds the piece in it (Gemini, about a rupee a
+      // photo). Off until the owner turns it on.
+      matchScreenshots: { type: Boolean, default: false },
+      // Staff get a nudge when pieces were sent in a chat, no order came, and the reply window is closing.
+      nudge: { type: Boolean, default: true },
       rules: {
         type: [{ _id: false, keyword: String, reply: String, publicReply: String }],
         default: [{ keyword: "price", reply: "Hi! Thank you for asking. Here are the details and sizes in stock: {link}", publicReply: "Sent you a DM!" }],

@@ -4,7 +4,8 @@ import { withTransaction } from "../db.js";
 import { enqueue } from "../jobs/queue.js";
 import { queuePush } from "../push/push.js";
 import { queueOutbound } from "../whatsapp/outbound.js";
-import { queueInstagramMessage } from "../instagram/instagram.js";
+import { queueInstagramMessage, scheduleNudge, SURE_MATCH } from "../instagram/instagram.js";
+import { igRef } from "../instagram/links.js";
 import { decideReply, introFor, logReply } from "./engine.js";
 
 // The reply engine's jobs: "replies.whatsapp" and "replies.instagram", one per new customer message.
@@ -13,6 +14,10 @@ import { decideReply, introFor, logReply } from "./engine.js";
 
 const HOUR_MS = 60 * 60 * 1000;
 const LATE_MS = 30 * 60 * 1000;
+// How long a photo the AI is still looking at keeps the assistant waiting (then it answers anyway).
+const PHOTO_WAIT_MS = 5 * 60 * 1000;
+// A photo the AI could not place, this recent: the chat goes to a person, not "send me the reel".
+const PHOTO_RECENT_MS = 30 * 60 * 1000;
 
 /** Why the assistant stays quiet for this message ("" = it may answer). Shared by both channels. */
 export function quietBecause({ offUntil, messageAt, newer, answered, staffRecent, todayCount, setup, at }) {
@@ -135,23 +140,37 @@ export function createReplyHandlers({ config, now = () => new Date() }) {
         at,
       });
       if (quiet) return;
+      // The AI is still looking at a photo she sent: the look-up answers her when it is done.
+      const photos = await InstagramMessage.find({ ...base, direction: "in", matchStatus: mongoose.trusted({ $ne: "" }), at: mongoose.trusted({ $gte: new Date(at.getTime() - PHOTO_RECENT_MS) }) }).sort({ at: -1 }).lean();
+      if (photos.some((photo) => photo.matchStatus === "pending" && at - new Date(photo.at) < PHOTO_WAIT_MS)) return;
+      const ownPhoto = message.matchStatus === "sure" ? message.matches.filter((match) => match.confidence >= SURE_MATCH).map((match) => match.code) : [];
+      const photoUnsure = Boolean(photos[0] && photos[0].matchStatus !== "sure" && !(thread.contextAt && new Date(thread.contextAt) > new Date(photos[0].at)));
 
       const decision = await decideReply({
         tenantId,
         config,
         settings,
         channel: "instagram",
+        photoCodes: ownPhoto,
+        photoUnsure,
+        track: { ref: igRef(config, thread._id) },
         text: message.text || message.attachments.map((attachment) => attachment.title).join(" "),
         payload: message.payload,
         mediaIds: [message.replyToMediaId, ...message.attachments.map((attachment) => attachment.mediaId)].filter(Boolean),
         remembered: thread.contextCodes,
         rememberedAt: thread.contextAt,
+        rememberedMediaId: thread.contextMediaId,
         customer: thread.contactId ? { contactId: thread.contactId } : null,
         now: at,
       });
 
       if (decision.layer === "none") {
-        if (decision.intent !== "ack") await logReply({ tenantId, channel: "instagram", decision, ref: message._id, at });
+        if (decision.intent === "ack") return;
+        // Not understood: a person answers, so staff hear about it (with the assistant on, a new message does not buzz).
+        await withTransaction(async (session) => {
+          await logReply({ tenantId, channel: "instagram", decision, ref: message._id, at, session });
+          await queuePush("igstaff", message._id, { session });
+        });
         return;
       }
 
@@ -166,7 +185,7 @@ export function createReplyHandlers({ config, now = () => new Date() }) {
             tenantId,
             thread: fresh,
             text,
-            cards: decision.cards.map(({ code, title, subtitle, image, buyUrl, waUrl }) => ({ code, title, subtitle, image, buyUrl, waUrl })),
+            cards: decision.cards.map(({ code, title, subtitle, image, buyUrl, waUrl, lookUrl }) => ({ code, title, subtitle, image, buyUrl, waUrl, lookUrl })),
             images: decision.images,
             quickReplies: decision.buttons.map((button) => ({ title: button.title, payload: button.id })),
             replyTo: message._id,
@@ -176,8 +195,13 @@ export function createReplyHandlers({ config, now = () => new Date() }) {
         }
         const set = {};
         if (intro && !decision.handoff) set.assistantIntroAt = at;
-        if (decision.codes.length) Object.assign(set, { contextCodes: decision.codes, contextAt: at });
+        if (decision.codes.length) Object.assign(set, { contextCodes: decision.codes, contextAt: at, contextMediaId: decision.mediaId || "" });
         if (decision.link) Object.assign(set, { contactId: decision.link.contactId, phone: decision.link.waId });
+        // Pieces went out: staff get a nudge if no order comes before her reply window closes.
+        if (decision.cards.length && !decision.handoff) {
+          set.cardsSentAt = at;
+          await scheduleNudge({ thread: fresh, at, session });
+        }
         const update = { $set: set };
         if (decision.handoff) {
           Object.assign(set, { assistantOffUntil: new Date(at.getTime() + (setup.handoffHours ?? 24) * HOUR_MS), assistantNote: `${String(decision.reason).replace(/_/g, " ")}: ${decision.note}`.slice(0, 300), status: "open" });

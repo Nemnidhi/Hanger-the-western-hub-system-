@@ -661,6 +661,8 @@ export function createCommerceRouter({ config, services }) {
           .object({
             commentReplies: z.boolean().optional(),
             humanAgent: z.boolean().optional(),
+            matchScreenshots: z.boolean().optional(),
+            nudge: z.boolean().optional(),
             publicReply: z.string().trim().max(200).optional(),
             // A keyword, or "*" for any comment (tried after the keywords).
             rules: z.array(z.object({ keyword: z.string().trim().toLowerCase().max(30).refine((value) => value === "*" || value.length >= 2, "a keyword of 2 letters or more, or * for any comment"), reply: z.string().trim().min(2).max(900), publicReply: z.string().trim().max(200).default("") })).max(20).optional(),

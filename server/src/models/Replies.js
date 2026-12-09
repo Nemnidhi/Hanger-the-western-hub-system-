@@ -17,6 +17,11 @@ const mediaTagSchema = new mongoose.Schema(
     postedAt: { type: Date, default: null },
     codes: { type: [String], default: [] },
     taggedBy: { type: String, default: "" },
+    // What the AI (or the caption) thinks is in it, for staff to confirm with one tap; not used to
+    // answer anyone until staff save it as codes.
+    suggested: { type: [String], default: [] },
+    suggestedBy: { type: String, default: "" },
+    suggestedAt: { type: Date, default: null },
   },
   { timestamps: true },
 );
