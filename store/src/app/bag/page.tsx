@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useBag } from "@/lib/bag";
 import { errorText, shop } from "@/lib/client";
-import { backdrop, rupees, sizeWithWord, photo } from "@/lib/format";
+import { backdrop, priceLabel, rupees, sizeWithWord, photo } from "@/lib/format";
 import type { Account, Quote, Style } from "@/lib/types";
 import { ProductCard } from "@/components/ProductCard";
 
@@ -130,7 +130,7 @@ export default function BagPage() {
           {quote && (
             <div className="sum">
               <div>
-                <span>Pieces</span>
+                <span>{priceLabel(quote.lines)}</span>
                 <span>{rupees(quote.listPaise)}</span>
               </div>
               {quote.memberSavingPaise > 0 && (

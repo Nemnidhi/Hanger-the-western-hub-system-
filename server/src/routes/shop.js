@@ -127,15 +127,17 @@ export function createShopRouter({ config, services }) {
   }));
 
   // ---- Sign-in -------------------------------------------------------------------------------------
+  // The dial code picked beside the number (digits only); India when not given.
+  const country = z.string().trim().regex(/^\+?\d{1,4}$/).transform((value) => value.replace(/\D/g, ""));
   router.post("/api/shop/login/code", route(async (req, res) => {
-    const body = parseBody(z.object({ phone: z.string().max(20) }), req);
-    const result = await sendLoginCode({ tenantId, phone: body.phone, ip: req.ip, standIn, review, withTransaction });
+    const body = parseBody(z.object({ phone: z.string().max(20), country: country.default("91") }), req);
+    const result = await sendLoginCode({ tenantId, phone: body.phone, country: body.country, ip: req.ip, standIn, review, withTransaction });
     res.json({ sent: true, via: result.via, ...(result.devCode ? { devCode: result.devCode } : {}) });
   }));
 
   router.post("/api/shop/login/verify", route(async (req, res) => {
-    const body = parseBody(z.object({ phone: z.string().max(20), code: z.string().max(10), offers: z.boolean().default(false) }), req);
-    const { token, contact } = await verifyLoginCode({ tenantId, phone: body.phone, code: body.code, offers: body.offers, userAgent: req.get("user-agent") || "" });
+    const body = parseBody(z.object({ phone: z.string().max(20), country: country.default("91"), code: z.string().max(10), offers: z.boolean().default(false) }), req);
+    const { token, contact } = await verifyLoginCode({ tenantId, phone: body.phone, country: body.country, code: body.code, offers: body.offers, userAgent: req.get("user-agent") || "" });
     setShopCookie(res, token, { secure });
     res.json({ account: await accountView({ tenantId, contact }) });
   }));
@@ -153,8 +155,12 @@ export function createShopRouter({ config, services }) {
 
   router.patch("/api/shop/me", route(async (req, res) => {
     const contact = await signedIn(req);
-    const body = parseBody(z.object({ name: z.string().trim().max(80).optional(), usualSize: z.string().trim().toUpperCase().max(12).optional(), waist: z.string().trim().max(4).optional(), offers: z.boolean().optional() }), req);
+    const body = parseBody(z.object({ name: z.string().trim().max(80).optional(), firstName: z.string().trim().min(1).max(40).optional(), lastName: z.string().trim().min(1).max(40).optional(), email: z.string().trim().toLowerCase().email().max(120).optional(), usualSize: z.string().trim().toUpperCase().max(12).optional(), waist: z.string().trim().max(4).optional(), offers: z.boolean().optional() }), req);
     if (body.name !== undefined) contact.name = body.name;
+    if (body.firstName !== undefined) contact.firstName = body.firstName;
+    if (body.lastName !== undefined) contact.lastName = body.lastName;
+    if (body.firstName !== undefined || body.lastName !== undefined) contact.name = `${contact.firstName || ""} ${contact.lastName || ""}`.trim().slice(0, 80);
+    if (body.email !== undefined) contact.email = body.email;
     if (body.usualSize !== undefined) contact.set("fit.usualSize", body.usualSize);
     if (body.waist !== undefined) contact.set("fit.waist", body.waist);
     if (body.offers !== undefined && body.offers !== Boolean(contact.consents?.offers?.given)) {

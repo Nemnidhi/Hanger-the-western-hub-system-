@@ -5,14 +5,14 @@ import { useEffect, useState } from "react";
 import { errorText, shop } from "@/lib/client";
 import { rupees } from "@/lib/format";
 import type { Account, CustomerOrder } from "@/lib/types";
-import { SignIn } from "@/components/SignIn";
+import { AboutYou, SignIn } from "@/components/SignIn";
 
 const DONE = ["delivered", "returned"];
 
 export default function AccountPage() {
   const [account, setAccount] = useState<Account | null | undefined>(undefined);
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
-  const [form, setForm] = useState({ name: "", usualSize: "", offers: false });
+  const [form, setForm] = useState({ firstName: "", lastName: "", email: "", usualSize: "", offers: false });
   const [saved, setSaved] = useState("");
   const [error, setError] = useState("");
   const [copied, setCopied] = useState("");
@@ -22,7 +22,7 @@ export default function AccountPage() {
   }, []);
   useEffect(() => {
     if (!account) return;
-    setForm({ name: account.name, usualSize: account.usualSize, offers: account.offers });
+    setForm({ firstName: account.firstName, lastName: account.lastName, email: account.email, usualSize: account.usualSize, offers: account.offers });
     shop<{ orders: CustomerOrder[] }>("/orders").then((result) => setOrders(result.orders)).catch(() => setOrders([]));
   }, [account]);
 
@@ -34,10 +34,18 @@ export default function AccountPage() {
       </div>
     );
 
+  if (account.needsDetails)
+    return (
+      <div className="wrap narrow" style={{ padding: "40px 16px 70px" }}>
+        <AboutYou account={account} onSaved={setAccount} />
+      </div>
+    );
+
   const save = async () => {
     setError("");
     try {
-      const result = await shop<{ account: Account }>("/me", { method: "PATCH", body: form });
+      const body = { firstName: form.firstName.trim(), lastName: form.lastName.trim(), email: form.email.trim(), usualSize: form.usualSize, offers: form.offers };
+      const result = await shop<{ account: Account }>("/me", { method: "PATCH", body });
       setAccount(result.account);
       setSaved("Saved.");
     } catch (failure) {
@@ -126,8 +134,16 @@ export default function AccountPage() {
           <form className="panel" onSubmit={(event) => (event.preventDefault(), save())}>
             <h2>About you</h2>
             <div className="field">
-              <label htmlFor="name">Name</label>
-              <input id="name" className="input" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} />
+              <label htmlFor="first-name">First name</label>
+              <input id="first-name" className="input" autoComplete="given-name" maxLength={40} value={form.firstName} onChange={(event) => setForm({ ...form, firstName: event.target.value })} />
+            </div>
+            <div className="field">
+              <label htmlFor="last-name">Last name</label>
+              <input id="last-name" className="input" autoComplete="family-name" maxLength={40} value={form.lastName} onChange={(event) => setForm({ ...form, lastName: event.target.value })} />
+            </div>
+            <div className="field">
+              <label htmlFor="email">Email</label>
+              <input id="email" className="input" type="email" autoComplete="email" maxLength={120} value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} />
             </div>
             <div className="field">
               <label htmlFor="size">Your usual size</label>

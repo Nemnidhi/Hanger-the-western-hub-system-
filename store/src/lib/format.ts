@@ -69,3 +69,9 @@ export function photo(url: string | undefined | null, width: 320 | 640 | 960 | 1
 
 /** srcset for a large photo, so phones take the 640 and big screens the 1400. */
 export const photoSet = (url: string | undefined | null) => (url && photo(url, 640) !== url ? `${photo(url, 640)} 640w, ${photo(url, 960)} 960w, ${photo(url, 1400)} 1400w` : undefined);
+
+/** The order summary's first line: "Price (2 pieces)", so the amount is never read as a count. */
+export function priceLabel(lines: { qty: number }[]): string {
+  const count = lines.reduce((sum, line) => sum + line.qty, 0);
+  return `Price (${count} ${count === 1 ? "piece" : "pieces"})`;
+}

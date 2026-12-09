@@ -85,6 +85,11 @@ export interface ShopInfo {
 
 export interface Account {
   name: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  /** True until her first name, last name and email are given: asked once after sign-in. */
+  needsDetails: boolean;
   phone: string;
   usualSize: string;
   waist: string;

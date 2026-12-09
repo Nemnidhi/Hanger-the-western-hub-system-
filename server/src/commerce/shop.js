@@ -224,14 +224,27 @@ async function contactAndChat({ tenantId, waId, session }) {
 }
 
 /**
+ * The WhatsApp id for a website sign-in: an Indian 10-digit number as before, or, with another
+ * country's dial code, that code plus the number (a leading 0 dropped), 8 to 15 digits in all.
+ */
+export function loginWaId(phone, country = "91") {
+  const code = String(country || "91").replace(/\D/g, "") || "91";
+  if (code === "91") return waIdFromPhone(phone);
+  const national = String(phone || "").replace(/\D/g, "").replace(/^0+/, "");
+  const digits = national.startsWith(code) && national.length > 10 ? national : code + national;
+  return /^[1-9]\d{7,14}$/.test(digits) && national.length >= 6 ? digits : "";
+}
+const BAD_PHONE = (country) => (String(country || "91") === "91" ? "Type your 10-digit mobile number" : "Type your WhatsApp number without the country code");
+
+/**
  * Sends a 6-digit sign-in code to her WhatsApp: the authentication template (Settings > Website),
  * or plain text when her chat window is open. At most one a minute and 5 an hour per number, 20 an
  * hour per address. `standIn` (development only) sends nothing and returns the code. `review`
  * ({ waId, code }, from REVIEW_LOGIN_*): that one number's code is the fixed one and nothing is sent.
  */
-export async function sendLoginCode({ tenantId, phone, ip = "", standIn = false, review = null, withTransaction, now = new Date() }) {
-  const waId = waIdFromPhone(phone);
-  if (!waId) throw httpError(400, "Type your 10-digit mobile number", "BAD_PHONE");
+export async function sendLoginCode({ tenantId, phone, country = "91", ip = "", standIn = false, review = null, withTransaction, now = new Date() }) {
+  const waId = loginWaId(phone, country);
+  if (!waId) throw httpError(400, BAD_PHONE(country), "BAD_PHONE");
   const hourAgo = new Date(now.getTime() - 3600_000);
   const recent = await LoginCode.find({ tenantId, waId, createdAt: trusted({ $gte: hourAgo }) }).sort({ createdAt: -1 }).limit(6).lean();
   if (recent[0] && now - recent[0].createdAt < 60_000) throw httpError(429, "A code is on its way. Wait a minute before asking for another.", "WAIT");
@@ -265,9 +278,9 @@ export async function sendLoginCode({ tenantId, phone, ip = "", standIn = false,
 }
 
 /** Checks the code and starts a 60-day website session. Returns { token, contact }. */
-export async function verifyLoginCode({ tenantId, phone, code, offers = false, userAgent = "", now = new Date() }) {
-  const waId = waIdFromPhone(phone);
-  if (!waId) throw httpError(400, "Type your 10-digit mobile number", "BAD_PHONE");
+export async function verifyLoginCode({ tenantId, phone, country = "91", code, offers = false, userAgent = "", now = new Date() }) {
+  const waId = loginWaId(phone, country);
+  if (!waId) throw httpError(400, BAD_PHONE(country), "BAD_PHONE");
   const row = await LoginCode.findOne({ tenantId, waId, usedAt: null, expiresAt: trusted({ $gt: now }) }).sort({ createdAt: -1 });
   if (!row) throw httpError(400, "That code has expired. Ask for a new one.", "EXPIRED");
   if (row.tries >= 5) throw httpError(429, "Too many wrong tries. Ask for a new code.", "TOO_MANY");
@@ -319,11 +332,21 @@ export function clearShopCookie(res, { secure }) {
 }
 
 /** Her account as the website shows it. */
+/** Her first and last name and email; until all three are given the website asks once after sign-in. */
+function aboutHer(contact) {
+  const words = String(contact.name || contact.profileName || "").trim().split(/\s+/).filter(Boolean);
+  const firstName = contact.firstName || words[0] || "";
+  const lastName = contact.lastName || (contact.firstName ? "" : words.slice(1).join(" "));
+  const email = contact.email || "";
+  return { firstName, lastName, email, needsDetails: !(contact.firstName && contact.lastName && email) };
+}
+
 export async function accountView({ tenantId, contact }) {
   const settings = await getSettings(tenantId);
   const spend = await yearSpend({ tenantId, contactId: contact._id });
   return {
     name: contact.name || contact.profileName || "",
+    ...aboutHer(contact),
     phone: contact.waId,
     usualSize: contact.fit?.usualSize || "",
     waist: contact.fit?.waist || "",

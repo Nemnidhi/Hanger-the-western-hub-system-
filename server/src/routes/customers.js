@@ -40,7 +40,7 @@ export function createCustomersRouter({ config }) {
     const filter = { tenantId };
     if (q) {
       const digits = q.replace(/\D/g, "");
-      const or = [{ name: trusted({ $regex: escape(q), $options: "i" }) }, { profileName: trusted({ $regex: escape(q), $options: "i" }) }, { "loyalty.referralCode": q.toUpperCase() }];
+      const or = [{ name: trusted({ $regex: escape(q), $options: "i" }) }, { profileName: trusted({ $regex: escape(q), $options: "i" }) }, { email: trusted({ $regex: escape(q), $options: "i" }) }, { "loyalty.referralCode": q.toUpperCase() }];
       if (digits.length >= 4) or.push({ waId: trusted({ $regex: `${digits}$` }) });
       filter.$or = trusted(or);
     }

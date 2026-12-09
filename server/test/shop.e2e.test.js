@@ -159,6 +159,33 @@ test("sign-in with a WhatsApp code: one a minute, five tries, a 60-day session, 
   assert.equal((await api("/api/shop/me")).data.account, null);
 });
 
+test("sign-in from abroad with a dial code; first name, last name and email asked once after sign-in", async () => {
+  await seed();
+  const api = shopApi();
+  // A Singapore number (8 digits) is not mistaken for an Indian one; a leading 0 is dropped.
+  const sg = await api("/api/shop/login/code", { method: "POST", body: { phone: "6123 4567", country: "+65" } });
+  assert.equal(sg.status, 200, JSON.stringify(sg.data));
+  assert.equal((await api("/api/shop/login/code", { method: "POST", body: { phone: "123", country: "44" } })).status, 400, "too short");
+  const verified = await api("/api/shop/login/verify", { method: "POST", body: { phone: "06123 4567", country: "65", code: sg.data.devCode } });
+  assert.equal(verified.status, 200, JSON.stringify(verified.data));
+  assert.equal(verified.data.account.phone, "6561234567");
+  assert.equal(verified.data.account.needsDetails, true);
+
+  assert.equal((await api("/api/shop/me", { method: "PATCH", body: { email: "not-an-email" } })).status, 400);
+  const saved = await api("/api/shop/me", { method: "PATCH", body: { firstName: "Riya", lastName: "Mehta", email: "Riya@Example.com" } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  assert.equal(saved.data.account.needsDetails, false);
+  assert.equal(saved.data.account.email, "riya@example.com");
+  assert.equal(saved.data.account.name, "Riya Mehta");
+  const contact = await Contact.findOne({ waId: "6561234567" });
+  assert.equal(contact.name, "Riya Mehta");
+  assert.equal(contact.firstName, "Riya");
+
+  // An Indian number still works without a country, as before.
+  const account = await signIn(api);
+  assert.equal(account.phone, WA);
+});
+
 test("a website order: COD at low risk is confirmed with its invoice; a creator code comes off; prepaid gets a link that returns to the site", async () => {
   await seed();
   const api = shopApi();

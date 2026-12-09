@@ -37,6 +37,10 @@ const contactSchema = new mongoose.Schema(
     },
     // Filled from orders: the name and delivery address last used, offered again on the next order.
     name: { type: String, default: "", trim: true, maxlength: 80 },
+    // Asked once after her first website sign-in; `name` stays the full name the rest of the system uses.
+    firstName: { type: String, default: "", trim: true, maxlength: 40 },
+    lastName: { type: String, default: "", trim: true, maxlength: 40 },
+    email: { type: String, default: "", trim: true, lowercase: true, maxlength: 120 },
     lastAddress: {
       name: { type: String, default: "" },
       address: { type: String, default: "" },

@@ -12,6 +12,9 @@ import { TryTheLook } from "@/components/TryTheLook";
 
 export const revalidate = 60;
 
+// Hidden for now (9 Dec 2026): the owner found "Try the look" confusing on the home page. Set true to bring it back.
+const SHOW_TRY_THE_LOOK = false;
+
 export default async function Home() {
   const [catalog, info, showcase, insta] = await Promise.all([getCatalog({ sort: "new" }), getInfo(), getShowcase(), getInstagram()]);
   const styles = catalog?.styles || [];
@@ -121,7 +124,7 @@ export default async function Home() {
       )}
 
       <HangerRail pieces={showcase.rail} promises={promises} brand={brand} />
-      {showcase.looks.length > 0 && <TryTheLook looks={showcase.looks} city={city} />}
+      {SHOW_TRY_THE_LOOK && showcase.looks.length > 0 && <TryTheLook looks={showcase.looks} city={city} />}
 
       {occasions.length > 0 && (
         <section className="block moods" id="moods">

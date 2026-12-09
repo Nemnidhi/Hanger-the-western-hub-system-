@@ -16,6 +16,7 @@ interface Contact {
   waId: string;
   name: string;
   profileName: string;
+  email?: string;
   firstSeenAt: string;
   consents: { offers: { given: boolean; at: string | null; source: string }; orderUpdates: { given: boolean } };
   fit: { usualSize: string; waist: string; notes: string };
@@ -223,7 +224,7 @@ function CustomerView({ id, me, onClose, onChanged }: { id: string; me: Me; onCl
             </div>
           </div>
           <p className="muted small-text">
-            {phone(c.waId)} · first seen {dateOnly(c.firstSeenAt)} · size {c.fit.usualSize || "not known"}
+            {phone(c.waId)}{c.email ? ` · ${c.email}` : ""} · first seen {dateOnly(c.firstSeenAt)} · size {c.fit.usualSize || "not known"}
             {c.fit.waist ? `, waist ${c.fit.waist}` : ""}
             {c.birthday?.day && c.birthday?.month ? ` · birthday ${c.birthday.day} ${MONTHS[c.birthday.month - 1]}` : ""} · offers on WhatsApp: {c.consents.offers.given ? `yes (${c.consents.offers.source || "chat"})` : "no"}
           </p>

@@ -5,9 +5,9 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useBag } from "@/lib/bag";
 import { errorText, shop } from "@/lib/client";
-import { rupees, sizeName } from "@/lib/format";
-import type { Account, CustomerOrder, Quote } from "@/lib/types";
-import { SignIn } from "@/components/SignIn";
+import { priceLabel, rupees, sizeName } from "@/lib/format";
+import type { Account, CustomerOrder, Quote, ShopInfo } from "@/lib/types";
+import { AboutYou, SignIn } from "@/components/SignIn";
 import { readAttribution } from "@/components/Attribution";
 
 // Checkout in one page: sign in with WhatsApp, the delivery address, a code or points, how to pay.
@@ -28,6 +28,10 @@ export default function Checkout() {
   const items = lines.map((line) => ({ skuCode: line.skuCode, qty: line.qty }));
   const key = `${lines.map((line) => `${line.skuCode}x${line.qty}`).join(",")}|${appliedCode}|${redeem}|${account?.phone || ""}`;
 
+  const [whatsapp, setWhatsapp] = useState("");
+  useEffect(() => {
+    shop<ShopInfo>("/info").then((info) => setWhatsapp((info.whatsapp || "").replace(/\D/g, ""))).catch(() => undefined);
+  }, []);
   useEffect(() => {
     shop<{ account: Account | null }>("/me").then((result) => setAccount(result.account)).catch(() => setAccount(null));
   }, []);
@@ -101,6 +105,8 @@ export default function Checkout() {
           </div>
           {!account ? (
             <SignIn onSignedIn={setAccount} title="First, your WhatsApp number" />
+          ) : account.needsDetails ? (
+            <AboutYou account={account} onSaved={setAccount} />
           ) : (
             <>
               <section className="panel">
@@ -116,6 +122,19 @@ export default function Checkout() {
                   <label htmlFor="ship-address">House, street, area, city</label>
                   <textarea id="ship-address" className="input" autoComplete="street-address" value={address.address} onChange={(event) => setAddress({ ...address, address: event.target.value })} placeholder="Flat 12, Shanti Apartment, Main Road, near City Mall" />
                 </div>
+                {!account.phone.startsWith("91") && (
+                  <div className="notice">
+                    We deliver within India: send it to an Indian address here (a gift for family, say). For delivery abroad,{" "}
+                    {whatsapp ? (
+                      <a href={`https://wa.me/${whatsapp}?text=${encodeURIComponent("Hi, I'd like to order for delivery outside India.")}`} target="_blank" rel="noopener noreferrer">
+                        message us on WhatsApp
+                      </a>
+                    ) : (
+                      "message us on WhatsApp"
+                    )}{" "}
+                    and we will quote the shipping.
+                  </div>
+                )}
                 <div className="field" style={{ maxWidth: 220 }}>
                   <label htmlFor="ship-pin">Pincode</label>
                   <input id="ship-pin" className="input" inputMode="numeric" autoComplete="postal-code" maxLength={6} value={address.pincode} onChange={(event) => setAddress({ ...address, pincode: event.target.value.replace(/\D/g, "") })} />
@@ -183,7 +202,7 @@ export default function Checkout() {
           {quote && (
             <div className="sum">
               <div>
-                <span>Pieces</span>
+                <span>{priceLabel(quote.lines)}</span>
                 <span>{rupees(quote.listPaise)}</span>
               </div>
               {quote.memberSavingPaise > 0 && (
