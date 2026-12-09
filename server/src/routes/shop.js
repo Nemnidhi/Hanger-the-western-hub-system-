@@ -176,7 +176,7 @@ export function createShopRouter({ config, services }) {
   const country = z.string().trim().regex(/^\+?\d{1,4}$/).transform((value) => value.replace(/\D/g, ""));
   router.post("/api/shop/login/code", route(async (req, res) => {
     const body = parseBody(z.object({ phone: z.string().max(20), country: country.default("91") }), req);
-    const result = await sendLoginCode({ tenantId, phone: body.phone, country: body.country, ip: req.ip, standIn, review, withTransaction });
+    const result = await sendLoginCode({ tenantId, phone: body.phone, country: body.country, ip: req.ip, standIn, review, withTransaction, codesPerDay: config.SHOP_CODES_PER_DAY });
     res.json({ sent: true, via: result.via, ...(result.devCode ? { devCode: result.devCode } : {}) });
   }));
 

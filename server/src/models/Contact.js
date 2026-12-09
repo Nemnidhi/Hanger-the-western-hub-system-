@@ -20,6 +20,8 @@ const contactSchema = new mongoose.Schema(
     profileName: { type: String, default: "" },
     firstSeenAt: { type: Date, default: () => new Date() },
     lastInboundAt: { type: Date, default: null },
+    // Made only by a website sign-in code that was never used: kept out of Customers and Chats.
+    codeOnly: { type: Boolean, default: false },
     // The last Click-to-WhatsApp ad she came from (Meta sends it with her first message after the tap).
     adReferral: {
       sourceId: { type: String, default: "" },

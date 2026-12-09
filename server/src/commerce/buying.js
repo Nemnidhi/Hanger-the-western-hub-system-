@@ -467,7 +467,7 @@ export async function startMarkdown({ tenantId, styleCode, kind, pct, until = nu
   if (style.markdown?.kind) throw fail(409, `${style.code} is already marked down; end that first.`, "ALREADY_MARKED");
   const floor = floorPrice(style, settings);
   const price = retailPrice(style.pricePaise * (1 - pct / 100));
-  if (price < floor || price >= style.pricePaise) throw fail(409, `At ${pct}% the price would fall below cost plus the minimum markup (Rs ${Math.round(floor / 100)}).`, "BELOW_FLOOR");
+  if (price < floor || price >= style.pricePaise) throw fail(409, `At ${pct}% the price would fall below cost plus the minimum markup (₹${Math.round(floor / 100)}).`, "BELOW_FLOOR");
   const skus = await Sku.find({ tenantId, styleId: style._id }).session(session);
   const pieces = (await StockLevel.find({ tenantId, skuId: trusted({ $in: skus.map((sku) => sku._id) }) }).session(session)).reduce((sum, level) => sum + level.onHand, 0);
   const realPct = Math.round((1 - price / style.pricePaise) * 1000) / 10;

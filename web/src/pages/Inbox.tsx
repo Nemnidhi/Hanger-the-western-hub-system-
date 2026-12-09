@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { api, ApiError, can, type Conversation, type Me, type Message, type TeamMember } from "../api";
 import { clockTime, phone, shortTime, timeLeft } from "../format";
 import { TemplatePicker } from "./TemplatePicker";
+import { EmptyState, Skeleton } from "../ui";
 
 type Filter = "all" | "unread" | "mine" | "open" | "waiting" | "closed";
 const FILTERS: { id: Filter; label: string }[] = [
@@ -43,6 +44,7 @@ export function Inbox({ me }: { me: Me }) {
   const [q, setQ] = useState("");
   const [chats, setChats] = useState<Conversation[]>([]);
   const [listError, setListError] = useState("");
+  const [listLoaded, setListLoaded] = useState(false);
   const [selectedId, setSelectedId] = useState(selectedFromHash());
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [live, setLive] = useState(true);
@@ -56,6 +58,8 @@ export function Inbox({ me }: { me: Me }) {
       setListError("");
     } catch (error) {
       setListError(error instanceof ApiError ? error.message : "Could not load chats.");
+    } finally {
+      setListLoaded(true);
     }
   }, [filter, q]);
   const reloadListSoon = useDebounced(loadList, 300);
@@ -121,14 +125,15 @@ export function Inbox({ me }: { me: Me }) {
         </div>
         <div className="chat-items">
           {listError && <div className="notice error" style={{ margin: 12 }}>{listError}</div>}
-          {!listError && chats.length === 0 && <div className="empty">No chats here yet.</div>}
+          {!listLoaded && !listError && <div className="split-skeleton"><Skeleton kind="list" rows={6} /></div>}
+          {listLoaded && !listError && chats.length === 0 && <EmptyState icon="chats" title="No chats here yet">WhatsApp messages show up here as they arrive.</EmptyState>}
           {chats.map((chat) => (
             <button key={chat.id} className={`chat-item ${chat.id === selectedId ? "selected" : ""}`} onClick={() => (window.location.hash = `#inbox/${chat.id}`)}>
               <span className="name">{chat.contact?.name || phone(chat.contact?.waId)}</span>
               <span className="muted" style={{ fontSize: 12 }}>{shortTime(chat.lastMessageAt)}</span>
               <span className="preview">
                 {chat.lastMessage?.direction === "out" ? "You: " : ""}
-                {chat.lastMessage?.text || (chat.lastMessage ? `[${chat.lastMessage.type}]` : "")}
+                {chat.lastMessage ? chat.lastMessage.text || `[${chat.lastMessage.type}]` : <span className="muted">No messages yet</span>}
               </span>
               {chat.unread > 0 ? <span className="count" aria-label={`${chat.unread} unread`}>{chat.unread}</span> : <span />}
             </button>
@@ -139,7 +144,9 @@ export function Inbox({ me }: { me: Me }) {
         {selectedId ? (
           <ChatView key={selectedId} conversationId={selectedId} summary={selected} me={me} team={team} registerReload={(fn) => (messagesReload.current = fn)} onChanged={reloadListSoon} />
         ) : (
-          <div className="empty">Choose a chat on the left.</div>
+          <EmptyState fill icon="chats" title="Choose a chat">
+            Pick one on the left to read and reply. New messages appear there as they arrive.
+          </EmptyState>
         )}
       </section>
     </div>

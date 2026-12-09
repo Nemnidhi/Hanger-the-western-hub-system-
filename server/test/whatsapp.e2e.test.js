@@ -188,6 +188,8 @@ test("readiness reports the database and the queue", async () => {
   assert.equal(response.status, 200);
   assert.equal(body.database, "ok");
   assert.equal(body.queue.dead, 0);
+  const outside = await (await fetch(`${baseUrl}/ready`, { headers: { "x-forwarded-for": "203.0.113.9" } })).json();
+  assert.deepEqual(outside, { ok: true }, "the outside world only learns up or down");
   assert.equal((await fetch(`${baseUrl}/health`)).status, 200);
   assert.equal((await fetch(`${baseUrl}/nothing-here`)).status, 404);
 });

@@ -50,7 +50,7 @@ export function codRiskScore({ history = {}, pincode = {}, order }) {
   const value = order.valuePaise / 100;
   if (value > 1500) {
     score += 0.2 * clamp((value - 1500) / 3500);
-    reasons.push(`order value Rs ${Math.round(value).toLocaleString("en-IN")}`);
+    reasons.push(`order value ₹${Math.round(value).toLocaleString("en-IN")}`);
   }
   if (order.pieces > 2) {
     score += Math.min(0.15, 0.05 * (order.pieces - 2));

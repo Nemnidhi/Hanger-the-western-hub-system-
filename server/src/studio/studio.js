@@ -203,7 +203,7 @@ export async function startStudioJob({ tenantId, config, services, sources, note
     const spent = inr(await studioSpendUsd({ tenantId, now }), config);
     const cost = inr(estimateUsd(plan, { config, services, copy: copyReady }), config);
     if (spent + cost > limit) {
-      throw fail(409, `This month's photo studio limit of Rs ${limit.toLocaleString("en-IN")} would be passed (Rs ${Math.round(spent).toLocaleString("en-IN")} spent, this piece about Rs ${Math.ceil(cost)}). Make fewer model photos, or raise the limit in Settings.`, "STUDIO_LIMIT");
+      throw fail(409, `This month's photo studio limit of ₹${limit.toLocaleString("en-IN")} would be passed (₹${Math.round(spent).toLocaleString("en-IN")} spent, this piece about Rs ${Math.ceil(cost)}). Make fewer model photos, or raise the limit in Settings.`, "STUDIO_LIMIT");
     }
   }
   return withTransaction(async (session) => {
@@ -237,7 +237,7 @@ export async function addPieceShot({ tenantId, config, services, job, now = new 
   const limit = (await getSettings(tenantId)).studio?.monthlyLimit || 0;
   if (limit > 0) {
     const spent = inr(await studioSpendUsd({ tenantId, now }), config);
-    if (spent + inr(estimateUsd([PIECE_SHOT], { config, services, copy: false }), config) > limit) throw fail(409, `This month's photo studio limit of Rs ${limit.toLocaleString("en-IN")} would be passed. Raise the limit in Settings.`, "STUDIO_LIMIT");
+    if (spent + inr(estimateUsd([PIECE_SHOT], { config, services, copy: false }), config) > limit) throw fail(409, `This month's photo studio limit of ₹${limit.toLocaleString("en-IN")} would be passed. Raise the limit in Settings.`, "STUDIO_LIMIT");
   }
   return withTransaction(async (session) => {
     const fresh = await StudioJob.findOne({ _id: job._id, tenantId }).session(session);
@@ -328,7 +328,7 @@ export async function startColourJobs({ tenantId, config, services, styleId, col
   if (limit > 0) {
     const spent = inr(await studioSpendUsd({ tenantId, now }), config);
     const cost = inr(estimateUsd(plan, { config, services, copy: copyReady }), config) * colours.length;
-    if (spent + cost > limit) throw fail(409, `This month's photo studio limit of Rs ${limit.toLocaleString("en-IN")} would be passed (Rs ${Math.round(spent).toLocaleString("en-IN")} spent, these colours about Rs ${Math.ceil(cost)}). Choose fewer photos or colours, or raise the limit in Settings.`, "STUDIO_LIMIT");
+    if (spent + cost > limit) throw fail(409, `This month's photo studio limit of ₹${limit.toLocaleString("en-IN")} would be passed (₹${Math.round(spent).toLocaleString("en-IN")} spent, these colours about Rs ${Math.ceil(cost)}). Choose fewer photos or colours, or raise the limit in Settings.`, "STUDIO_LIMIT");
   }
   // Read each box's colours now (quick, on our server): the colour check compares every photo with them.
   const swatches = [];
@@ -380,7 +380,7 @@ export async function remakeShot({ tenantId, config, services, job, key, now = n
   const limit = (await getSettings(tenantId)).studio?.monthlyLimit || 0;
   if (limit > 0) {
     const spent = inr(await studioSpendUsd({ tenantId, now }), config);
-    if (spent + inr(estimateUsd([output], { config, services, copy: false }), config) > limit) throw fail(409, `This month's photo studio limit of Rs ${limit.toLocaleString("en-IN")} would be passed. Raise the limit in Settings.`, "STUDIO_LIMIT");
+    if (spent + inr(estimateUsd([output], { config, services, copy: false }), config) > limit) throw fail(409, `This month's photo studio limit of ₹${limit.toLocaleString("en-IN")} would be passed. Raise the limit in Settings.`, "STUDIO_LIMIT");
   }
   return withTransaction(async (session) => {
     const fresh = await StudioJob.findOne({ _id: job._id, tenantId }).session(session);

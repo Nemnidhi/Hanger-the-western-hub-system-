@@ -5,7 +5,8 @@ import { BriefForm } from "./Brief";
 import { DEFAULT_LOOK, TAG_SIZES, type TagLook } from "../tags";
 import { TagPreview } from "./Tags";
 import { api, can, type Me } from "../api";
-import { Dialog, Notice, leaveGuard, toPaise, useLoad, useRun } from "../ui";
+import { phone } from "../format";
+import { askConfirm, Dialog, Notice, leaveGuard, toPaise, useLoad, useRun } from "../ui";
 import type { Location, PickPart, PickSettings, Settings, Supplier } from "../types";
 
 type TabId = "shop" | "website" | "chats" | "products" | "customers";
@@ -22,7 +23,7 @@ type Ctx = SettingsData & { me: Me; canWrite: boolean; onSaved: () => void; loca
 type SectionDef = { id: string; tab: TabId; title: string; words: string; summary: (c: Ctx) => string; body: (c: Ctx) => ReactNode };
 
 const onOff = (value: boolean | undefined) => (value ? "On" : "Off");
-const rs = (paise: number) => `Rs ${(paise / 100).toLocaleString("en-IN")}`;
+const rs = (paise: number) => `₹${(paise / 100).toLocaleString("en-IN")}`;
 const hhmm = (hour: number, minute = 0) => `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 const join = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).join(" · ");
 
@@ -48,8 +49,8 @@ const SECTIONS: SectionDef[] = [
     id: "payments",
     tab: "shop",
     title: "WhatsApp and payments",
-    words: "razorpay online payment upi card window minutes order update template whatsapp meta online orders ship from location",
-    summary: ({ settings: s, paymentsReady }) => join(`Razorpay ${paymentsReady ? "connected" : "not connected"}`, `pay within ${s.paymentHoldMinutes || 30} min`, `order updates: ${s.templates?.orderUpdate?.name || "no template"}`),
+    words: "razorpay online payment upi card window minutes order update template whatsapp meta online orders ship from location refund refunds cash back store staff limit",
+    summary: ({ settings: s, paymentsReady }) => join(`Razorpay ${paymentsReady ? "connected" : "not connected"}`, `pay within ${s.paymentHoldMinutes || 30} min`, `store refunds up to ${rs(s.refunds?.staffLimitPaise ?? 200000)}`),
     body: (c) => <PaymentsForm settings={c.settings} paymentsReady={c.paymentsReady} locations={c.locations.data?.locations || []} canWrite={c.canWrite} onSaved={c.onSaved} />,
   },
   {
@@ -154,7 +155,7 @@ const SECTIONS: SectionDef[] = [
     tab: "products",
     title: "Photo studio",
     words: "photo studio backdrop colour voice write-up hashtags model gemini photoroom monthly limit spend",
-    summary: ({ settings: s }) => join(`model photos by ${s.studio?.modelEngine === "photoroom" ? "Photoroom" : "Gemini"}`, s.studio?.monthlyLimit ? `up to Rs ${s.studio.monthlyLimit.toLocaleString("en-IN")} a month` : "no monthly limit"),
+    summary: ({ settings: s }) => join(`model photos by ${s.studio?.modelEngine === "photoroom" ? "Photoroom" : "Gemini"}`, s.studio?.monthlyLimit ? `up to ₹${s.studio.monthlyLimit.toLocaleString("en-IN")} a month` : "no monthly limit"),
     body: (c) => <StudioForm settings={c.settings} canWrite={c.canWrite} onSaved={c.onSaved} />,
   },
   {
@@ -181,7 +182,7 @@ const SECTIONS: SectionDef[] = [
     tab: "customers",
     title: "Members' circle",
     words: "loyalty points members circle referral friend tiers reward redeem",
-    summary: ({ settings: s }) => ((s.loyalty?.enabled ?? true) ? join("On", `1 point per Rs ${s.loyalty?.rupeesPerPoint ?? 100}`, `${s.loyalty?.tiers?.length || 0} tiers`) : "Off"),
+    summary: ({ settings: s }) => ((s.loyalty?.enabled ?? true) ? join("On", `1 point per ₹${s.loyalty?.rupeesPerPoint ?? 100}`, `${s.loyalty?.tiers?.length || 0} tiers`) : "Off"),
     body: (c) => <LoyaltyForm settings={c.settings} canWrite={c.canWrite} onSaved={c.onSaved} />,
   },
   {
@@ -233,22 +234,22 @@ export function SettingsPage({ me }: { me: Me }) {
   const openRef = useRef(open);
   openRef.current = open;
 
-  const mayLeave = () => {
+  const mayLeave = async () => {
     if (!isDirty.current()) return true;
-    const ok = window.confirm(`Your changes in "${sectionById(openRef.current)?.title}" are not saved. Leave them?`);
+    const ok = await askConfirm(`Your changes in "${sectionById(openRef.current)?.title}" are not saved yet.`, { title: "Leave without saving?", confirm: "Leave them", danger: true });
     if (ok) isDirty.current = () => false;
     return ok;
   };
-  const show = (id: string | null) => {
+  const show = async (id: string | null) => {
     if (id === open) return;
-    if (open && !mayLeave()) return;
+    if (open && !(await mayLeave())) return;
     setOpen(id);
     const section = sectionById(id);
     if (section) setTab(section.tab);
   };
-  const chooseTab = (next: TabId) => {
+  const chooseTab = async (next: TabId) => {
     if (open && sectionById(open)?.tab !== next) {
-      if (!mayLeave()) return;
+      if (!(await mayLeave())) return;
       setOpen(null);
     }
     setQuery("");
@@ -270,8 +271,13 @@ export function SettingsPage({ me }: { me: Me }) {
       return first === "settings" ? sectionFromHash() : undefined;
     };
     leaveGuard.current = () => {
-      if (target() === openRef.current || mayLeave()) return true;
+      if (target() === openRef.current || !isDirty.current()) return true;
+      // Stay for now, ask, and go where staff were going only after "Leave them".
+      const wanted = window.location.hash;
       window.history.replaceState(null, "", `#settings${openRef.current ? `/${openRef.current}` : ""}`);
+      void mayLeave().then((ok) => {
+        if (ok) window.location.hash = wanted;
+      });
       return false;
     };
     const onHash = () => {
@@ -326,7 +332,7 @@ export function SettingsPage({ me }: { me: Me }) {
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter" && found.length === 1) {
-              show(found[0].id);
+              void show(found[0].id);
               setQuery("");
             }
           }}
@@ -345,7 +351,7 @@ export function SettingsPage({ me }: { me: Me }) {
               version={loaded.data}
               isDirty={isDirty}
               onToggle={() => {
-                show(open === section.id ? null : section.id);
+                void show(open === section.id ? null : section.id);
                 if (words.length) setQuery("");
               }}
             />
@@ -518,7 +524,7 @@ function CodForm({ settings, canWrite, onSaved }: { settings: Settings; canWrite
             <input id="confirm" className="input" type="number" min={1} max={72} value={form.confirmHours} onChange={set("confirmHours")} />
           </div>
           <div className="field">
-            <label htmlFor="max">No COD above, Rs (blank: no limit)</label>
+            <label htmlFor="max">No COD above (₹, blank: no limit)</label>
             <input id="max" className="input" inputMode="decimal" value={form.maxOrder} onChange={set("maxOrder")} />
           </div>
         </div>
@@ -548,6 +554,7 @@ function PaymentsForm({ settings, paymentsReady, locations, canWrite, onSaved }:
         body: {
           onlineLocationCode: form.onlineLocationCode,
           paymentHoldMinutes: Number(form.paymentHoldMinutes),
+          refunds: Number.isFinite(toPaise(form.staffRefundLimit)) ? { staffLimitPaise: toPaise(form.staffRefundLimit) } : undefined,
           templates: { orderUpdate: { name: form.template.trim(), language: form.templateLanguage.trim() || "en" } },
         },
       });
@@ -583,6 +590,11 @@ function PaymentsForm({ settings, paymentsReady, locations, canWrite, onSaved }:
           <div className="field">
             <label htmlFor="lang">Template language</label>
             <input id="lang" className="input" value={form.templateLanguage} onChange={set("templateLanguage")} placeholder="en" />
+          </div>
+          <div className="field">
+            <label htmlFor="staff-refund">Store staff can refund up to (₹)</label>
+            <input id="staff-refund" className="input" inputMode="decimal" value={form.staffRefundLimit} onChange={set("staffRefundLimit")} />
+            <span className="muted small-text">Money back above this is recorded by a manager or you. 0: staff give exchanges or store credit only.</span>
           </div>
         </div>
       </fieldset>
@@ -1066,7 +1078,7 @@ function StudioForm({ settings, canWrite, onSaved }: { settings: Settings; canWr
             <input id="studio-tags" className="input" value={form.hashtags} onChange={(event) => setForm({ ...form, hashtags: event.target.value })} />
           </div>
           <div className="field">
-            <label htmlFor="studio-limit">Monthly limit, Rs (blank: none)</label>
+            <label htmlFor="studio-limit">Monthly limit (₹, blank: none)</label>
             <input id="studio-limit" className="input" inputMode="numeric" value={form.monthlyLimit} onChange={(event) => setForm({ ...form, monthlyLimit: event.target.value.replace(/\D/g, "") })} placeholder="3000" />
           </div>
           <div className="field">
@@ -1165,6 +1177,7 @@ function TagsForm({ settings, canWrite, onSaved }: { settings: Settings; canWrit
 
 function toForm(settings: Settings) {
   return {
+    staffRefundLimit: String((settings.refunds?.staffLimitPaise ?? 200000) / 100),
     brandName: settings.brandName || "",
     city: settings.brand?.city || "",
     line: settings.brand?.line || "Fashion",
@@ -1358,11 +1371,11 @@ function EwayForm({ settings, canWrite, onSaved }: { settings: Settings; canWrit
   return (
     <form className="card form-card" onSubmit={(event) => (event.preventDefault(), save())}>
       <h2>E-way bills</h2>
-      <p className="muted small-text">Stock moved between your locations gets a delivery challan. From this value it also needs an e-way bill (Rs 50,000 in most cases; some states set another limit inside the state, so check with your CA).</p>
+      <p className="muted small-text">Stock moved between your locations gets a delivery challan. From this value it also needs an e-way bill (₹50,000 in most cases; some states set another limit inside the state, so check with your CA).</p>
       <fieldset disabled={!canWrite}>
         <div className="form-grid">
           <div className="field">
-            <label htmlFor="ew-limit">E-way bill from (Rs)</label>
+            <label htmlFor="ew-limit">E-way bill from (₹)</label>
             <input id="ew-limit" className="input" inputMode="numeric" value={form.limit} onChange={(event) => setForm({ ...form, limit: event.target.value })} />
           </div>
           <div className="field">
@@ -1690,7 +1703,7 @@ function Suppliers({ canWrite }: { canWrite: boolean }) {
                 <div className="muted small-text">{supplier.notes}</div>
               </td>
               <td>{supplier.city}</td>
-              <td>{supplier.waId && `+${supplier.waId}`}</td>
+              <td>{supplier.waId && phone(supplier.waId)}</td>
             </tr>
           ))}
         </tbody>

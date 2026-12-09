@@ -12,7 +12,7 @@ import { receiveStock } from "../src/commerce/stock.js";
 import { financialYear } from "../src/commerce/gst.js";
 import { createSession } from "../src/auth/sessions.js";
 import { hashPassword } from "../src/security/password.js";
-import { Invoice, Location, Message, Order, Settings, Sku, StockLevel, StockMove, User } from "../src/models/index.js";
+import { Alert, Invoice, Location, Message, Order, Settings, Sku, StockLevel, StockMove, User } from "../src/models/index.js";
 import { apiClient, clearCollections, connectTestDb, inboundButtonPayload, inboundCartPayload, inboundTextPayload, listen, sign, startFakeMeta, testConfig } from "./helpers.js";
 
 // The whole order path on a real replica set: a WhatsApp cart, the address, the payment choice, the
@@ -189,7 +189,15 @@ test("prepaid: a payment link is sent; Razorpay's paid webhook confirms once; an
   assert.equal(razorpay.requests[0].body.amount, 199900);
   assert.match(lastSentTo("919800000002"), /rzp\.test\/i\/1/);
 
-  const paid = { event: "payment_link.paid", payload: { payment_link: { entity: { id: "plink_1" } } } };
+  // Less money than the order: not marked paid, and the owner is alerted.
+  const short = { event: "payment_link.paid", payload: { payment_link: { entity: { id: "plink_1", amount_paid: 100 } } } };
+  const shortRaw = Buffer.from(JSON.stringify(short));
+  const shortSig = createHmac("sha256", config.RAZORPAY_WEBHOOK_SECRET).update(shortRaw).digest("hex");
+  assert.equal((await fetch(`${baseUrl}/webhooks/razorpay`, { method: "POST", headers: { "content-type": "application/json", "x-razorpay-signature": shortSig, "x-razorpay-event-id": "evt_short" }, body: shortRaw })).status, 200);
+  assert.equal((await Order.findOne()).payment.status !== "paid", true, "a short payment does not mark the order paid");
+  assert.ok(await Alert.exists({ key: /^payment-short:/ }));
+
+  const paid = { event: "payment_link.paid", payload: { payment_link: { entity: { id: "plink_1", amount_paid: 199900 } } } };
   assert.equal(await postRazorpay(paid), 200);
   assert.equal(await postRazorpay(paid), 200, "a repeat delivery is accepted and ignored");
   await drain(handlers, { now });

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, type Me, type Role, type User } from "../api";
 import { roleLabel, shortTime } from "../format";
+import { askConfirm } from "../ui";
 
 const ROLES: Role[] = ["owner", "manager", "staff", "packer"];
 
@@ -85,15 +86,19 @@ export function Team({ me }: { me: Me }) {
                   {user.id !== me.user.id && (
                     <button
                       className={`btn small ${user.status === "active" ? "danger" : ""}`}
-                      onClick={() => act(async () => void (await api(`/api/users/${user.id}`, { method: "PATCH", body: { status: user.status === "active" ? "disabled" : "active" } })))}
+                      onClick={async () => {
+                        const disabling = user.status === "active";
+                        if (disabling && !(await askConfirm(`${user.name} is signed out at once and cannot sign in until you enable the account again.`, { title: `Disable ${user.name}?`, confirm: "Disable", danger: true }))) return;
+                        act(async () => void (await api(`/api/users/${user.id}`, { method: "PATCH", body: { status: disabling ? "disabled" : "active" } })));
+                      }}
                     >
                       {user.status === "active" ? "Disable" : "Enable"}
                     </button>
                   )}
                   <button
                     className="btn small"
-                    onClick={() =>
-                      window.confirm(`Give ${user.name} a new temporary password? They will be signed out everywhere.`) &&
+                    onClick={async () =>
+                      (await askConfirm(`They are signed out everywhere and sign in with the temporary password you are shown next.`, { title: `New password for ${user.name}?`, confirm: "Make a new password" })) &&
                       act(async () => {
                         const result = await api<{ temporaryPassword: string }>(`/api/users/${user.id}/reset-password`, { method: "POST", body: {} });
                         setSecret({ who: user.name, password: result.temporaryPassword });
@@ -105,8 +110,8 @@ export function Team({ me }: { me: Me }) {
                   {user.twoFactorEnabled && (
                     <button
                       className="btn small"
-                      onClick={() =>
-                        window.confirm(`Reset two-step login for ${user.name}? Use this when they lost their phone; they set it up again at next sign-in.`) &&
+                      onClick={async () =>
+                        (await askConfirm(`Use this when they lost their phone: they set two-step login up again at their next sign-in.`, { title: `Reset two-step login for ${user.name}?`, confirm: "Reset two-step" })) &&
                         act(async () => void (await api(`/api/users/${user.id}/reset-two-factor`, { method: "POST", body: {} })))
                       }
                     >

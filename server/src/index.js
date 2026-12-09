@@ -12,7 +12,7 @@ const logger = createLogger({ level: config.LOG_LEVEL, name: "hanger-api" });
 
 await connectDb(config.MONGODB_URI, { logger });
 const app = createApp({ config, logger });
-const server = app.listen(config.PORT, () => logger.info({ port: config.PORT }, "api listening"));
+const server = app.listen(config.PORT, config.HOST, () => logger.info({ host: config.HOST, port: config.PORT }, "api listening"));
 server.keepAliveTimeout = 65_000;
 server.headersTimeout = 66_000;
 

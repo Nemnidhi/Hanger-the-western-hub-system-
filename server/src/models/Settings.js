@@ -31,6 +31,11 @@ const settingsSchema = new mongoose.Schema(
     defaultHsn: { type: String, default: "6204", match: /^\d{4,8}$/ },
     // A prepaid order holds its stock this long while the customer pays.
     paymentHoldMinutes: { type: Number, default: 30, min: 5, max: 24 * 60 },
+    // Money back (cash, UPI, card, to the original payment) above this needs a manager or the owner;
+    // a store-staff login can give up to it. Exchanges and store credit are not limited. 0 = none.
+    refunds: {
+      staffLimitPaise: { type: Number, default: 200000, min: 0 },
+    },
     cod: {
       enabled: { type: Boolean, default: true },
       // Orders above this value are prepaid only (0 = no limit).

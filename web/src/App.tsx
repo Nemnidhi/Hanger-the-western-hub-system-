@@ -1,33 +1,37 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { api, ApiError, can, type Me } from "./api";
 import { useShopName } from "./brand";
 import { Shell, type NavLink } from "./Shell";
 import { turnOff } from "./notify";
-import { leaveGuard } from "./ui";
+import { Icon } from "./icons";
+import { leaveGuard, Skeleton } from "./ui";
 import { SignIn } from "./pages/SignIn";
-import { Today } from "./pages/Today";
-import { Inbox } from "./pages/Inbox";
-import { Orders } from "./pages/Orders";
-import { Counter } from "./pages/Counter";
-import { TrialRoom } from "./pages/TrialRoom";
-import { Catalogue } from "./pages/Catalogue";
-import { Studio } from "./pages/Studio";
-import { Stock } from "./pages/Stock";
-import { Reports } from "./pages/Reports";
-import { Broadcasts } from "./pages/Broadcasts";
-import { Customers } from "./pages/Customers";
-import { Buying } from "./pages/Buying";
-import { Templates } from "./pages/Templates";
-import { SettingsPage } from "./pages/SettingsPage";
-import { Team } from "./pages/Team";
-import { Account } from "./pages/Account";
-import { InvoicePrint } from "./pages/InvoicePrint";
-import { Challan } from "./pages/Challan";
-import { Ads } from "./pages/Ads";
-import { Instagram } from "./pages/Instagram";
 
-type Page = "today" | "inbox" | "instagram" | "orders" | "counter" | "trial" | "catalogue" | "studio" | "stock" | "reports" | "ads" | "buying" | "customers" | "broadcasts" | "templates" | "settings" | "team" | "account";
-const PAGES: Page[] = ["today", "inbox", "instagram", "orders", "counter", "trial", "catalogue", "studio", "stock", "reports", "ads", "buying", "customers", "broadcasts", "templates", "settings", "team", "account"];
+// Each page is its own file, fetched the first time it is opened: the app starts faster on phones.
+const Today = lazy(() => import("./pages/Today").then((m) => ({ default: m.Today })));
+const Inbox = lazy(() => import("./pages/Inbox").then((m) => ({ default: m.Inbox })));
+const Orders = lazy(() => import("./pages/Orders").then((m) => ({ default: m.Orders })));
+const Counter = lazy(() => import("./pages/Counter").then((m) => ({ default: m.Counter })));
+const TrialRoom = lazy(() => import("./pages/TrialRoom").then((m) => ({ default: m.TrialRoom })));
+const Catalogue = lazy(() => import("./pages/Catalogue").then((m) => ({ default: m.Catalogue })));
+const Studio = lazy(() => import("./pages/Studio").then((m) => ({ default: m.Studio })));
+const Stock = lazy(() => import("./pages/Stock").then((m) => ({ default: m.Stock })));
+const Reports = lazy(() => import("./pages/Reports").then((m) => ({ default: m.Reports })));
+const Broadcasts = lazy(() => import("./pages/Broadcasts").then((m) => ({ default: m.Broadcasts })));
+const Customers = lazy(() => import("./pages/Customers").then((m) => ({ default: m.Customers })));
+const Buying = lazy(() => import("./pages/Buying").then((m) => ({ default: m.Buying })));
+const Templates = lazy(() => import("./pages/Templates").then((m) => ({ default: m.Templates })));
+const SettingsPage = lazy(() => import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage })));
+const Team = lazy(() => import("./pages/Team").then((m) => ({ default: m.Team })));
+const Account = lazy(() => import("./pages/Account").then((m) => ({ default: m.Account })));
+const InvoicePrint = lazy(() => import("./pages/InvoicePrint").then((m) => ({ default: m.InvoicePrint })));
+const Challan = lazy(() => import("./pages/Challan").then((m) => ({ default: m.Challan })));
+const Ads = lazy(() => import("./pages/Ads").then((m) => ({ default: m.Ads })));
+const Instagram = lazy(() => import("./pages/Instagram").then((m) => ({ default: m.Instagram })));
+const Activity = lazy(() => import("./pages/Activity").then((m) => ({ default: m.Activity })));
+
+type Page = "today" | "inbox" | "instagram" | "orders" | "counter" | "trial" | "catalogue" | "studio" | "stock" | "reports" | "ads" | "buying" | "customers" | "broadcasts" | "templates" | "settings" | "team" | "activity" | "account";
+const PAGES: Page[] = ["today", "inbox", "instagram", "orders", "counter", "trial", "catalogue", "studio", "stock", "reports", "ads", "buying", "customers", "broadcasts", "templates", "settings", "team", "activity", "account"];
 
 function readHash(): { page: Page; invoiceId: string; challanId: string } {
   const [first, second] = window.location.hash.replace(/^#\/?/, "").split("/");
@@ -69,10 +73,27 @@ export function App() {
     return () => window.removeEventListener("session-expired", onExpired);
   }, []);
 
-  if (loading) return <div className="empty">Loading…</div>;
+  if (loading)
+    return (
+      <div className="app-splash" aria-busy="true" aria-label="Loading">
+        <span className="mark">
+          <Icon name="hanger" size={26} />
+        </span>
+      </div>
+    );
   if (!me || me.next) return <SignIn me={me} onSignedIn={setMe} />;
-  if (route.invoiceId) return <InvoicePrint id={route.invoiceId} />;
-  if (route.challanId) return <Challan id={route.challanId} me={me} />;
+  if (route.invoiceId)
+    return (
+      <Suspense fallback={null}>
+        <InvoicePrint id={route.invoiceId} />
+      </Suspense>
+    );
+  if (route.challanId)
+    return (
+      <Suspense fallback={null}>
+        <Challan id={route.challanId} me={me} />
+      </Suspense>
+    );
 
   async function signOut() {
     // A shared shop phone stops buzzing for the person who signed out.
@@ -99,6 +120,7 @@ export function App() {
     { id: "ads", label: "Ads", icon: "ads", group: "Grow", show: can(me, "reports:read") },
     { id: "settings", label: "Settings", icon: "settings", group: "Shop", show: can(me, "settings:read") },
     { id: "team", label: "Team", icon: "team", group: "Shop", show: can(me, "users:manage") },
+    { id: "activity", label: "Activity", icon: "activity", group: "Shop", show: can(me, "activity:read") },
     { id: "account", label: "My account", icon: "account", group: "You", show: true },
   ];
   const visible = links.filter((link) => link.show);
@@ -107,6 +129,7 @@ export function App() {
 
   return (
     <Shell me={me} shopName={shopName} links={visible} current={current} fullHeight={fullHeight} onSignOut={signOut}>
+      <Suspense fallback={<div className="page"><Skeleton kind="list" rows={6} /></div>}>
         {current === "today" && <Today me={me} />}
         {current === "inbox" && <Inbox me={me} />}
         {current === "orders" && <Orders me={me} />}
@@ -124,7 +147,9 @@ export function App() {
         {current === "templates" && <Templates me={me} />}
         {current === "settings" && <SettingsPage me={me} />}
         {current === "team" && <Team me={me} />}
+        {current === "activity" && <Activity me={me} />}
         {current === "account" && <Account me={me} />}
+      </Suspense>
     </Shell>
   );
 }

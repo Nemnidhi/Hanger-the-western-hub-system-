@@ -6,7 +6,24 @@ export class ApiError extends Error {
   }
 }
 
+let inFlight = 0;
+const busy = (by: number) => {
+  inFlight = Math.max(0, inFlight + by);
+  window.dispatchEvent(new CustomEvent("api-busy", { detail: inFlight }));
+};
+
 export async function api<T = unknown>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
+  // The live-events stream and quiet background checks do not move the loading bar.
+  const counted = !path.startsWith("/api/events");
+  if (counted) busy(1);
+  try {
+    return await call<T>(path, options);
+  } finally {
+    if (counted) busy(-1);
+  }
+}
+
+async function call<T>(path: string, options: { method?: string; body?: unknown }): Promise<T> {
   let response: Response;
   try {
     response = await fetch(path, {

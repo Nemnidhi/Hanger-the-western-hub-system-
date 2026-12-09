@@ -26,13 +26,13 @@ export function createWhatsAppHandlers({ config, client, now = () => new Date(),
     const { referral, ...inbound } = readInboundMessage(message);
     try {
       return await withTransaction(async (session) => {
-        const contactUpdate = { $setOnInsert: { firstSeenAt: inbound.at }, $max: { lastInboundAt: inbound.at } };
-        if (metaContact?.profile?.name) contactUpdate.$set = { profileName: String(metaContact.profile.name).slice(0, 120) };
+        const contactUpdate = { $setOnInsert: { firstSeenAt: inbound.at }, $max: { lastInboundAt: inbound.at }, $set: { codeOnly: false } };
+        if (metaContact?.profile?.name) contactUpdate.$set = { ...contactUpdate.$set, profileName: String(metaContact.profile.name).slice(0, 120) };
         if (referral) contactUpdate.$set = { ...contactUpdate.$set, adReferral: { ...referral, at: inbound.at } };
         const contact = await Contact.findOneAndUpdate({ tenantId, waId: String(message.from) }, contactUpdate, { upsert: true, new: true, session });
         const conversation = await Conversation.findOneAndUpdate(
           { tenantId, contactId: contact._id },
-          { $max: { lastInboundAt: inbound.at, lastMessageAt: inbound.at }, $inc: { unread: 1 }, $set: { status: "open" } },
+          { $max: { lastInboundAt: inbound.at, lastMessageAt: inbound.at }, $inc: { unread: 1 }, $set: { status: "open", codeOnly: false } },
           { upsert: true, new: true, session },
         );
         // The unique waMessageId is the guard: a second run fails here and the whole transaction,

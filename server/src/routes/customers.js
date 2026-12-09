@@ -37,7 +37,8 @@ export function createCustomersRouter({ config }) {
   // ---- Customers ----------------------------------------------------------------------------------
   router.get("/api/customers", requireAuth(), requirePermission("orders:read"), route(async (req, res) => {
     const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
-    const filter = { tenantId };
+    // Numbers typed for a website code that was never used are not customers (yet); a search still finds them.
+    const filter = q ? { tenantId } : { tenantId, codeOnly: trusted({ $ne: true }) };
     if (q) {
       const digits = q.replace(/\D/g, "");
       const or = [{ name: trusted({ $regex: escape(q), $options: "i" }) }, { profileName: trusted({ $regex: escape(q), $options: "i" }) }, { email: trusted({ $regex: escape(q), $options: "i" }) }, { "loyalty.referralCode": q.toUpperCase() }];

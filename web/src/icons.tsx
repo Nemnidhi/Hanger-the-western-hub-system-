@@ -113,6 +113,14 @@ const PATHS: Record<string, ReactNode> = {
       <path d="M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3" />
     </>
   ),
+  activity: <path d="M3 12h4l3-8 4 16 3-8h4" />,
+  devices: (
+    <>
+      <rect x="2" y="4" width="14" height="10" rx="2" />
+      <rect x="17" y="8" width="5" height="12" rx="1.5" />
+      <path d="M6 18h6" />
+    </>
+  ),
   account: (
     <>
       <circle cx="12" cy="12" r="10" />

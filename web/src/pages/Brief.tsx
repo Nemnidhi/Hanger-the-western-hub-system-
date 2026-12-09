@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, can, type Me } from "../api";
-import { when } from "../format";
+import { phone, when } from "../format";
 import { Notice, useLoad, useRun } from "../ui";
 import type { Settings } from "../types";
 
@@ -29,7 +29,7 @@ export function BriefCard({ me }: { me: Me }) {
   const send = () =>
     run(async () => {
       const result = await api<{ results: SendResult[] }>("/api/brief/send", { method: "POST", body: {} });
-      setDone(result.results.length ? result.results.map((row) => `+${row.waId}: ${SENT[row.sent] || row.sent}${row.why ? ` (${row.why})` : ""}`).join("; ") : "No owner numbers set in Settings > Morning brief.");
+      setDone(result.results.length ? result.results.map((row) => `${phone(row.waId)}: ${SENT[row.sent] || row.sent}${row.why ? ` (${row.why})` : ""}`).join("; ") : "No owner numbers set in Settings > Morning brief.");
       loaded.reload();
     });
   if (loaded.error) return <Notice>{loaded.error}</Notice>;
@@ -52,7 +52,7 @@ export function BriefCard({ me }: { me: Me }) {
         </div>
       </div>
       <p>{b.headline}</p>
-      <p className="muted small-text">{b.sent ? `Sent ${when(b.sent.at)}: ${b.sent.results.map((row) => SENT[row.sent] || row.sent).join(", ") || "no numbers"}.` : b.settings?.enabled ? `Goes out at ${at}.` : "Not switched on: Settings > Morning brief."}</p>
+      <p className="muted small-text">{b.sent ? `Sent ${when(b.sent.at)}: ${b.sent.results.map((row) => SENT[row.sent] || row.sent).join(", ") || "no numbers"}.` : b.settings?.enabled ? `Goes out at ${at}.` : <>Not switched on yet. <a className="link-more" href="#settings/brief">Switch it on in Settings</a></>}</p>
       {open && <Rich text={b.text} />}
       <Notice>{error}</Notice>
       <Notice tone="ok">{done}</Notice>

@@ -6,6 +6,7 @@ import { registerServiceWorker, watchInstall } from "./notify";
 import "./styles.css";
 import "./commerce.css";
 import "./shell.css";
+import "./polish.css";
 
 applyTheme(savedTheme());
 watchInstall();

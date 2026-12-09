@@ -54,7 +54,7 @@ export function createReturnsRouter({ config }) {
       }
       return returnPieces({ tenantId, order, items: body.items, note: body.note, refund: body.refund, locationId, by: req.user, session });
     });
-    await audit({ req, action: "order.return", meta: { orderId: result.order._id, returnId: result.ret._id, pieces: result.ret.lines.reduce((sum, line) => sum + line.qty, 0) } });
+    await audit({ req, action: "order.return", targetType: "order", targetId: result.order._id, meta: { orderId: result.order._id, number: result.order.number, returnId: result.ret._id, pieces: result.ret.lines.reduce((sum, line) => sum + line.qty, 0), refundMethod: result.ret.refund.method, refundPaise: result.ret.refund.amountPaise } });
     res.status(201).json({ return: result.ret, creditNote: result.creditNote, order: result.order });
   }));
 

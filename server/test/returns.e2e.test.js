@@ -113,10 +113,28 @@ test("an exchange: the return's credit goes into a new bill, once", async () => 
   const swap = await bill([{ skuCode: "TOP-001-L", qty: 1 }], { exchangeReturnId: ret.data.return._id });
   assert.equal(swap.status, 201, JSON.stringify(swap.data));
   assert.equal(String((await Return.findById(ret.data.return._id)).exchangeOrderId), swap.data.order._id);
-  assert.match((await Order.findById(swap.data.order._id)).history.at(-1).note, /credit Rs 1999.00/);
+  assert.match((await Order.findById(swap.data.order._id)).history.at(-1).note, /credit ₹1999.00/);
   const twice = await bill([{ skuCode: "TOP-001-L", qty: 1 }], { exchangeReturnId: ret.data.return._id });
   assert.equal(twice.status, 409);
   assert.equal(await stock("TOP-001-L"), 2, "the refused bill took nothing off the shelf");
+});
+
+test("a store login gives money back only up to the owner's limit; exchanges are not limited", async () => {
+  await seed();
+  const sale = await bill([{ skuCode: "DRS-001-M", qty: 2 }]);
+  const staff = await User.create({ tenantId: config.TENANT_ID, name: "Riya", email: "riya@hanger.test", role: "staff", status: "active", passwordHash: await hashPassword("Staff-password-1"), mustChangePassword: false });
+  const riya = apiClient(baseUrl);
+  riya.setCookie(`hh_session=${await createSession({ user: staff, req: { ip: "", get: () => "" }, twoFactorPending: false })}`);
+  const piece = (method) => ({ items: [{ skuCode: "DRS-001-M", qty: 1, reason: "too_small" }], refund: { method } });
+
+  await Settings.updateOne({}, { $set: { "refunds.staffLimitPaise": 100000 } }, { upsert: true });
+  const cash = await riya(`/api/orders/${sale.data.order._id}/returns`, { method: "POST", body: piece("cash") });
+  assert.equal(cash.status, 403, "₹1,999 in cash is above a ₹1,000 limit");
+  assert.equal(cash.data.error, "REFUND_NEEDS_MANAGER");
+  const exchange = await riya(`/api/orders/${sale.data.order._id}/returns`, { method: "POST", body: piece("exchange") });
+  assert.equal(exchange.status, 201, "an exchange keeps the money in the shop");
+  const owner = await api(`/api/orders/${sale.data.order._id}/returns`, { method: "POST", body: piece("cash") });
+  assert.equal(owner.status, 201, "the owner is not limited");
 });
 
 test("the whole-order return still works and records the staff's words", async () => {

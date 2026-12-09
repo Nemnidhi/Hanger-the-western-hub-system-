@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { rupees, when } from "../format";
-import { Dialog, Notice, useLoad, useRun } from "../ui";
+import { Dialog, EmptyState, Explain, Notice, Skeleton, useLoad, useRun } from "../ui";
 
 // WhatsApp broadcasts: an approved Marketing template to the customers who agreed to offers, chosen by
 // what they bought, their size and where they live. The reach is shown before anything is sent.
@@ -56,9 +56,9 @@ export function Broadcasts() {
           New broadcast
         </button>
       </div>
-      <p className="muted small-text">
-        Only customers who said yes to offers get them (at the counter, in the trial room, or by tapping Yes in the chat). Anyone can reply STOP to stop them.
-      </p>
+      <Explain short="Offers go only to customers who said yes to them.">
+        They say yes at the counter, in the trial room, or by tapping Yes in the chat. Anyone can reply STOP to stop them.
+      </Explain>
       <Notice>{list.error}</Notice>
       {items.length ? (
         <div className="table-scroll">
@@ -101,7 +101,13 @@ export function Broadcasts() {
           </table>
         </div>
       ) : (
-        list.data && <p className="muted">No broadcasts yet.</p>
+        list.data ? (
+          <EmptyState icon="broadcasts" title="No broadcasts yet" action={<button className="btn primary" onClick={() => setCreating(true)}>New broadcast</button>}>
+            Send an offer or new arrivals to everyone who said yes to offers.
+          </EmptyState>
+        ) : (
+          !list.error && <Skeleton kind="table" />
+        )
       )}
       {creating && (
         <NewBroadcast
@@ -253,7 +259,7 @@ function NewBroadcast({ onClose, onSaved }: { onClose: () => void; onSaved: (id:
           <input id="a-lapsed" className="input" type="number" min={1} value={audience.notBoughtForDays ?? ""} onChange={(event) => setAudience({ ...audience, notBoughtForDays: num(event.target.value) })} />
         </div>
         <div className="field">
-          <label htmlFor="a-spend">Spent at least (Rs)</label>
+          <label htmlFor="a-spend">Spent at least (₹)</label>
           <input id="a-spend" className="input" type="number" min={0} value={audience.minSpend || ""} onChange={(event) => setAudience({ ...audience, minSpend: Number(event.target.value) || 0 })} />
         </div>
         <div className="field">

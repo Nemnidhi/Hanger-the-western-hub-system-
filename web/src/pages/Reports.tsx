@@ -341,37 +341,54 @@ function Delivery({ delivery }: { delivery: SalesReport["delivery"] }) {
   );
 }
 
-/** Sales a day as bars, returns as a darker bar beside each. */
+/** Sales a day as bars, returns as a second bar beside each; the day under the pointer is read out above. */
 function DayBars({ days }: { days: SalesReport["byDay"] }) {
+  const [at, setAt] = useState<number | null>(null);
   if (days.length < 2) return null;
   const top = Math.max(1, ...days.map((day) => Math.max(day.salesPaise, day.returnsPaise)));
-  const width = 1000;
-  const height = 150;
-  const step = width / days.length;
-  const bar = Math.max(1, step * 0.7);
   const best = days.reduce((a, b) => (b.salesPaise > a.salesPaise ? b : a));
+  const shown = at === null ? null : days[at];
+  // About five dates along the bottom, evenly spaced, always the first and the last.
+  const every = Math.max(1, Math.ceil((days.length - 1) / 5));
+  const ticks = days.map((_, index) => index).filter((index) => index % every === 0 || index === days.length - 1).filter((index, i, list) => index === days.length - 1 || list[i + 1] - index >= every * 0.6);
   return (
-    <figure className="day-bars">
-      <svg viewBox={`0 0 ${width} ${height + 18}`} preserveAspectRatio="none" role="img" aria-label={`Sales a day; best day ${shortDay(best.day)} with ${rupees(best.salesPaise)}`}>
-        {days.map((day, index) => {
-          const salesHeight = (day.salesPaise / top) * height;
-          const returnsHeight = (day.returnsPaise / top) * height;
-          return (
-            <g key={day.day}>
-              <title>{`${shortDay(day.day)}: ${rupees(day.salesPaise)} sold in ${day.bills} bill${day.bills === 1 ? "" : "s"}${day.returnsPaise ? `, ${rupees(day.returnsPaise)} back` : ""}`}</title>
-              <rect x={index * step + (step - bar) / 2} y={height - salesHeight} width={bar} height={salesHeight || 0.5} className="bar-sales" />
-              {day.returnsPaise > 0 && <rect x={index * step + (step - bar) / 2} y={height - returnsHeight} width={bar * 0.35} height={returnsHeight} className="bar-returns" />}
-            </g>
-          );
-        })}
-      </svg>
-      <figcaption className="muted small-text">
-        <span>{shortDay(days[0].day)}</span>
-        <span>
-          Best day {shortDay(best.day)}: {rupees(best.salesPaise)}
-        </span>
-        <span>{shortDay(days[days.length - 1].day)}</span>
-      </figcaption>
+    <figure className="day-chart">
+      <div className="day-chart-head">
+        {shown ? (
+          <>
+            <strong>{shortDay(shown.day)}</strong>
+            <span>
+              {rupees(shown.salesPaise)} sold · {shown.bills} bill{shown.bills === 1 ? "" : "s"}
+              {shown.returnsPaise ? ` · ${rupees(shown.returnsPaise)} back` : ""}
+            </span>
+          </>
+        ) : (
+          <>
+            <strong>Best day: {shortDay(best.day)}</strong>
+            <span>{rupees(best.salesPaise)} sold</span>
+          </>
+        )}
+      </div>
+      <div className="day-chart-bars" role="img" aria-label={`Sales a day from ${shortDay(days[0].day)} to ${shortDay(days[days.length - 1].day)}; best day ${shortDay(best.day)} with ${rupees(best.salesPaise)}`} onMouseLeave={() => setAt(null)}>
+        {days.map((day, index) => (
+          <span
+            key={day.day}
+            className={`day-col${index === at ? " on" : ""}${day.day === best.day ? " best" : ""}`}
+            onMouseEnter={() => setAt(index)}
+            onClick={() => setAt(index === at ? null : index)}
+          >
+            <i className="bar-sales" style={{ height: `${Math.max(day.salesPaise ? 2 : 0.5, (day.salesPaise / top) * 100)}%` }} />
+            {day.returnsPaise > 0 && <i className="bar-returns" style={{ height: `${(day.returnsPaise / top) * 100}%` }} />}
+          </span>
+        ))}
+      </div>
+      <div className="day-chart-axis" aria-hidden="true">
+        {ticks.map((index) => (
+          <span key={index} style={{ left: `${((index + 0.5) / days.length) * 100}%` }} className={index === 0 ? "first" : index === days.length - 1 ? "last" : ""}>
+            {shortDay(days[index].day)}
+          </span>
+        ))}
+      </div>
     </figure>
   );
 }
@@ -486,7 +503,7 @@ function Gst() {
           />
           {data.b2cl.length > 0 && (
             <GstTable
-              title="B2C (large): inter-state invoices above Rs 1 lakh"
+              title="B2C (large): inter-state invoices above ₹1 lakh"
               note="Table 5 of GSTR-1, invoice by invoice."
               head={["Invoice", "Date", "Place of supply", "Invoice value", "Value before GST", "IGST"]}
               rows={data.b2cl.map((row) => [row.number, row.date.slice(0, 10), `${row.placeOfSupply.stateCode}-${row.placeOfSupply.state}`, amount(row.totalPaise), amount(row.taxablePaise), amount(row.igstPaise)])}

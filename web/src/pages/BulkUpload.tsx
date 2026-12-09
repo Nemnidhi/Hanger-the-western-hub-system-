@@ -416,7 +416,7 @@ export function BulkUpload({ locations, onClose, onDone }: { locations: Location
                         ))}
                       </select>{" "}
                       model {shots === 1 ? "photo" : "photos"} each
-                      {each ? ` (about Rs ${Math.round(each * withPhotos).toLocaleString("en-IN")} in all)` : ""}.
+                      {each ? ` (about ₹${Math.round(each * withPhotos).toLocaleString("en-IN")} in all)` : ""}.
                     </span>
                   </label>
                   {!canStudio && <span className="muted small-text">The photo studio is not connected, so the photos go on the pieces as they are.</span>}

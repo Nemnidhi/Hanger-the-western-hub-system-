@@ -11,9 +11,18 @@ import { permissionsFor, TWO_FACTOR_REQUIRED_ROLES } from "../auth/permissions.j
 import { audit } from "../audit.js";
 import { getSettings } from "../models/Settings.js";
 import { httpError, parseBody, route } from "./validate.js";
+import { countTry, forget, giveBack, minutesLeft } from "../security/throttle.js";
+import { raiseAlert } from "../alerts/alerts.js";
 
 const MAX_FAILURES = 5;
 const LOCK_MS = 15 * 60 * 1000;
+// Password tries: 5 for one email from one device, 20 for any emails from one device, per 15 minutes.
+// The device waits; the account is never locked by password guesses, so nobody can lock the owner out
+// by typing her email. A run of wrong passwords on one account alerts the owner.
+const TRIES_PER_EMAIL = 5;
+const TRIES_PER_DEVICE = 20;
+const TRY_WINDOW_MS = 15 * 60 * 1000;
+const ALERT_AFTER_WRONG = 10;
 
 /** What the person must do next before they can use the app, or null. */
 export function nextStep(user, session) {
@@ -52,20 +61,38 @@ export function createAuthRouter({ config, logger }) {
     route(async (req, res) => {
       const body = parseBody(z.object({ email: z.string().trim().toLowerCase().email(), password: z.string().min(1).max(200) }), req);
       const now = new Date();
+      // Each try is counted before the password is checked, so a burst of parallel guesses is counted too.
+      const device = `login:ip:${req.ip}`;
+      const pair = `login:ip:${req.ip}:${body.email}`;
+      const [byDevice, byPair] = await Promise.all([countTry(device, { windowMs: TRY_WINDOW_MS, now }), countTry(pair, { windowMs: TRY_WINDOW_MS, now })]);
+      if (byPair.count > TRIES_PER_EMAIL || byDevice.count > TRIES_PER_DEVICE) {
+        const until = byPair.count > TRIES_PER_EMAIL ? byPair.expiresAt : byDevice.expiresAt;
+        if (byDevice.count === TRIES_PER_DEVICE + 1) {
+          await raiseAlert({ tenantId: config.TENANT_ID, key: `security:login-device:${req.ip}`, kind: "security", severity: "high", title: "Someone is guessing staff passwords", detail: `Over ${TRIES_PER_DEVICE} sign-in tries in 15 minutes from address ${req.ip}. That address now has to wait. If this was not your team, nothing else is needed: the accounts are safe.`, now }).catch(() => undefined);
+        }
+        throw httpError(429, `Too many tries from this device. Try again in ${minutesLeft(until, now)} minute${minutesLeft(until, now) === 1 ? "" : "s"}.`, "TOO_MANY_TRIES");
+      }
       const user = await User.findOne({ tenantId: config.TENANT_ID, email: body.email });
       if (!user) {
         await burnPasswordCheck(body.password);
         await audit({ req, tenantId: config.TENANT_ID, action: "auth.login_failed", meta: { reason: "unknown_email" }, logger });
         throw httpError(401, "Email or password is wrong.", "INVALID_CREDENTIALS");
       }
-      if (user.lockedUntil && user.lockedUntil > now) throw httpError(429, lockedMessage(user, now), "LOCKED");
 
       const passwordOk = await verifyPassword(body.password, user.passwordHash);
       if (!passwordOk || user.status !== "active") {
-        if (!passwordOk) await recordFailure(user, now);
+        if (!passwordOk) {
+          const counted = await User.findOneAndUpdate({ _id: user._id }, { $inc: { failedLogins: 1 } }, { new: true, projection: { failedLogins: 1 } });
+          if (counted?.failedLogins === ALERT_AFTER_WRONG) {
+            await raiseAlert({ tenantId: config.TENANT_ID, key: `security:login-account:${user._id}`, kind: "security", severity: "high", title: `Many wrong passwords for ${user.name}`, detail: `${ALERT_AFTER_WRONG} wrong passwords in a row for ${user.email}. The account is not locked; each device has to wait after a few tries. If it was not them, give them a new password in Team.`, now }).catch(() => undefined);
+          }
+        }
         await audit({ req, actor: user, action: "auth.login_failed", targetType: "user", targetId: user._id, meta: { reason: passwordOk ? "disabled" : "password" }, logger });
         throw httpError(401, "Email or password is wrong.", "INVALID_CREDENTIALS");
       }
+      // Locked only by wrong two-step codes, which needs the password: shown only to who knows it.
+      if (user.lockedUntil && user.lockedUntil > now) throw httpError(429, lockedMessage(user, now), "LOCKED");
+      await Promise.all([forget(pair), giveBack(device)]);
 
       await User.updateOne({ _id: user._id }, { $set: { failedLogins: 0, lockedUntil: null, lastLoginAt: now } });
       const twoFactorPending = Boolean(user.twoFactor?.enabled);
@@ -127,10 +154,14 @@ export function createAuthRouter({ config, logger }) {
       const { code } = parseBody(z.object({ code: z.string().trim().min(6).max(20) }), req);
       const user = req.user;
       if (!req.authSession.twoFactorPending) return res.json(meResponse(user, req.authSession));
+      const now = new Date();
+      if (user.lockedUntil && user.lockedUntil > now) throw httpError(429, lockedMessage(user, now), "LOCKED");
       const hash = hashRecoveryCode(code);
       const used = (await User.updateOne({ _id: user._id, "twoFactor.recoveryCodeHashes": hash }, { $pull: { "twoFactor.recoveryCodeHashes": hash } })).modifiedCount === 1;
       if (!used) {
-        await recordFailure(user, new Date());
+        const locked = await recordFailure(user, now);
+        await audit({ req, action: "auth.recovery_code_failed", targetType: "user", targetId: user._id, logger });
+        if (locked) await Session.deleteOne({ _id: req.authSession._id });
         throw httpError(401, "That recovery code is not right, or was already used.", "INVALID_CODE");
       }
       await Session.updateOne({ _id: req.authSession._id }, { $set: { twoFactorPending: false } });
@@ -206,6 +237,45 @@ export function createAuthRouter({ config, logger }) {
       const fresh = await User.findById(user._id);
       // Recovery codes are shown once, here, and never again.
       res.json({ ...meResponse(fresh, req.authSession), recoveryCodes });
+    }),
+  );
+
+  // My account > Signed-in devices: this person's own sessions, and signing out any of them.
+  const device = (agent) => {
+    const ua = String(agent || "");
+    const browser = /Edg\//.test(ua) ? "Edge" : /SamsungBrowser/.test(ua) ? "Samsung Internet" : /Chrome\//.test(ua) ? "Chrome" : /Firefox\//.test(ua) ? "Firefox" : /Safari\//.test(ua) ? "Safari" : "Browser";
+    const system = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android phone" : /Windows/.test(ua) ? "Windows computer" : /Mac OS X/.test(ua) ? "Mac" : /Linux/.test(ua) ? "Linux computer" : "Unknown device";
+    return `${browser} on ${system}`;
+  };
+  router.get(
+    "/api/auth/sessions",
+    requireAuth(),
+    route(async (req, res) => {
+      const rows = await Session.find({ userId: req.user._id, expiresAt: mongoose.trusted({ $gt: new Date() }) }).sort({ lastSeenAt: -1 }).limit(50).lean();
+      res.json({
+        sessions: rows.map((row) => ({ id: row._id, device: device(row.userAgent), ip: row.ip, signedInAt: row.createdAt, lastSeenAt: row.lastSeenAt, current: String(row._id) === String(req.authSession._id) })),
+      });
+    }),
+  );
+  router.delete(
+    "/api/auth/sessions/:id",
+    requireAuth(),
+    route(async (req, res) => {
+      if (!/^[0-9a-f]{24}$/i.test(req.params.id)) throw httpError(404, "Not found.", "NOT_FOUND");
+      if (String(req.params.id) === String(req.authSession._id)) throw httpError(409, "To sign out this device, use Sign out.", "CURRENT_SESSION");
+      const gone = await Session.deleteOne({ _id: req.params.id, userId: req.user._id });
+      if (!gone.deletedCount) throw httpError(404, "Not found.", "NOT_FOUND");
+      await audit({ req, action: "auth.sessions_ended", targetType: "user", targetId: req.user._id, meta: { others: false }, logger });
+      res.json({ ok: true });
+    }),
+  );
+  router.post(
+    "/api/auth/sessions/sign-out-others",
+    requireAuth(),
+    route(async (req, res) => {
+      const gone = await Session.deleteMany({ userId: req.user._id, _id: mongoose.trusted({ $ne: req.authSession._id }) });
+      await audit({ req, action: "auth.sessions_ended", targetType: "user", targetId: req.user._id, meta: { others: true, count: gone.deletedCount }, logger });
+      res.json({ ended: gone.deletedCount });
     }),
   );
 

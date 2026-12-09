@@ -163,7 +163,7 @@ export function Today({ me }: { me: Me }) {
                       <Icon name={alert.icon} size={17} />
                     </span>
                     <span>
-                      {alert.text} <a href={alert.href}>{alert.go}</a>
+                      {alert.text} <a className="link-more" href={alert.href}>{alert.go} <Icon name="arrow" size={14} /></a>
                     </span>
                   </li>
                 ))}

@@ -81,3 +81,31 @@ Restore one shop:
 
 - Monitoring and alerts.
 - Removing a shop.
+
+## Hardening (after setup; safe to run again)
+
+    bash /opt/hanger/app/deploy/vps/harden.sh
+
+Hides nginx's version, turns off TLS 1.0/1.1, adds per-address limits on sign-in (10 a minute) and the
+API, HSTS on the shop sites, fail2ban (SSH, and sign-in floods), and keeps only the newest 2 copies of
+each shop's settings file. Saves the nginx files first and prints how to undo. The API itself listens on
+127.0.0.1 only (HOST, default), so nothing outside reaches its port even if the firewall changes.
+
+## Encrypted backups
+
+Once, on the PC: `bash deploy/pc/backup-key.sh` makes `C:/Backups/hanger-key/backup-private.pem` (stays
+on the PC, plus a second copy somewhere safe: without it no backup can be opened) and
+`backup-public.pem`. Copy the public one to the server:
+
+    scp C:/Backups/hanger-key/backup-public.pem root@SERVER:/etc/hanger/backup-public.pem
+
+From the next night, backup.sh locks every archive with it. `bash deploy/pc/check-backup.sh` opens the
+newest copy on the PC and checks every part; `--extract DIR` leaves the files ready for a restore.
+
+## Restore test
+
+    bash /opt/hanger/app/deploy/vps/restore-test.sh thehanger
+
+Dumps the shop's database, restores it into a throwaway MongoDB on another port, compares every
+collection's count, and removes it all. The live database is only read. Run it after big changes and
+every month or so.

@@ -1,5 +1,5 @@
 import mongoose from "mongoose";
-import { Alert, Contact, Conversation, Creator, DailySummary, Markdown, Order, PurchaseOrder, getSettings } from "../models/index.js";
+import { Alert, Contact, Conversation, Creator, DailySummary, Markdown, Order, PurchaseOrder, Return, getSettings } from "../models/index.js";
 import { queueOutbound } from "../whatsapp/outbound.js";
 import { istDay, salesReport } from "./reports.js";
 import { buyingCalendar, markdownPlan, reorderPlan } from "./buying.js";
@@ -15,7 +15,7 @@ import { waIdFromPhone } from "./picks.js";
 const DAY = 86_400_000;
 const IST = 330 * 60_000;
 const trusted = (filter) => mongoose.trusted(filter);
-const rs = (paise) => `Rs ${Math.round((paise || 0) / 100).toLocaleString("en-IN")}`;
+const rs = (paise) => `₹${Math.round((paise || 0) / 100).toLocaleString("en-IN")}`;
 const plural = (count, word, many = `${word}s`) => `${count} ${count === 1 ? word : many}`;
 const CHANNEL = { whatsapp: "WhatsApp", website: "website", store: "counter" };
 export const BRIEF_WORD = /^\s*brief\s*[.!]?\s*$/i;
@@ -65,6 +65,12 @@ export async function buildBrief({ tenantId, now = new Date() }) {
     if (people) creatorsDue = { month: last, people, paise: due };
   }
   const alerts = await Alert.find({ tenantId, resolvedAt: null }, { title: 1, severity: 1 }).sort({ severity: 1, lastAt: -1 }).limit(5).lean();
+  // Money given back yesterday, by who recorded it: the owner sees every refund the next morning.
+  const refundRows = await Return.aggregate([
+    { $match: { tenantId, at: trusted({ $gte: ydayStart, $lt: new Date(ydayStart.getTime() + DAY) }), "refund.method": trusted({ $in: ["original", "cash", "upi", "card"] }), "refund.amountPaise": trusted({ $gt: 0 }) } },
+    { $group: { _id: "$by", paise: { $sum: "$refund.amountPaise" }, count: { $sum: 1 } } },
+    { $sort: { paise: -1 } },
+  ]);
 
   const net = sales.totals.netPaise;
   const prev = before.totals.netPaise;
@@ -88,6 +94,7 @@ export async function buildBrief({ tenantId, now = new Date() }) {
     customers: { birthdays: birthdays.map((row) => ({ name: row.name || row.profileName || "", offers: Boolean(row.consents?.offers?.given), tier: row.loyalty?.tier || "" })), newMembers },
     buying: { overduePos: overduePos.length, duePos, orderSoon: orderSoon.map((event) => ({ name: event.name, orderBy: event.orderBy, orderInDays: event.orderInDays })), endingMarkdowns },
     creatorsDue,
+    refunds: { paise: refundRows.reduce((sum, row) => sum + row.paise, 0), count: refundRows.reduce((sum, row) => sum + row.count, 0), byPerson: refundRows.map((row) => ({ name: row._id || "staff", paise: row.paise, count: row.count })) },
     alerts: alerts.map((row) => ({ title: row.title, severity: row.severity })),
   };
 }
@@ -110,6 +117,8 @@ export function briefText(brief, brandName = "your shop") {
   if (s.byChannel.length > 1) out.push(s.byChannel.map((row) => `${CHANNEL[row.channel] || row.channel} ${rs(row.netPaise)}`).join(" · "));
   if (s.bills) out.push(`Average bill ${rs(s.averageBillPaise)}${s.marginPaise ? `, margin ${rs(s.marginPaise)}` : ""}${s.returned ? `, ${plural(s.returned, "piece")} came back` : ""}.`);
   if (s.best.length) out.push(`Best: ${s.best.map((row) => `${row.name} (${row.pieces})`).join(", ")}.`);
+  const r = brief.refunds;
+  if (r?.count) out.push(`Refunds: ${rs(r.paise)} in ${plural(r.count, "return")} (${r.byPerson.map((row) => `${row.name} ${rs(row.paise)}`).join(", ")}).`);
 
   const w = brief.work;
   const work = [w.toConfirm && `${w.toConfirm} COD to confirm`, w.awaitingPayment && `${w.awaitingPayment} waiting for payment`, w.toPack && `${w.toPack} to pack`, w.toHandOver && `${w.toHandOver} to hand to the courier`, w.stateUnsure && `${w.stateUnsure} need the delivery state checked`].filter(Boolean);

@@ -172,6 +172,7 @@ export interface Settings {
   onlineLocationCode: string;
   defaultHsn: string;
   paymentHoldMinutes: number;
+  refunds?: { staffLimitPaise: number };
   cod: { enabled: boolean; maxOrderPaise: number; lowBelow: number; highFrom: number; confirmHours: number };
   templates: { orderUpdate: { name: string; language: string } };
   shipping: { pickupLocation: string; weightGrams: number; lengthCm: number; breadthCm: number; heightCm: number };

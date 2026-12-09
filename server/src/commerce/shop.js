@@ -12,6 +12,7 @@ import { findPincode, stateForAddress } from "./pincode.js";
 import { applyDiscount, quoteDiscount, redeemPoints, tierFor, yearSpend } from "./loyalty.js";
 import { memberPrices } from "./buying.js";
 import { readCookie } from "../auth/sessions.js";
+import { raiseAlert } from "../alerts/alerts.js";
 
 // The website storefront's side of the platform: the live collection with sizes in stock at the
 // online location, search, size charts, sign-in with a WhatsApp code, the bag's price with codes and
@@ -19,6 +20,7 @@ import { readCookie } from "../auth/sessions.js";
 
 const trusted = (filter) => mongoose.trusted(filter);
 const DAY_MS = 24 * 3600_000;
+const MAX_UNPAID_ORDERS = 2;
 const CODE_MS = 10 * 60_000;
 const SESSION_MS = 60 * DAY_MS;
 const TOUCH_MS = 10 * 60_000;
@@ -218,8 +220,8 @@ export async function shopInfo({ tenantId, razorpayReady, demo = false }) {
 // ---- Sign-in with a WhatsApp code ---------------------------------------------------------------
 
 async function contactAndChat({ tenantId, waId, session }) {
-  const contact = await Contact.findOneAndUpdate({ tenantId, waId }, { $setOnInsert: { firstSeenAt: new Date() } }, { upsert: true, new: true, session });
-  const conversation = await Conversation.findOneAndUpdate({ tenantId, contactId: contact._id }, { $setOnInsert: { status: "open" } }, { upsert: true, new: true, session });
+  const contact = await Contact.findOneAndUpdate({ tenantId, waId }, { $setOnInsert: { firstSeenAt: new Date(), codeOnly: true } }, { upsert: true, new: true, session });
+  const conversation = await Conversation.findOneAndUpdate({ tenantId, contactId: contact._id }, { $setOnInsert: { status: "open", codeOnly: contact.codeOnly } }, { upsert: true, new: true, session });
   return { contact, conversation };
 }
 
@@ -242,7 +244,7 @@ const BAD_PHONE = (country) => (String(country || "91") === "91" ? "Type your 10
  * hour per address. `standIn` (development only) sends nothing and returns the code. `review`
  * ({ waId, code }, from REVIEW_LOGIN_*): that one number's code is the fixed one and nothing is sent.
  */
-export async function sendLoginCode({ tenantId, phone, country = "91", ip = "", standIn = false, review = null, withTransaction, now = new Date() }) {
+export async function sendLoginCode({ tenantId, phone, country = "91", ip = "", standIn = false, review = null, withTransaction, codesPerDay = 300, now = new Date() }) {
   const waId = loginWaId(phone, country);
   if (!waId) throw httpError(400, BAD_PHONE(country), "BAD_PHONE");
   const hourAgo = new Date(now.getTime() - 3600_000);
@@ -250,6 +252,14 @@ export async function sendLoginCode({ tenantId, phone, country = "91", ip = "", 
   if (recent[0] && now - recent[0].createdAt < 60_000) throw httpError(429, "A code is on its way. Wait a minute before asking for another.", "WAIT");
   if (recent.length >= 5) throw httpError(429, "Too many codes for this number. Try again in an hour.", "TOO_MANY");
   if (ip && (await LoginCode.countDocuments({ tenantId, ip, createdAt: trusted({ $gte: hourAgo }) })) >= 20) throw httpError(429, "Too many sign-in codes from here. Try again later.", "TOO_MANY");
+  // A cap for the whole shop: each code is a paid WhatsApp message, so someone sending codes to many
+  // numbers from many addresses is stopped here and the owner is told.
+  const dayAgo = new Date(now.getTime() - DAY_MS);
+  const today = await LoginCode.countDocuments({ tenantId, createdAt: trusted({ $gte: dayAgo }) });
+  if (today >= codesPerDay) {
+    await raiseAlert({ tenantId, key: "security:login-codes-cap", kind: "security", severity: "high", title: "Website sign-in codes paused for today", detail: `${codesPerDay} WhatsApp sign-in codes were asked for in 24 hours, far more than usual. New codes wait until the count drops, so nobody can run up the WhatsApp bill. Customers already signed in are not affected. If this is real demand, raise SHOP_CODES_PER_DAY.`, now }).catch(() => undefined);
+    throw httpError(429, "Sign-in is busy right now. Please try again in a while, or message us on WhatsApp.", "BUSY");
+  }
 
   if (review?.waId && review.waId === waId) {
     await LoginCode.create({ tenantId, waId, codeHash: sha(`${waId}:${review.code}`), ip: String(ip).slice(0, 64), expiresAt: new Date(now.getTime() + CODE_MS) });
@@ -283,18 +293,20 @@ export async function verifyLoginCode({ tenantId, phone, country = "91", code, o
   if (!waId) throw httpError(400, BAD_PHONE(country), "BAD_PHONE");
   const row = await LoginCode.findOne({ tenantId, waId, usedAt: null, expiresAt: trusted({ $gt: now }) }).sort({ createdAt: -1 });
   if (!row) throw httpError(400, "That code has expired. Ask for a new one.", "EXPIRED");
-  if (row.tries >= 5) throw httpError(429, "Too many wrong tries. Ask for a new code.", "TOO_MANY");
+  // The try is counted in the database before the code is compared, in one step: guesses sent all at
+  // once each use up a try, so five is really five.
+  const counted = await LoginCode.findOneAndUpdate({ _id: row._id, usedAt: null, tries: trusted({ $lt: 5 }) }, { $inc: { tries: 1 } }, { new: true });
+  if (!counted) throw httpError(429, "Too many wrong tries. Ask for a new code.", "TOO_MANY");
   const given = Buffer.from(sha(`${waId}:${String(code || "").replace(/\D/g, "")}`));
   if (!timingSafeEqual(given, Buffer.from(row.codeHash))) {
-    row.tries += 1;
-    await row.save();
-    const left = 5 - row.tries;
+    const left = 5 - counted.tries;
     throw httpError(400, left > 0 ? `That code is not right. ${left} ${left === 1 ? "try" : "tries"} left.` : "Too many wrong tries. Ask for a new code.", "WRONG_CODE");
   }
   // One use only, even if two requests race.
   const used = await LoginCode.updateOne({ _id: row._id, usedAt: null }, { $set: { usedAt: now } });
   if (!used.modifiedCount) throw httpError(400, "That code was already used. Ask for a new one.", "EXPIRED");
-  const contact = await Contact.findOneAndUpdate({ tenantId, waId }, { $setOnInsert: { firstSeenAt: now } }, { upsert: true, new: true });
+  const contact = await Contact.findOneAndUpdate({ tenantId, waId }, { $setOnInsert: { firstSeenAt: now }, $set: { codeOnly: false } }, { upsert: true, new: true });
+  await Conversation.updateOne({ tenantId, contactId: contact._id, codeOnly: true }, { $set: { codeOnly: false } });
   if (offers && !contact.consents?.offers?.given) {
     contact.set("consents.offers", { given: true, at: now, source: "website:sign-in", askedAt: now });
     await contact.save();
@@ -382,6 +394,9 @@ export async function shopQuote({ tenantId, contact, items, code = "", redeem = 
  * the page, high needs online payment. Runs inside the caller's transaction.
  */
 export async function placeWebsiteOrder({ tenantId, contact, items, address, method, code = "", redeem = 0, attribution = null, razorpayReady, review = false, session, now = new Date() }) {
+  // Unpaid orders hold their pieces: two at a time per customer, so nobody can tie up the stock.
+  const unpaid = await Order.countDocuments({ tenantId, contactId: contact._id, status: trusted({ $in: ["awaiting_payment", "awaiting_confirmation"] }) }).session(session || null);
+  if (unpaid >= MAX_UNPAID_ORDERS) throw httpError(409, `You already have ${unpaid} orders waiting for payment or confirmation. Finish or cancel one in My orders, then order again.`, "TOO_MANY_UNPAID");
   const settings = await getSettings(tenantId, session);
   const location = await onlineLocation({ tenantId, settings, session });
   const lines = await priceLines({ tenantId, items, settings, session });

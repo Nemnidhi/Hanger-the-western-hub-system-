@@ -138,9 +138,9 @@ test("orders: a new one to pack reaches the packer too; COD to confirm only thos
   await queuePush("cod", cod._id);
   await queuePush("order", counter._id);
   await drain(handlers);
-  assert.deepEqual(to("packer").map((row) => row.title), ["New order HWH-21 · Rs 2,499"]);
+  assert.deepEqual(to("packer").map((row) => row.title), ["New order HWH-21 · ₹2,499"]);
   assert.match(to("packer")[0].body, /^Website · paid online · 2 pieces · Priya\. Ready to pack\.$/);
-  assert.deepEqual(to("staff").map((row) => row.title).sort(), ["COD to confirm: HWH-22 · Rs 2,499", "New order HWH-21 · Rs 2,499"]);
+  assert.deepEqual(to("staff").map((row) => row.title).sort(), ["COD to confirm: HWH-22 · ₹2,499", "New order HWH-21 · ₹2,499"]);
   assert.equal(sent.filter((row) => row.title.includes("HWH-23")).length, 0, "counter sales never buzz anyone");
 });
 

@@ -202,14 +202,16 @@ export function createCommerceRouter({ config, services }) {
     const body = parseBody(z.object({ ...partial, status: z.enum(["draft", "live", "archived"]).optional(), addSizes: z.array(sizeName).max(15).optional(), removeSizes: z.array(sizeName).max(15).optional() }), req);
     const { addSizes: newSizes, removeSizes: dropSizes, ...changes } = body;
     let sizes = { removed: [], kept: [] };
+    let before = {};
     const style = await withTransaction(async (session) => {
       const found = await Style.findOne({ _id: req.params.id, tenantId }).session(session);
       if (!found) throw httpError(404, "Style not found");
+      before = { pricePaise: found.pricePaise, status: found.status };
       if (newSizes?.length) await addSizes({ tenantId, style: found, sizes: newSizes, session });
       if (dropSizes?.length) sizes = await removeSizes({ tenantId, style: found, sizes: dropSizes, session });
       return updateStyle({ style: found, changes: toStyleData(changes), session });
     });
-    await audit({ req, action: "style.update", meta: { styleId: style._id, fields: Object.keys(body), ...(sizes.removed.length ? { removedSizes: sizes.removed } : {}) } });
+    await audit({ req, action: "style.update", targetType: "style", targetId: style._id, meta: { styleId: style._id, code: style.code, name: style.name, fields: Object.keys(body), ...(before.pricePaise !== style.pricePaise ? { priceFrom: before.pricePaise, priceTo: style.pricePaise } : {}), ...(before.status !== style.status ? { statusFrom: before.status, statusTo: style.status } : {}), ...(sizes.removed.length ? { removedSizes: sizes.removed } : {}) } });
     res.json({ style, removedSizes: sizes.removed, keptSizes: sizes.kept });
   }));
 
@@ -426,7 +428,11 @@ export function createCommerceRouter({ config, services }) {
     const order = await Order.findOne({ _id: req.params.id, tenantId }).lean();
     if (!order) throw httpError(404, "Order not found");
     const invoices = await Invoice.find({ orderId: order._id }).lean();
-    res.json({ order, invoices, courierReady: Boolean(courier) });
+    // The first photo of each piece, for the order screen (read only; the order keeps no photos itself).
+    const codes = [...new Set(order.lines.map((line) => line.styleCode).filter(Boolean))];
+    const styles = codes.length ? await Style.find({ tenantId, code: mongoose.trusted({ $in: codes }) }, { code: 1, images: mongoose.trusted({ $slice: 1 }) }).lean() : [];
+    const photos = Object.fromEntries(styles.filter((style) => style.images?.[0]).map((style) => [style.code, style.images[0]]));
+    res.json({ order, invoices, courierReady: Boolean(courier), photos });
   }));
 
   // A sale at the store counter (the POS screen calls this).
@@ -439,12 +445,12 @@ export function createCommerceRouter({ config, services }) {
       if (body.exchangeReturnId) {
         const ret = await Return.findOneAndUpdate({ _id: body.exchangeReturnId, tenantId, "refund.method": "exchange", exchangeOrderId: null }, { $set: { exchangeOrderId: sale._id } }, { new: true, session });
         if (!ret) throw httpError(409, "That exchange credit has already been used or is not an exchange.", "CREDIT_USED");
-        sale.history.push(orders.historyEntry(req.user, "exchange", `credit Rs ${(ret.refund.amountPaise / 100).toFixed(2)} from return ${ret.number} (order ${ret.orderNumber})`));
+        sale.history.push(orders.historyEntry(req.user, "exchange", `credit ₹${(ret.refund.amountPaise / 100).toFixed(2)} from return ${ret.number} (order ${ret.orderNumber})`));
         await sale.save({ session });
       }
       return sale;
     });
-    await audit({ req, action: "order.store_sale", meta: { orderId: order._id } });
+    await audit({ req, action: "order.store_sale", targetType: "order", targetId: order._id, meta: { orderId: order._id, number: order.number, totalPaise: order.totals?.totalPaise, method: body.method, ...(order.discount?.code ? { code: order.discount.code } : {}), ...(order.discount?.pointsUsed ? { pointsUsed: order.discount.pointsUsed } : {}) } });
     res.status(201).json({ order, invoice: await Invoice.findById(order.invoiceId).lean() });
   }));
 
@@ -477,7 +483,7 @@ export function createCommerceRouter({ config, services }) {
           if (!found) throw httpError(404, "Order not found");
           return action.run(found, body, req, session);
         });
-        await audit({ req, action: `order.${req.params.action}`, meta: { orderId: order._id } });
+        await audit({ req, action: `order.${req.params.action}`, targetType: "order", targetId: order._id, meta: { orderId: order._id, number: order.number } });
         res.json({ order });
       } catch (failure) {
         next(failure);
@@ -547,6 +553,7 @@ export function createCommerceRouter({ config, services }) {
         onlineLocationCode: z.string().max(6).optional(),
         defaultHsn: z.string().regex(/^\d{4,8}$/).optional(),
         paymentHoldMinutes: z.number().int().min(5).max(1440).optional(),
+        refunds: z.object({ staffLimitPaise: z.number().int().min(0).max(100_000_000).optional() }).optional(),
         cod: z.object({ enabled: z.boolean().optional(), maxOrderPaise: z.number().int().min(0).optional(), lowBelow: z.number().min(0).max(1).optional(), highFrom: z.number().min(0).max(1).optional(), confirmHours: z.number().int().min(1).max(72).optional() }).optional(),
         shipping: z.object({ pickupLocation: z.string().trim().max(60).optional(), weightGrams: z.number().int().min(50).max(30000).optional(), lengthCm: z.number().int().min(1).max(200).optional(), breadthCm: z.number().int().min(1).max(200).optional(), heightCm: z.number().int().min(1).max(200).optional() }).optional(),
         picks: z

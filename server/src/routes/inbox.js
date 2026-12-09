@@ -97,7 +97,8 @@ export function createInboxRouter({ config, logger, client, realtime }) {
           limit: z.coerce.number().int().min(1).max(100).optional().default(30),
         })
         .parse(req.query);
-      const filter = { tenantId: req.tenantId };
+      // A chat made only for a website sign-in code (never used, she never wrote) stays out of the list.
+      const filter = { tenantId: req.tenantId, codeOnly: mongoose.trusted({ $ne: true }) };
       if (query.status !== "all") filter.status = query.status;
       if (query.unread === "1") filter.unread = mongoose.trusted({ $gt: 0 });
       if (query.mine === "1") filter.assignedTo = String(req.user._id);

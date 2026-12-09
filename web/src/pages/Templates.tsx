@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, can, type Me, type Template } from "../api";
+import { label } from "../format";
+import { EmptyState, Explain } from "../ui";
 
 const STATUS_CLASS: Record<string, string> = { APPROVED: "accent", PENDING: "warn", IN_APPEAL: "warn", REJECTED: "danger", PAUSED: "danger", DISABLED: "danger" };
 
@@ -47,13 +49,12 @@ export function Templates({ me }: { me: Me }) {
           </button>
         )}
       </div>
-      <p className="muted" style={{ marginTop: 0 }}>
-        Approved templates are the only messages WhatsApp allows more than 24 hours after a customer's last message. They are created and approved in Meta's
-        WhatsApp Manager; Meta's decisions show here automatically.
-      </p>
+      <Explain short="The only messages WhatsApp allows more than 24 hours after a customer's last message.">
+        They are created and approved in Meta's WhatsApp Manager; Meta's decisions show here automatically.
+      </Explain>
       {notice && <div className={`notice ${notice.kind}`}>{notice.text}</div>}
       {templates.length === 0 ? (
-        <div className="empty" style={{ height: "auto" }}>No templates yet.</div>
+        <EmptyState icon="templates" title="No templates yet">Once Meta approves them in WhatsApp Manager, use Copy from Meta.</EmptyState>
       ) : (
         <table className="table">
           <thead>
@@ -72,7 +73,7 @@ export function Templates({ me }: { me: Me }) {
                   <div className="muted">{template.language}</div>
                 </td>
                 <td>
-                  <span className={`badge ${STATUS_CLASS[template.status] || ""}`}>{template.status.toLowerCase()}</span>
+                  <span className={`badge ${STATUS_CLASS[template.status] || ""}`}>{label(template.status.toLowerCase())}</span>
                   {template.rejectedReason && <div className="muted" style={{ fontSize: 12 }}>{template.rejectedReason}</div>}
                 </td>
                 <td>{template.category.toLowerCase()}</td>

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, can, type Me } from "../api";
 import { phone, rupees, when } from "../format";
 import { useLive } from "../live";
-import { Dialog, Notice, useLoad, useRun } from "../ui";
+import { Dialog, EmptyState, Notice, Photo, Skeleton, useLoad, useRun } from "../ui";
 import { ReturnDialog } from "./Returns";
 import { CHANNEL_LABEL, GST_STATES, PAYMENT_LABEL, STATUS_LABEL, STATUS_TONE, type CourierRate, type Invoice, type Order } from "../types";
 
@@ -50,7 +50,7 @@ export function Orders({ me }: { me: Me }) {
   if (filter !== "all") params.set("status", filter);
   if (search) params.set("q", search);
   const list = useLoad<{ prefix: string; orders: Order[] }>(`/api/orders?${params}`);
-  const detail = useLoad<{ order: Order; invoices: Invoice[]; courierReady: boolean }>(orderId ? `/api/orders/${orderId}` : null);
+  const detail = useLoad<{ order: Order; invoices: Invoice[]; courierReady: boolean; photos?: Record<string, string> }>(orderId ? `/api/orders/${orderId}` : null);
   useLive(
     ["order"],
     (_type, data) => {
@@ -96,13 +96,18 @@ export function Orders({ me }: { me: Me }) {
               </div>
             </a>
           ))}
-          {list.data && !list.data.orders.length && <div className="empty">No orders here.</div>}
+          {!list.data && !list.error && <div className="split-skeleton"><Skeleton kind="list" rows={6} /></div>}
+          {list.data && !list.data.orders.length && <EmptyState icon="orders" title="No orders here">New orders show up in this list by themselves.</EmptyState>}
         </div>
       </section>
       <section className="split-detail" aria-label="Order">
-        {!orderId && <div className="empty">Pick an order.</div>}
+        {!orderId && (
+          <EmptyState fill icon="orders" title="Pick an order">
+            Its pieces, the customer, the payment and the next step show here.
+          </EmptyState>
+        )}
         {orderId && detail.error && <Notice>{detail.error}</Notice>}
-        {orderId && detail.data && <OrderDetail me={me} prefix={prefix} order={detail.data.order} invoices={detail.data.invoices} courierReady={detail.data.courierReady} onChanged={() => (detail.reload(), list.reload())} />}
+        {orderId && detail.data && <OrderDetail me={me} prefix={prefix} order={detail.data.order} invoices={detail.data.invoices} courierReady={detail.data.courierReady} photos={detail.data.photos} onChanged={() => (detail.reload(), list.reload())} />}
       </section>
     </div>
   );
@@ -110,7 +115,7 @@ export function Orders({ me }: { me: Me }) {
 
 type Ask = null | "cancel" | "ship" | "rto" | "return" | "book" | "cancel-courier";
 
-function OrderDetail({ me, prefix, order, invoices, courierReady, onChanged }: { me: Me; prefix: string; order: Order; invoices: Invoice[]; courierReady: boolean; onChanged: () => void }) {
+function OrderDetail({ me, prefix, order, invoices, courierReady, photos, onChanged }: { me: Me; prefix: string; order: Order; invoices: Invoice[]; courierReady: boolean; photos?: Record<string, string>; onChanged: () => void }) {
   const { busy, error, run } = useRun();
   const [ask, setAsk] = useState<Ask>(null);
   const pieces = order.lines.reduce((total, line) => total + line.qty, 0);
@@ -159,9 +164,14 @@ function OrderDetail({ me, prefix, order, invoices, courierReady, onChanged }: {
               {order.lines.map((line) => (
                 <tr key={line.skuCode}>
                   <td>
-                    {line.name}
-                    <div className="muted small-text">
-                      {line.skuCode} · size {line.size} · GST {line.gstRate}%
+                    <div className="line-piece">
+                      <Photo src={photos?.[line.styleCode]} code={line.styleCode} className="line-thumb" />
+                      <div>
+                        {line.name}
+                        <div className="muted small-text">
+                          {line.skuCode} · size {line.size} · GST {line.gstRate}%
+                        </div>
+                      </div>
                     </div>
                   </td>
                   <td className="num">×{line.qty}</td>

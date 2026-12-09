@@ -4,7 +4,7 @@ export { Contact } from "./Contact.js";
 export { Conversation } from "./Conversation.js";
 export { Message, STATUS_RANK } from "./Message.js";
 export { User, publicUser } from "./User.js";
-export { Session } from "./Session.js";
+export { Session, Throttle } from "./Session.js";
 export { AuditLog } from "./AuditLog.js";
 export { Template } from "./Template.js";
 export { Settings, getSettings } from "./Settings.js";

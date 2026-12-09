@@ -22,3 +22,18 @@ sessionSchema.index({ tokenHash: 1 }, { unique: true });
 sessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 export const Session = mongoose.models.Session || mongoose.model("Session", sessionSchema);
+
+// Tries counted per device (address) and per device + email, for slowing down password guessing
+// without locking the real person out. Each row lives for its window and is then removed.
+const throttleSchema = new mongoose.Schema(
+  {
+    key: { type: String, required: true },
+    count: { type: Number, default: 0 },
+    expiresAt: { type: Date, required: true },
+  },
+  { timestamps: false },
+);
+throttleSchema.index({ key: 1 }, { unique: true });
+throttleSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
+export const Throttle = mongoose.models.Throttle || mongoose.model("Throttle", throttleSchema);

@@ -54,7 +54,14 @@ export function readCookie(req, name) {
   const header = req.get("cookie") || "";
   for (const part of header.split(";")) {
     const index = part.indexOf("=");
-    if (index > 0 && part.slice(0, index).trim() === name) return decodeURIComponent(part.slice(index + 1).trim());
+    if (index > 0 && part.slice(0, index).trim() === name) {
+      // A damaged cookie counts as no cookie (the sign-in page), not as a server error.
+      try {
+        return decodeURIComponent(part.slice(index + 1).trim());
+      } catch {
+        return "";
+      }
+    }
   }
   return "";
 }

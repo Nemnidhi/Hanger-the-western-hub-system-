@@ -8,7 +8,7 @@ const alertSchema = new mongoose.Schema(
   {
     ...tenantField,
     key: { type: String, required: true },
-    kind: { type: String, enum: ["template", "number", "account", "system"], required: true },
+    kind: { type: String, enum: ["template", "number", "account", "system", "security"], required: true },
     severity: { type: String, enum: ["high", "medium"], default: "medium" },
     title: { type: String, required: true },
     detail: { type: String, default: "" },

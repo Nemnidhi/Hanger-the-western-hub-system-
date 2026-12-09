@@ -1,0 +1,285 @@
+/* Staff app polish (Dec 2026): one look for empty screens, loading, dialogs, filters, tables and labels.
+   Loaded last, so these win over the older rules. */
+
+/* Loading: a thin bar under the top bar while the app waits for the server */
+.loading-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  z-index: 30;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  background-size: 40% 100%;
+  background-repeat: no-repeat;
+  opacity: 0;
+  transition: opacity 0.2s;
+  pointer-events: none;
+}
+.loading-bar.on {
+  opacity: 1;
+  animation: loading-slide 1.1s ease-in-out infinite;
+}
+@keyframes loading-slide {
+  from { background-position: -40% 0; }
+  to { background-position: 140% 0; }
+}
+
+/* Loading: stand-ins shaped like what is coming */
+.skeleton { display: grid; gap: 10px; }
+.skeleton-item {
+  display: block;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(90deg, var(--surface-2), color-mix(in srgb, var(--surface-2) 55%, var(--surface)), var(--surface-2));
+  background-size: 200% 100%;
+  animation: skeleton-shine 1.4s ease-in-out infinite;
+}
+.skeleton-list .skeleton-item { height: 58px; }
+.skeleton-table .skeleton-item { height: 44px; }
+.skeleton-table .skeleton-item:first-child { height: 36px; opacity: 0.7; }
+.skeleton-cards { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 14px; }
+.skeleton-cards .skeleton-item { aspect-ratio: 3 / 4; border-radius: var(--radius); }
+.skeleton-stats { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.skeleton-stats .skeleton-item { height: 104px; border-radius: var(--radius); }
+@keyframes skeleton-shine {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-item, .loading-bar.on { animation: none; }
+}
+
+/* Empty screens */
+.empty-state {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 6px;
+  padding: 40px 20px;
+  text-align: center;
+  color: var(--muted);
+}
+.empty-state.fill { height: 100%; min-height: 260px; }
+.empty-state strong { color: var(--text); font-size: 15px; font-weight: 600; }
+.empty-state p { margin: 0; max-width: 360px; font-size: 13px; line-height: 1.5; }
+.empty-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin-bottom: 6px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.empty-action { margin-top: 10px; }
+
+/* A photo whose file is missing */
+.photo-missing {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  min-height: 48px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+/* One short line under a title; the rest on "How it works" */
+.explain { margin: -8px 0 16px; max-width: 760px; }
+.explain p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.explain-toggle {
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.explain-toggle:hover { text-decoration: underline; }
+.explain-more {
+  margin-top: 8px;
+  padding: 10px 14px;
+  border-left: 2px solid var(--accent-soft);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.explain-more p { margin: 0 0 6px; }
+
+/* The app's own "are you sure" dialog */
+.confirm-text { margin: 0 0 18px; color: var(--muted); line-height: 1.5; max-width: 420px; }
+.confirm-actions { justify-content: flex-end; }
+.btn.danger-solid {
+  background: var(--danger);
+  border-color: transparent;
+  color: var(--surface);
+  font-weight: 600;
+}
+.btn.danger-solid:hover:not(:disabled) { background: var(--danger); filter: brightness(1.08); }
+
+/* Filters: one size and look everywhere (Orders, Chats, Instagram, Stock, Reports…) */
+.filters { gap: 6px; }
+.filters button {
+  min-height: 32px;
+  padding: 0 13px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text);
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.filters button:hover:not(.on) { border-color: var(--border-strong); background: var(--surface-2); }
+.filters button.on { color: var(--accent-ink); font-weight: 600; }
+.chip { min-height: 32px; display: inline-flex; align-items: center; }
+
+/* Labels start with a capital: categories, statuses, yes/no */
+.badge::first-letter,
+.chips .chip::first-letter { text-transform: uppercase; }
+.chips .chip { display: inline-block; line-height: 22px; }
+
+/* Small text links get a comfortable hit area */
+.link-more { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; font-weight: 600; }
+
+/* Phones and tablets: 44px to tap, the title once, tables as cards */
+@media (hover: none), (max-width: 760px) {
+  .btn, .btn.small { min-height: 44px; }
+  .btn.link { min-height: 32px; }
+  .filters button, .chip { min-height: 40px; }
+  .chips .chip { line-height: 28px; }
+  .icon-btn { min-width: 44px; min-height: 44px; }
+}
+@media (max-width: 760px) {
+  /* The page's own heading says where you are; the top bar keeps the title only on pages without one. */
+  .app:has(.main h1) .topbar .crumbs { visibility: hidden; }
+
+  .table:not(.plain), .table:not(.plain) tbody, .table:not(.plain) tr, .table:not(.plain) td { display: block; width: 100%; }
+  .table:not(.plain) { border: 0; background: none; box-shadow: none; overflow: visible; }
+  .table:not(.plain) thead { display: none; }
+  .table:not(.plain) tbody { display: grid; gap: 10px; }
+  .table:not(.plain) tbody tr {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 6px 14px;
+    box-shadow: var(--shadow-sm);
+  }
+  .table:not(.plain) tbody tr:hover { background: var(--surface); }
+  .table:not(.plain) td {
+    display: grid;
+    grid-template-columns: minmax(92px, 38%) 1fr;
+    gap: 10px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .table:not(.plain) td:last-child { border-bottom: 0; }
+  .table:not(.plain) td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    padding-top: 1px;
+  }
+  /* The first cell (the name) reads as the card's title, full width. */
+  .table:not(.plain) td:first-child { grid-template-columns: 1fr; font-size: 15px; }
+  .table:not(.plain) td:first-child::before { display: none; }
+  .table:not(.plain) td[data-label=""], .table:not(.plain) td:not([data-label]) { grid-template-columns: 1fr; }
+  .table:not(.plain) td[data-label=""]::before, .table:not(.plain) td:not([data-label])::before { display: none; }
+  .table:not(.plain) td:empty { display: none; }
+  .table:not(.plain) td.num { text-align: left; }
+  .table:not(.plain) td > .badge, .table:not(.plain) td > .btn, .table:not(.plain) td > select { justify-self: start; }
+  .table:not(.plain) td > .row-actions { justify-content: flex-start; }
+}
+.split-skeleton { padding: 12px; }
+
+/* Reports: sales a day */
+.day-chart { margin: 6px 0 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px 10px; }
+.day-chart-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-height: 22px; margin-bottom: 10px; font-size: 13px; }
+.day-chart-head strong { font-size: 14px; }
+.day-chart-head span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.day-chart-bars { display: flex; align-items: stretch; height: 150px; gap: 0; border-bottom: 1px solid var(--border); overflow: hidden; }
+.day-col { position: relative; flex: 1 1 0; min-width: 0; display: flex; align-items: flex-end; justify-content: center; gap: 1px; padding: 0 clamp(1px, 0.4vw, 4px); cursor: pointer; border-radius: 4px 4px 0 0; }
+.day-col:hover, .day-col.on { background: color-mix(in srgb, var(--surface-2) 70%, transparent); }
+.day-col i { display: block; border-radius: 3px 3px 0 0; }
+.day-col .bar-sales { flex: 1 1 auto; max-width: 28px; background: var(--accent); opacity: 0.85; }
+.day-col.best .bar-sales, .day-col.on .bar-sales { opacity: 1; }
+.day-col .bar-returns { flex: 0 0 30%; max-width: 10px; background: var(--warn); }
+.day-chart-axis { position: relative; height: 22px; font-size: 11.5px; color: var(--muted); }
+.day-chart-axis span { position: absolute; top: 6px; transform: translateX(-50%); white-space: nowrap; }
+.day-chart-axis span.first { transform: none; left: 0 !important; }
+.day-chart-axis span.last { transform: none; left: auto !important; right: 0; }
+
+/* Summary boxes two to a row on phones */
+@media (max-width: 760px) {
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .stats .stat { padding: 12px; }
+  .stats .stat-value { font-size: 18px; overflow-wrap: anywhere; }
+}
+
+/* Counter: smaller tiles, more to a row; the search hint fits */
+.piece-grid { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 10px; }
+.piece-main .piece-img, .piece-main .photo-missing { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; background: var(--surface-2); }
+.piece-name { padding: 6px 10px 0; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.piece-meta { padding: 0 10px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.scan .input.big { text-overflow: ellipsis; }
+
+/* Catalogue: denser photos, a list view, a readable colours link */
+.style-grid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+.style-photo .photo-missing { aspect-ratio: 3 / 4; height: auto; font-size: 13px; }
+.design-link { display: inline-flex; align-items: center; min-height: 30px; font-size: 13px; font-weight: 600; margin-left: 0; }
+.style-table td .design-link { margin-left: 8px; min-height: 0; }
+.view-switch { margin-left: auto; }
+.style-row-name { display: flex; align-items: center; gap: 10px; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.style-row-name:disabled { cursor: default; }
+.style-row-name .style-thumb, .style-row-name .photo-missing { width: 40px; height: 50px; min-height: 0; flex: none; border-radius: 6px; object-fit: cover; font-size: 9px; }
+.style-table td { vertical-align: middle; }
+.table .num, .table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Order details: a small photo of each piece */
+.line-piece { display: flex; gap: 10px; align-items: center; }
+.line-piece .line-thumb, .line-piece .photo-missing { width: 40px; height: 50px; min-height: 0; flex: none; border-radius: 6px; object-fit: cover; font-size: 9px; }
+
+/* Today: links big enough to tap */
+.panel-link { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; padding: 0 12px; border-radius: 999px; font-size: 13.5px; font-weight: 600; }
+.panel-link:hover { background: var(--accent-soft); }
+.alerts .link-more { min-height: 28px; white-space: nowrap; }
+.style-row-name span { min-width: 150px; }
+.table td.nowrap { white-space: nowrap; }
+
+/* Touch screens: segment switches and setting tabs tall enough to tap; "How it works" gets room */
+@media (hover: none), (max-width: 760px) {
+  .seg button { min-height: 40px; }
+  .set-tabs button { min-height: 40px; }
+  .explain-toggle { padding: 8px 2px; margin: -8px 0 -8px 4px; }
+}
+
+/* Start-up: the shop mark, gently breathing, instead of a bare "Loading…" */
+.app-splash { display: grid; place-items: center; height: 100%; min-height: 100vh; }
+.app-splash .mark { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 16px; background: var(--accent-grad, var(--accent)); color: var(--accent-ink); animation: splash-breathe 1.6s ease-in-out infinite; }
+@keyframes splash-breathe { 50% { transform: scale(0.94); opacity: 0.8; } }
+@media (prefers-reduced-motion: reduce) { .app-splash .mark { animation: none; } }
+
+/* Activity: one heading per day, one line per thing someone did. */
+.activity-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin: 12px 0 4px; }
+.activity-day h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 20px 0 6px; }
+.activity-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow: hidden; }
+.activity-row { display: grid; grid-template-columns: 72px 1fr auto; gap: 10px; align-items: baseline; padding: 10px 14px; border-top: 1px solid var(--border); }
+.activity-row:first-child { border-top: 0; }
+.activity-time { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 13px; }
+.activity-text { min-width: 0; overflow-wrap: anywhere; }
+.activity-row.g-money .badge { background: var(--warn-bg, #fdf3e1); }
+@media (max-width: 640px) {
+  .activity-row { grid-template-columns: 1fr auto; }
+  .activity-time { grid-column: 1 / -1; }
+}
+
+/* Signed-in devices on My account. */
+.device-row { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 0; border-top: 1px solid var(--border); }
+.device-row:first-of-type { border-top: 0; }
+.device-text { display: grid; gap: 2px; min-width: 0; }
+.device-text strong { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.devices-card > .btn { margin-top: 8px; }

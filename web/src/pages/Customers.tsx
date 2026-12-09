@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, can, type Me } from "../api";
 import { dateOnly, phone, rupees, when } from "../format";
-import { Dialog, Notice, toPaise, useLoad, useRun } from "../ui";
+import { Dialog, EmptyState, Explain, Notice, Skeleton, toPaise, useLoad, useRun } from "../ui";
 import type { Settings } from "../types";
 
 // Customers: one record per person across WhatsApp, the website and the counter (matched by phone),
@@ -94,9 +94,9 @@ function Members({ me }: { me: Me }) {
         )}
       </div>
       {list.data?.tiers?.length ? (
-        <p className="muted small-text">
-          Tiers by spend kept over 12 months: {list.data.tiers.map((tier) => `${tier.name} from ${rupees(tier.minSpendPaise)} (${tier.multiplier}x)`).join(" · ")}
-        </p>
+        <Explain short="Members earn points and move up a tier by what they spend over 12 months.">
+          {list.data.tiers.map((tier) => `${tier.name} from ${rupees(tier.minSpendPaise)} (${tier.multiplier}x points)`).join(" · ")}
+        </Explain>
       ) : null}
       <Notice>{list.error}</Notice>
       {rows.length ? (
@@ -119,10 +119,10 @@ function Members({ me }: { me: Me }) {
                     <strong>{row.name || "No name yet"}</strong>
                     <div className="muted small-text">{phone(row.waId)}</div>
                   </td>
-                  <td>{row.usualSize || "–"}</td>
-                  <td>{row.tier ? <span className="badge accent">{row.tier}</span> : <span className="muted">not yet</span>}</td>
-                  <td className="num">{row.points || ""}</td>
-                  <td>{row.offers ? <span className="badge">yes</span> : <span className="muted">no</span>}</td>
+                  <td>{row.usualSize || <span className="muted">—</span>}</td>
+                  <td>{row.tier ? <span className="badge accent">{row.tier}</span> : <span className="badge">No tier yet</span>}</td>
+                  <td className="num">{(row.points || 0).toLocaleString("en-IN")}</td>
+                  <td>{row.offers ? <span className="badge accent">Yes</span> : <span className="badge">No</span>}</td>
                   <td>{when(row.lastInboundAt || row.updatedAt)}</td>
                 </tr>
               ))}
@@ -130,7 +130,11 @@ function Members({ me }: { me: Me }) {
           </table>
         </div>
       ) : (
-        list.data && <p className="muted">{query ? "Nobody matches." : "No customers yet."}</p>
+        list.data ? (
+          query ? <EmptyState icon="search" title={`Nobody matches "${query}"`}>Try a name, a mobile number or a referral code.</EmptyState> : <EmptyState icon="customers" title="No customers yet">Customers appear here after their first bill, order or chat.</EmptyState>
+        ) : (
+          !list.error && <Skeleton kind="table" rows={7} />
+        )
       )}
       {open && <CustomerView id={open} me={me} onClose={() => setOpen(null)} onChanged={list.reload} />}
       {adding && (
@@ -523,7 +527,7 @@ function Creators({ me }: { me: Me }) {
           </table>
         </div>
       ) : (
-        list.data && <p className="muted">No creators yet.</p>
+        list.data ? <EmptyState icon="customers" title="No creators yet">Give a creator a code; her followers' orders show here.</EmptyState> : !list.error && <Skeleton kind="table" />
       )}
       {editing && (
         <CreatorForm
@@ -763,8 +767,8 @@ export function LoyaltyForm({ settings, canWrite, onSaved }: { settings: Setting
           <input type="checkbox" checked={form.enabled} onChange={(event) => setForm({ ...form, enabled: event.target.checked })} /> Points are on
         </label>
         <div className="form-grid">
-          {field("rupeesPerPoint", "1 point for every Rs")}
-          {field("pointValue", "A point is worth Rs")}
+          {field("rupeesPerPoint", "1 point for every ₹")}
+          {field("pointValue", "A point is worth ₹")}
           {field("maxRedeemPct", "Points pay at most (% of a bill)")}
           {field("minRedeemPoints", "Points used from")}
           {field("referrerPoints", "Points to a friend who refers")}
@@ -776,7 +780,7 @@ export function LoyaltyForm({ settings, canWrite, onSaved }: { settings: Setting
             <thead>
               <tr>
                 <th>Name</th>
-                <th>From (Rs a year)</th>
+                <th>From (₹ a year)</th>
                 <th>Points x</th>
                 <th>What she gets</th>
                 <th />

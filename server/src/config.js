@@ -9,6 +9,8 @@ const optional = (schema) => z.preprocess((value) => (value === "" ? undefined :
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().positive().default(4200),
+  // Only nginx and the shop site on this machine talk to the API; nothing outside reaches the port.
+  HOST: z.string().min(1).default("127.0.0.1"),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
   MONGODB_URI: z.string().min(1, "MONGODB_URI is required"),
   TENANT_ID: z.string().regex(/^[a-z0-9-]{2,40}$/, "TENANT_ID: lowercase letters, digits and dashes"),
@@ -28,6 +30,8 @@ const schema = z.object({
   // 32 random bytes as 64 hex characters: encrypts staff two-step login secrets.
   DATA_ENCRYPTION_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/, "DATA_ENCRYPTION_KEY must be 64 hex characters (32 bytes)"),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(4),
+  // Website sign-in codes for the whole shop in 24 hours (each is a paid WhatsApp message).
+  SHOP_CODES_PER_DAY: z.coerce.number().int().min(10).max(100000).default(300),
   // Folder with the built staff app. When set, the API process serves it too.
   WEB_DIST_DIR: optional(z.string()),
   // The brand's website, used for product links in the Meta catalogue (e.g. https://thehanger.in).

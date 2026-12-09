@@ -10,7 +10,8 @@ const contentSecurityPolicy = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isProduction ? "" : " 'unsafe-eval'"}`,
   "style-src 'self' 'unsafe-inline'",
-  `img-src 'self' data: blob: https: ${API}`,
+  // Photos come through this site's /media; the API's own address is listed only when it is public https.
+  `img-src 'self' data: blob: https:${API.startsWith("https://") ? ` ${API}` : ""}`,
   "font-src 'self' data:",
   "connect-src 'self'",
   "object-src 'none'",

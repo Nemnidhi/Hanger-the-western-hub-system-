@@ -125,6 +125,17 @@ test("the collection shows live styles with sizes in stock online, sold-out last
   assert.equal((await api("/api/shop/styles/TOP-002")).status, 404);
 });
 
+test("a burst of code guesses sent at once still gets only five tries", async () => {
+  await seed();
+  const api = shopApi();
+  const asked = await api("/api/shop/login/code", { method: "POST", body: { phone: PHONE } });
+  const wrongCode = asked.data.devCode === "000000" ? "111111" : "000000";
+  const answers = await Promise.all(Array.from({ length: 30 }, () => api("/api/shop/login/verify", { method: "POST", body: { phone: PHONE, code: wrongCode } })));
+  assert.equal(answers.filter((answer) => answer.status === 400).length, 5, "exactly five guesses are checked");
+  const late = await api("/api/shop/login/verify", { method: "POST", body: { phone: PHONE, code: asked.data.devCode } });
+  assert.equal(late.status, 429, "even the right code is refused after five tries");
+});
+
 test("sign-in with a WhatsApp code: one a minute, five tries, a 60-day session, the template when set", async () => {
   await seed();
   const api = shopApi();
@@ -221,6 +232,22 @@ test("a website order: COD at low risk is confirmed with its invoice; a creator 
   // Someone else's order is not hers.
   const stranger = shopApi();
   assert.equal((await stranger(`/api/shop/orders/${prepaid.data.order._id}`)).status, 401);
+});
+
+test("two unpaid orders at a time: a third is refused until one is paid or cancelled", async () => {
+  await seed();
+  await Settings.updateOne({}, { $set: { "cod.lowBelow": 0, "cod.highFrom": 0.95 } });
+  const api = shopApi();
+  await signIn(api);
+  const order = (sku) => api("/api/shop/orders", { method: "POST", body: { items: [{ skuCode: sku, qty: 1 }], address: { name: "Asha Jain", address: "Flat 12, Shanti Apartment, Vijay Nagar, Indore", pincode: "452010" }, method: "cod" } });
+  const first = await order("DRS-001-M");
+  assert.equal(first.data.order.status, "awaiting_confirmation");
+  assert.equal((await order("DRS-001-S")).status, 201);
+  const third = await order("DRS-001-M");
+  assert.equal(third.status, 409);
+  assert.equal(third.data.error, "TOO_MANY_UNPAID");
+  await api(`/api/shop/orders/${first.data.order._id}/cancel`, { method: "POST", body: {} });
+  assert.equal((await order("DRS-001-M")).status, 201, "after cancelling one she can order again");
 });
 
 test("medium-risk COD waits for her to confirm on the page; a bag she left queues the picks, which an order since cancels", async () => {

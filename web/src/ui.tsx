@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api } from "./api";
+import { Icon } from "./icons";
 
 /** Runs an action with a busy flag and a readable error. */
 /** A page with unsaved changes can stop the app from switching page: it returns false (after putting the
@@ -77,4 +78,122 @@ export function Dialog({ title, onClose, children, wide = false }: { title: stri
 export function toPaise(text: string): number {
   const value = Number(String(text).replace(/[, ]/g, ""));
   return Number.isFinite(value) ? Math.round(value * 100) : NaN;
+}
+
+/** One look for every empty screen: an icon, one line, and the next thing to do. */
+export function EmptyState({ icon = "more", title, children, action, fill = false }: { icon?: string; title: string; children?: ReactNode; action?: ReactNode; fill?: boolean }) {
+  return (
+    <div className={`empty-state${fill ? " fill" : ""}`}>
+      <span className="empty-icon">
+        <Icon name={icon} size={22} />
+      </span>
+      <strong>{title}</strong>
+      {children && <p>{children}</p>}
+      {action && <div className="empty-action">{action}</div>}
+    </div>
+  );
+}
+
+/** A calm stand-in while a page's data loads, shaped like what is coming. */
+export function Skeleton({ kind = "list", rows = 5 }: { kind?: "list" | "table" | "cards" | "stats"; rows?: number }) {
+  return (
+    <div className={`skeleton skeleton-${kind}`} aria-busy="true" aria-label="Loading">
+      {Array.from({ length: rows }, (_, index) => (
+        <span key={index} className="skeleton-item" style={{ animationDelay: `${index * 80}ms` }} />
+      ))}
+    </div>
+  );
+}
+
+/** A piece's photo; when the file is missing, a neat tile with the code instead of a broken image. */
+export function Photo({ src, alt = "", code = "", className = "", loading = "lazy" }: { src?: string; alt?: string; code?: string; className?: string; loading?: "lazy" | "eager" }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [src]);
+  if (!src || failed) {
+    return (
+      <span className={`photo-missing ${className}`} role="img" aria-label={alt || code || "No photo"}>
+        {code || <Icon name="hanger" size={20} />}
+      </span>
+    );
+  }
+  return <img src={src} alt={alt} className={className} loading={loading} onError={() => setFailed(true)} />;
+}
+
+/** One short line under a title; the longer explanation opens on "How it works". */
+export function Explain({ short, children }: { short: ReactNode; children?: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="explain">
+      <p>
+        {short}
+        {children && (
+          <button type="button" className="explain-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {open ? "Hide" : "How it works"}
+          </button>
+        )}
+      </p>
+      {open && children && <div className="explain-more">{children}</div>}
+    </div>
+  );
+}
+
+type ConfirmAsk = { message: string; title: string; confirm: string; danger: boolean; resolve: (ok: boolean) => void };
+let showConfirm: ((ask: ConfirmAsk) => void) | null = null;
+
+/** The app's own "are you sure" dialog in place of the browser's: `if (await askConfirm("…")) …`. */
+export function askConfirm(message: string, options: { title?: string; confirm?: string; danger?: boolean } = {}): Promise<boolean> {
+  return new Promise((resolve) => {
+    const ask = { message, title: options.title || "Are you sure?", confirm: options.confirm || "Yes", danger: options.danger ?? false, resolve };
+    if (showConfirm) showConfirm(ask);
+    else resolve(window.confirm(message));
+  });
+}
+
+/** Mounted once by the app; shows the questions askConfirm puts. */
+export function ConfirmHost() {
+  const [ask, setAsk] = useState<ConfirmAsk | null>(null);
+  useEffect(() => {
+    showConfirm = setAsk;
+    return () => {
+      showConfirm = null;
+    };
+  }, []);
+  if (!ask) return null;
+  const answer = (ok: boolean) => {
+    ask.resolve(ok);
+    setAsk(null);
+  };
+  return (
+    <Dialog title={ask.title} onClose={() => answer(false)}>
+      <p className="confirm-text">{ask.message}</p>
+      <div className="row-actions confirm-actions">
+        <button type="button" className="btn" onClick={() => answer(false)}>
+          Cancel
+        </button>
+        <button type="button" className={`btn ${ask.danger ? "danger-solid" : "primary"}`} autoFocus onClick={() => answer(true)}>
+          {ask.confirm}
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+/** A thin bar at the top while the app is waiting for the server (after a short pause, so quick calls show nothing). */
+export function LoadingBar() {
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let timer = 0;
+    const onChange = (event: Event) => {
+      const waiting = (event as CustomEvent<number>).detail > 0;
+      window.clearTimeout(timer);
+      if (waiting) timer = window.setTimeout(() => setBusy(true), 250);
+      else setBusy(false);
+    };
+    window.addEventListener("api-busy", onChange);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("api-busy", onChange);
+    };
+  }, []);
+  return <div className={`loading-bar${busy ? " on" : ""}`} aria-hidden="true" />;
 }

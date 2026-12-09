@@ -134,8 +134,8 @@ export function statusPayload({ phoneNumberId = "1234567890", id, status, errors
 export function apiClient(baseUrl) {
   let cookie = "";
   let shopCookie = "";
-  async function api(path, { method = "GET", body, appHeader = true } = {}) {
-    const headers = {};
+  async function api(path, { method = "GET", body, appHeader = true, headers: extra = {} } = {}) {
+    const headers = { ...extra };
     if (body !== undefined) headers["content-type"] = "application/json";
     if (appHeader) headers["x-hanger-app"] = "1";
     const jar = [cookie, shopCookie].filter(Boolean).join("; ");

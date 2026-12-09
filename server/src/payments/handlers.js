@@ -6,6 +6,7 @@ import { historyEntry, paymentReceived, tellCustomer } from "../commerce/orders.
 import * as say from "../commerce/messages.js";
 import { maybeAskOffers } from "../commerce/consent.js";
 import { isValidRazorpaySignature } from "./razorpay.js";
+import { raiseAlert } from "../alerts/alerts.js";
 
 /** The job that creates a payment link for a prepaid order and sends it to the customer. */
 export function createPaymentHandlers({ config, razorpay, now = () => new Date() }) {
@@ -71,6 +72,15 @@ export function createRazorpayWebhookRouter({ config, logger, now = () => new Da
         if (body?.event !== "payment_link.paid" || !linkId) return;
         const order = await Order.findOne({ tenantId: config.TENANT_ID, "payment.linkId": linkId }).session(session);
         if (!order) return;
+        // The link's amount is set by us, but the money that arrived is checked against the order too.
+        const link = body.payload.payment_link.entity;
+        const paidPaise = Number(link.amount_paid ?? body?.payload?.payment?.entity?.amount ?? NaN);
+        if (Number.isFinite(paidPaise) && paidPaise < order.totals.totalPaise) {
+          order.history.push(historyEntry("system", "payment_short", `Razorpay reported ₹${(paidPaise / 100).toFixed(2)} paid of ₹${(order.totals.totalPaise / 100).toFixed(2)}; not marked paid`, now()));
+          await order.save({ session });
+          await raiseAlert({ tenantId: config.TENANT_ID, key: `payment-short:${order._id}`, kind: "security", severity: "high", title: `Payment for order ${order.number} is short`, detail: `Razorpay reported ₹${(paidPaise / 100).toFixed(2)} paid against ₹${(order.totals.totalPaise / 100).toFixed(2)}. The order was not marked paid. Check the payment in Razorpay before packing.`, now: now() });
+          return;
+        }
         await paymentReceived({ tenantId: config.TENANT_ID, order, session, now: now() });
         // Paid: the moment to ask, once, about offers (only while her chat window is open).
         if (order.contactId) {

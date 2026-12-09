@@ -6,6 +6,7 @@ import { useLive } from "./live";
 import { Palette } from "./Palette";
 import { canPromptInstall, chime, isInstalled, onInstallChange, promptInstall, resyncDevice, showCount } from "./notify";
 import type { Summary } from "./types";
+import { ConfirmHost, LoadingBar } from "./ui";
 
 // The frame every staff screen sits in: the side bar (grouped, with counts of what is waiting), a
 // slim top bar with search, and on phones a tab bar along the bottom with everything else under
@@ -186,6 +187,33 @@ export function Shell({ me, shopName, links, current, fullHeight, onSignOut, chi
 
   // Leaving a page closes the phone's "More" sheet.
   useEffect(() => setMore(false), [current]);
+  useEffect(() => {
+    const main = document.querySelector("main");
+    if (!main) return;
+    let frame = 0;
+    const label = () => {
+      frame = 0;
+      for (const table of main.querySelectorAll<HTMLTableElement>("table.table")) {
+        const heads = [...table.querySelectorAll("thead th")].map((th) => th.textContent?.trim() || "");
+        if (!heads.length) continue;
+        for (const row of table.querySelectorAll("tbody tr")) {
+          [...row.children].forEach((cell, index) => {
+            const name = heads[index] || "";
+            if (cell.getAttribute("data-label") !== name) cell.setAttribute("data-label", name);
+          });
+        }
+      }
+    };
+    const observer = new MutationObserver(() => {
+      if (!frame) frame = requestAnimationFrame(label);
+    });
+    observer.observe(main, { childList: true, subtree: true });
+    label();
+    return () => {
+      observer.disconnect();
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, []);
 
   const tabIds = [...TAB_ORDER.filter((id) => links.some((link) => link.id === id)), ...links.map((link) => link.id)].filter((id, index, all) => all.indexOf(id) === index && id !== "account").slice(0, 4);
   const tabs = tabIds.map((id) => links.find((link) => link.id === id)!);
@@ -278,6 +306,7 @@ export function Shell({ me, shopName, links, current, fullHeight, onSignOut, chi
           <a className="top-avatar avatar" href="#account" aria-label="My account">
             {initials(me.user.name)}
           </a>
+          <LoadingBar />
         </header>
         <main className={`main${fullHeight ? " full" : ""}`}>
           <div className={`route${fullHeight ? " full" : ""}`} key={current}>
@@ -368,6 +397,7 @@ export function Shell({ me, shopName, links, current, fullHeight, onSignOut, chi
       )}
 
       {search && <Palette me={me} links={links} onClose={() => setSearch(false)} onTheme={cycle} onSignOut={onSignOut} />}
+      <ConfirmHost />
     </div>
   );
 }

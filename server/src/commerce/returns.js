@@ -10,6 +10,8 @@ import { pointsForReturn } from "./loyalty.js";
 // ones stay out of stock. Each return gets a GST credit note for exactly its pieces, and the refund
 // (or exchange) is recorded. The reasons feed the reports and the buying desk.
 
+// Refund methods that send money out of the shop (exchange and store credit keep it in).
+const MONEY_BACK = ["original", "cash", "upi", "card"];
 const who = (by) => (typeof by === "string" ? by : by?.name || by?.email || "staff");
 
 export const REASON_LABELS = {
@@ -61,6 +63,15 @@ export async function returnPieces({ tenantId, order, items, note = "", refund =
   if (!location) throw httpError(404, "Location not found", "NO_LOCATION");
   const amountPaise = lines.reduce((sum, line) => sum + line.unitPaise * line.qty, 0);
   const method = refund.method || (order.channel === "store" ? "cash" : "original");
+  // Money going back out: a store-staff login can give up to the owner's limit; above it, a manager or
+  // the owner records it. Exchanges and store credit keep the money in the shop, so they are not limited.
+  if (MONEY_BACK.includes(method) && typeof by === "object" && by?.role === "staff") {
+    const limit = settings.refunds?.staffLimitPaise ?? 200000;
+    if (amountPaise > limit) {
+      const rupees = (paise) => `₹${(paise / 100).toLocaleString("en-IN")}`;
+      throw httpError(403, limit ? `A refund of ${rupees(amountPaise)} is above the ${rupees(limit)} a store login can give. Ask a manager or the owner to record it, or offer an exchange or store credit.` : "Money refunds are recorded by a manager or the owner. You can offer an exchange or store credit.", "REFUND_NEEDS_MANAGER");
+    }
+  }
 
   const [ret] = await Return.create(
     [

@@ -9,6 +9,8 @@ const conversationSchema = new mongoose.Schema(
     status: { type: String, enum: ["open", "waiting", "closed"], default: "open" },
     assignedTo: { type: String, default: "" },
     lastInboundAt: { type: Date, default: null },
+    // See Contact.codeOnly.
+    codeOnly: { type: Boolean, default: false },
     lastOutboundAt: { type: Date, default: null },
     lastMessageAt: { type: Date, default: null },
     unread: { type: Number, default: 0 },

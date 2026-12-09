@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api } from "../api";
-import { rupees, when } from "../format";
+import { phone, rupees, when } from "../format";
 import { Dialog, Notice, useLoad, useRun } from "../ui";
 
 // Returns and exchanges, shared by the Orders page and the Counter: choose the pieces that came back,
@@ -146,7 +146,7 @@ export function FindBillDialog({ location, onClose, onDone }: { location: string
             </strong>
             <span className="muted small-text">
               {order.channel === "store" ? "Store bill" : "Online order"} · {when(order.createdAt)} · {order.customer.name || order.shipToName || "Walk-in"}
-              {order.customer.phone ? ` · ${order.customer.phone}` : ""}
+              {order.customer.phone ? ` · ${phone(order.customer.phone)}` : ""}
             </span>
             <span className="small-text">{order.lines.map((line) => `${line.qty} x ${line.skuCode}${line.returnedQty ? ` (${line.returnedQty} back)` : ""}`).join(", ")}</span>
           </button>

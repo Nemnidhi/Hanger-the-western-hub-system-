@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "re
 import { createPortal } from "react-dom";
 import { api, ApiError, can, type Me } from "../api";
 import { clockTime, phone, rupees, shortTime, timeLeft, when } from "../format";
-import { Dialog, Notice, useLoad, useRun } from "../ui";
+import { Dialog, EmptyState, Notice, Skeleton, useLoad, useRun } from "../ui";
 
 // Instagram direct messages and comments. Instagram allows replies within 24 hours of her last
 // message; after that, reply from the Instagram app. A thread can be linked to a customer by her
@@ -60,6 +60,7 @@ export function Instagram({ me }: { me: Me }) {
   const [connected, setConnected] = useState(true);
   const [demo, setDemo] = useState(false);
   const [error, setError] = useState("");
+  const [listLoaded, setListLoaded] = useState(false);
   const [selectedId, setSelectedId] = useState(selectedFromHash());
 
   const load = useCallback(async () => {
@@ -72,6 +73,8 @@ export function Instagram({ me }: { me: Me }) {
       setError("");
     } catch (caught) {
       setError(caught instanceof ApiError ? caught.message : "Could not load Instagram messages.");
+    } finally {
+      setListLoaded(true);
     }
   }, [tab]);
 
@@ -104,7 +107,8 @@ export function Instagram({ me }: { me: Me }) {
         {tab !== "comments" && tab !== "posts" && (
           <div className="chat-items">
             {error && <div className="notice error" style={{ margin: 12 }}>{error}</div>}
-            {!error && threads.length === 0 && <div className="empty">No Instagram messages here yet.</div>}
+            {!listLoaded && !error && <div className="split-skeleton"><Skeleton kind="list" rows={6} /></div>}
+            {listLoaded && !error && threads.length === 0 && <EmptyState icon="instagram" title="No Instagram messages here yet">Messages to the shop's Instagram show up here.</EmptyState>}
             {threads.map((thread) => (
               <button key={thread.id} className={`chat-item ${thread.id === selectedId ? "selected" : ""}`} onClick={() => (window.location.hash = `#instagram/${thread.id}`)}>
                 <span className="name">{who(thread)}</span>
@@ -201,7 +205,7 @@ function ThreadPane({ id, me, onChanged }: { id: string; me: Me; onChanged: () =
     }
   };
 
-  if (!view) return error ? <Notice>{error}</Notice> : <div className="empty">Loading…</div>;
+  if (!view) return error ? <Notice>{error}</Notice> : <div className="split-skeleton"><Skeleton kind="list" rows={4} /></div>;
   const { thread } = view;
   const humanAgentOpen = view.humanAgent && Boolean(thread.humanAgentEndsAt && new Date(thread.humanAgentEndsAt) > new Date());
   const canReply = thread.windowOpen || humanAgentOpen;
@@ -513,7 +517,7 @@ function Comments() {
           </table>
         </div>
       ) : (
-        <p className="muted">No comments yet.</p>
+        <EmptyState icon="instagram" title="No comments yet" />
       ))}
     </div>
   );

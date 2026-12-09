@@ -66,7 +66,7 @@ export async function recipients({ tenantId, kind, assignedTo = "", at = new Dat
   return pool.filter((user) => (user.notify?.[kind] ?? true) && !isQuiet(user.notify, at));
 }
 
-const rupees = (paise) => `Rs ${((paise || 0) / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+const rupees = (paise) => `₹${((paise || 0) / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 const clip = (text, max = 140) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
 const CHANNEL_WORDS = { whatsapp: "WhatsApp", website: "Website", phone: "Phone", marketplace: "Marketplace", store: "Store" };
 

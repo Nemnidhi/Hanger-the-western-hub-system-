@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { codeHas, sameCode } from "../codes";
 import { api, can, type Me } from "../api";
 import { rupees, when } from "../format";
-import { Notice, useLoad, useRun } from "../ui";
+import { EmptyState, Notice, useLoad, useRun } from "../ui";
 import type { Location, Style, Supplier } from "../types";
 import { TagDialog } from "./Tags";
 import { uploadPhoto } from "../photos";
@@ -333,12 +333,12 @@ function BillFields({ bill, setBill, supplierChosen, photoBusy, onPhoto }: { bil
               <input id="bill-date" className="input" type="date" value={bill.billDate} max={todayInIndia()} onChange={(event) => set({ billDate: event.target.value })} />
             </div>
             <div className="field">
-              <label htmlFor="bill-amount">Bill total, Rs</label>
+              <label htmlFor="bill-amount">Bill total (₹)</label>
               <input id="bill-amount" className="input" type="number" min={0} step="0.01" value={bill.amount} onChange={(event) => set({ amount: event.target.value })} />
             </div>
             {bill.kind === "pakka" && (
               <div className="field">
-                <label htmlFor="bill-gst">GST on the bill, Rs</label>
+                <label htmlFor="bill-gst">GST on the bill (₹)</label>
                 <input id="bill-gst" className="input" type="number" min={0} step="0.01" value={bill.gst} onChange={(event) => set({ gst: event.target.value })} />
               </div>
             )}
@@ -632,7 +632,7 @@ function Moves({ locs }: { locs: Location[] }) {
           ))}
         </tbody>
       </table>
-      {moves.data && !moves.data.moves.length && <div className="empty">No stock changes yet.</div>}
+      {moves.data && !moves.data.moves.length && <EmptyState icon="stock" title="No stock changes yet" />}
     </div>
   );
 }
@@ -644,7 +644,7 @@ function Transfers() {
   return (
     <div>
       <Notice>{list.error}</Notice>
-      {list.data && !rows.length && <div className="empty">No moves between locations yet.</div>}
+      {list.data && !rows.length && <EmptyState icon="truck" title="No moves between locations yet" />}
       {rows.length > 0 && (
         <div className="table-scroll">
           <table className="table">

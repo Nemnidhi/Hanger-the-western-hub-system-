@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { api, can, type Me } from "../api";
 import { dateOnly, rupees, when } from "../format";
-import { Dialog, Notice, toPaise, useLoad, useRun } from "../ui";
+import { Dialog, EmptyState, Explain, Notice, Skeleton, toPaise, useLoad, useRun } from "../ui";
 import type { Location, Settings, Style, Supplier } from "../types";
 
 // The buying desk: what to buy again and in which sizes, the shop's own size mix, how each supplier
@@ -144,9 +144,9 @@ function Reorder({ canOrder, onDraft }: { canOrder: boolean; onDraft: (id: strin
 
   return (
     <>
-      <p className="muted small-text">
+      <Explain short="Pieces to buy again, most needed first.">
         Ranked by a reorder score: how fast it sells against everything else (35), how much of what came in has sold (25), how soon it runs out (20), margin (10) and pieces kept (10). Suggested pieces cover the supplier's lead time plus {loaded.data?.coverDays ?? 45} days of selling, less stock and what is on order, split by the sizes that sell.
-      </p>
+      </Explain>
       <Notice>{loaded.error || error}</Notice>
       {bySupplier.length > 0 && canOrder && (
         <div className="chips">
@@ -221,7 +221,7 @@ function Reorder({ canOrder, onDraft }: { canOrder: boolean; onDraft: (id: strin
           </table>
         </div>
       ) : (
-        loaded.data && <p className="muted">Nothing has sold in the last 90 days yet.</p>
+        loaded.data ? <EmptyState icon="reports" title="Nothing has sold in the last 90 days yet" /> : !loaded.error && <Skeleton kind="table" />
       )}
     </>
   );
@@ -276,7 +276,7 @@ function Orders({ onOpen }: { onOpen: (id: string) => void }) {
           </table>
         </div>
       ) : (
-        loaded.data && <p className="muted">No purchase orders yet.</p>
+        loaded.data ? <EmptyState icon="buying" title="No purchase orders yet">Draft one from Buy again, or start a Test buy.</EmptyState> : !loaded.error && <Skeleton kind="table" />
       )}
     </>
   );
@@ -366,7 +366,7 @@ function NewPo({ initial, onClose, onSaved }: { initial: { supplierId?: string; 
                   </div>
                 </td>
                 <td>
-                  <input className="input" inputMode="decimal" placeholder={style.costPaise ? String(style.costPaise / 100) : "cost Rs"} value={cost[style.code] || ""} onChange={(event) => setCost({ ...cost, [style.code]: event.target.value })} aria-label={`${style.code} cost per piece`} />
+                  <input className="input" inputMode="decimal" placeholder={style.costPaise ? String(style.costPaise / 100) : "cost ₹"} value={cost[style.code] || ""} onChange={(event) => setCost({ ...cost, [style.code]: event.target.value })} aria-label={`${style.code} cost per piece`} />
                 </td>
               </tr>
             ))}
@@ -611,7 +611,7 @@ function Trials() {
           </table>
         </div>
       ) : (
-        loaded.data && <p className="muted">No test buys yet. Use "Test buy" to order a few pieces of a new style first.</p>
+        loaded.data ? <EmptyState icon="buying" title="No test buys yet">Use Test buy to order a few pieces of a new style first.</EmptyState> : !loaded.error && <Skeleton kind="table" />
       )}
     </>
   );

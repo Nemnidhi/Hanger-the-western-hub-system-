@@ -20,6 +20,7 @@ const loginCodeSchema = new mongoose.Schema(
 );
 loginCodeSchema.index({ tenantId: 1, waId: 1, createdAt: -1 });
 loginCodeSchema.index({ tenantId: 1, ip: 1, createdAt: -1 });
+loginCodeSchema.index({ tenantId: 1, createdAt: -1 });
 // Kept a day after expiry for the rate limits, then removed by MongoDB.
 loginCodeSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 24 * 3600 });
 

@@ -30,6 +30,7 @@ import { createAdsRouter } from "./routes/ads.js";
 import { createInstagramRouter } from "./routes/instagram.js";
 import { createInstagramWebhookRouter } from "./instagram/instagram.js";
 import { createPushRouter } from "./routes/push.js";
+import { createActivityRouter } from "./routes/activity.js";
 
 // Jobs waiting longer than this mean the worker is down or stuck: the readiness check fails so the
 // uptime monitor alerts someone.
@@ -57,7 +58,9 @@ export function createApp({ config, logger, fetchImpl, services = createServices
       await mongoose.connection.db.admin().command({ ping: 1 });
       const queue = await queueStats();
       const ok = queue.overdueSeconds < QUEUE_OVERDUE_ALERT_SECONDS;
-      res.status(ok ? 200 : 503).json({ ok, database: "ok", queue });
+      // The queue's numbers only for this machine; the outside world just learns up or down.
+      const local = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.ip);
+      res.status(ok ? 200 : 503).json(local ? { ok, database: "ok", queue } : { ok });
     } catch {
       res.status(503).json({ ok: false, database: "unreachable" });
     }
@@ -99,6 +102,7 @@ export function createApp({ config, logger, fetchImpl, services = createServices
   app.use(createAdsRouter({ config, services }));
   app.use(createInstagramRouter({ config, fetchImpl: services.fetchImpl, matcher: services.photoMatcher }));
   app.use(createPushRouter({ config, logger, send: services.pushSend }));
+  app.use(createActivityRouter({ config }));
 
   // The Google Merchant Center product feed (public, outside /api).
   app.use(createFeedRouter({ config }));

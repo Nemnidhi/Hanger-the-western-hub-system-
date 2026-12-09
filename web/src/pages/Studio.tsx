@@ -120,7 +120,7 @@ export function suggestShots(ready: StudioReady | undefined, { price, pieces, ph
 }
 
 type Engine = "gemini" | "photoroom" | "compare";
-const rs = (value: number) => `Rs ${value < 10 ? value.toFixed(1) : Math.round(value).toLocaleString("en-IN")}`;
+const rs = (value: number) => `₹${value < 10 ? value.toFixed(1) : Math.round(value).toLocaleString("en-IN")}`;
 
 /**
  * Crops a piece out of a photo (a supplier's collage, or the front and the back side by side): drag a box
@@ -389,7 +389,7 @@ function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: Studio
       </div>
       <div className="row wrap">
         <div className="field">
-          <label htmlFor="studio-price">Price, Rs</label>
+          <label htmlFor="studio-price">Price (₹)</label>
           <input id="studio-price" className="input" inputMode="numeric" value={price} onChange={(event) => setPrice(event.target.value.replace(/[^\d.]/g, ""))} placeholder="1499" />
         </div>
         <div className="field">
@@ -1050,7 +1050,7 @@ function JobView({ job, styles, canWrite, canEditStyles, onChanged, usdInr }: { 
       {job.recolour && job.status === "working" && <Notice tone="">Making {job.recolour.fromCode}&apos;s photos in {job.draft?.colour || "the new colour"}; the draft piece is made when they are done.</Notice>}
       {!job.recolour && job.draft?.state === "made" && (
         <Notice tone="warn">
-          From the bulk import: this made a draft piece{job.copy?.name ? ` (${job.copy.name})` : ""} at a Rs 1 placeholder price. In <a href="#catalogue">Catalogue</a>, set its selling price, quantity, sizes and colour, check the AI photos match the real piece, then put it live.
+          From the bulk import: this made a draft piece{job.copy?.name ? ` (${job.copy.name})` : ""} at a ₹1 placeholder price. In <a href="#catalogue">Catalogue</a>, set its selling price, quantity, sizes and colour, check the AI photos match the real piece, then put it live.
         </Notice>
       )}
       {job.draft?.state === "failed" && <Notice>The draft piece was not made: {job.draft.error} Try again, or make it from the photos below.</Notice>}
@@ -1259,7 +1259,7 @@ function JobView({ job, styles, canWrite, canEditStyles, onChanged, usdInr }: { 
                 <input id="new-sizes" className="input" value={fresh.sizes} onChange={(event) => setFresh({ ...fresh, sizes: event.target.value })} />
               </div>
               <div className="field">
-                <label htmlFor="new-price">Selling price, Rs (GST included)</label>
+                <label htmlFor="new-price">Selling price (₹, GST included)</label>
                 <input id="new-price" className="input" inputMode="decimal" value={fresh.price} onChange={(event) => setFresh({ ...fresh, price: event.target.value })} />
               </div>
             </div>

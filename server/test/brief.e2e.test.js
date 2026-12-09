@@ -67,9 +67,9 @@ test("the brief: yesterday's sales, today's work, running out, birthdays; sent o
   assert.equal(view.data.brief.sales.bills, 2);
   assert.equal(view.data.brief.stock.runningOut[0].styleCode, "DRS-001", "sold out after selling 2");
   assert.deepEqual(view.data.brief.customers.birthdays.map((row) => row.name), ["Asha"]);
-  assert.match(view.data.text, /\*Yesterday:\* Rs 3,998 from 2 bills, 2 pieces/);
+  assert.match(view.data.text, /\*Yesterday:\* ₹3,998 from 2 bills, 2 pieces/);
   assert.match(view.data.text, /Birthdays today:\* Asha/);
-  assert.match(view.data.headline, /^Rs 3,998 from 2 bills, 1 running out$/);
+  assert.match(view.data.headline, /^₹3,998 from 2 bills, 1 running out$/);
   assert.equal(view.data.sent, null);
 
   const settings = await Settings.findOne({ tenantId: config.TENANT_ID });
@@ -84,7 +84,7 @@ test("the brief: yesterday's sales, today's work, running out, birthdays; sent o
   const sent = await Message.find({ purpose: "brief" });
   assert.equal(sent.length, 1);
   assert.equal(sent[0].template.name, "morning_brief");
-  assert.equal(sent[0].template.components[0].parameters[1].text, "Rs 3,998 from 2 bills, 1 running out");
+  assert.equal(sent[0].template.components[0].parameters[1].text, "₹3,998 from 2 bills, 1 running out");
   assert.ok(await DailySummary.findOne({ tenantId: config.TENANT_ID }));
 
   // She replies BRIEF: the full text, now that she has written. A customer writing BRIEF gets nothing special.

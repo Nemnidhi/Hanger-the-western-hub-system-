@@ -4,7 +4,7 @@ import { FindBillDialog, REFUND_LABEL, type ReturnDone } from "./Returns";
 import { codeHas, sameCode } from "../codes";
 import { api } from "../api";
 import { rupees } from "../format";
-import { Notice, useLoad, useRun } from "../ui";
+import { EmptyState, Notice, Photo, Skeleton, useLoad, useRun } from "../ui";
 import type { Invoice, Location, Order, Settings, Style } from "../types";
 
 // Billing at the store counter, in three steps on one screen: (1) the pieces - tap them on the left or
@@ -374,7 +374,7 @@ export function Counter() {
       <div className="counter-grid">
         <section aria-label="Pieces">
           <div className="scan">
-            <input ref={scanRef} className="input big" autoFocus placeholder="Scan the price tag, or type a name or code" value={scan} onChange={(event) => setScan(event.target.value)} onKeyDown={onScanKey} aria-label="Scan or search" />
+            <input ref={scanRef} className="input big" autoFocus placeholder="Scan a tag, or type a name or code" value={scan} onChange={(event) => setScan(event.target.value)} onKeyDown={onScanKey} aria-label="Scan or search" />
           </div>
           {categories.length > 1 && (
             <div className="chips" role="group" aria-label="Category">
@@ -389,14 +389,15 @@ export function Counter() {
             </div>
           )}
           <Notice tone="warn">{message}</Notice>
-          {styles.data && !shown.length && <p className="muted">{term ? `Nothing matches "${scan.trim()}".` : "No pieces in stock at this store. Receive stock in Stock, or add pieces in Catalogue."}</p>}
+          {styles.data && !shown.length && (term ? <EmptyState icon="search" title={`Nothing matches "${scan.trim()}"`}>Try the code on the tag, or part of the name.</EmptyState> : <EmptyState icon="stock" title="No pieces in stock at this store">Receive stock in Stock, or add pieces in Catalogue.</EmptyState>)}
+          {!styles.data && !styles.error && <Skeleton kind="cards" rows={8} />}
           <div className="piece-grid">
             {shown.map((piece) => {
               const isOpen = open === piece.style.code;
               return (
                 <div key={piece.style._id} className={`piece${isOpen ? " open" : ""}${piece.available ? "" : " out"}`}>
                   <button className="piece-main" onClick={() => setOpen(isOpen ? "" : piece.style.code)} aria-expanded={isOpen}>
-                    {piece.style.images[0] ? <img src={piece.style.images[0]} alt="" loading="lazy" /> : <span className="piece-ph">{piece.style.code}</span>}
+                    <Photo src={piece.style.images[0]} code={piece.style.code} className="piece-img" />
                     <span className="piece-name">{piece.style.name}</span>
                     <span className="piece-meta">
                       {rupees(piece.style.pricePaise)} · {piece.available ? `${piece.available} here` : "none here"}

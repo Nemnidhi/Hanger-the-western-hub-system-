@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, can, type Me } from "../api";
 import { uploadPhoto } from "../photos";
-import { rupees } from "../format";
-import { Dialog, Notice, toPaise, useLoad, useRun } from "../ui";
+import { label, rupees } from "../format";
+import { Dialog, EmptyState, Explain, Notice, Photo, Skeleton, toPaise, useLoad, useRun } from "../ui";
 import { BulkUpload } from "./BulkUpload";
 import { TagDialog, type TagLine } from "./Tags";
 import type { Location, Style, Supplier } from "../types";
@@ -64,6 +64,14 @@ export function Catalogue({ me }: { me: Me }) {
     });
   }, [styles.data, q, lowOnly]);
 
+  const [view, setView] = useState<"grid" | "list">(() => (localStorage.getItem("catalogue-view") === "list" ? "list" : "grid"));
+  const chooseView = (next: "grid" | "list") => {
+    setView(next);
+    localStorage.setItem("catalogue-view", next);
+  };
+  const stockOf = (style: Style) => style.sizes.reduce((sum, size) => sum + size.stock.reduce((inner, row) => inner + row.onHand, 0), 0);
+  const statusBadge = (style: Style) => <span className={`badge ${style.status === "live" ? "accent" : style.status === "draft" ? "warn" : ""}`}>{style.status}{style.preorder ? " · pre-order" : ""}</span>;
+
   return (
     <div className="page">
       <div className="detail-head">
@@ -92,6 +100,14 @@ export function Catalogue({ me }: { me: Me }) {
             Show all
           </a>
         )}
+        <div className="seg view-switch" role="group" aria-label="View">
+          <button type="button" className={view === "grid" ? "on" : ""} aria-pressed={view === "grid"} onClick={() => chooseView("grid")}>
+            Photos
+          </button>
+          <button type="button" className={view === "list" ? "on" : ""} aria-pressed={view === "list"} onClick={() => chooseView("list")}>
+            List
+          </button>
+        </div>
       </div>
       <Notice>{styles.error}</Notice>
       {grouped && (
@@ -102,9 +118,57 @@ export function Catalogue({ me }: { me: Me }) {
           </button>
         </Notice>
       )}
-      {canWrite && !picked.length && all.length > 1 && <p className="muted small-text">Same design in other colours? Tick them (the box on each photo) and press &quot;Group as one design&quot;.</p>}
-      <div className="style-grid">
-        {shown.map((style) => {
+      {canWrite && !picked.length && all.length > 1 && view === "grid" && <Explain short="Same design in other colours? Tick them and group them.">Tick the box on each photo, then press &quot;Group as one design&quot;. The shop then shows them as one piece with a colour choice.</Explain>}
+      {view === "list" && shown.length > 0 && (
+        <div className="table-scroll">
+          <table className="table style-table">
+            <thead>
+              <tr>
+                <th>Piece</th>
+                <th>Code</th>
+                <th>Category</th>
+                <th>Colour</th>
+                <th className="num">Price</th>
+                <th className="num">In stock</th>
+                <th>Status</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((style) => (
+                <tr key={style._id}>
+                  <td>
+                    <button className="style-row-name" onClick={() => canWrite && setEditing(style)} disabled={!canWrite}>
+                      <Photo src={style.images[0]} code={style.code} className="style-thumb" />
+                      <span>{style.name}</span>
+                    </button>
+                  </td>
+                  <td className="nowrap">{style.code}</td>
+                  <td>{label(style.category)}</td>
+                  <td>
+                    {label(style.attributes?.colour) || "—"}
+                    {style.design && (
+                      <button className="btn link design-link" onClick={() => setQ(style.design || "")} title="Show this design's colours">
+                        {designCount.get(style.design) || 1} colours
+                      </button>
+                    )}
+                  </td>
+                  <td className="num">{rupees(style.pricePaise)}</td>
+                  <td className="num">{stockOf(style)} pc</td>
+                  <td>{statusBadge(style)}</td>
+                  <td>
+                    <button className="btn small" onClick={() => setTagging(style)}>
+                      Price tags
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="style-grid" hidden={view === "list"}>
+        {view === "grid" && shown.map((style) => {
           const total = style.sizes.reduce((sum, size) => sum + size.stock.reduce((inner, row) => inner + row.onHand, 0), 0);
           return (
             <article key={style._id} className={`style-card${picked.includes(style._id) ? " picked" : ""}`}>
@@ -114,8 +178,8 @@ export function Catalogue({ me }: { me: Me }) {
                 </label>
               )}
               <button className="style-photo" onClick={() => canWrite && setEditing(style)} aria-label={`Edit ${style.name}`} disabled={!canWrite}>
-                {style.images[0] ? <img src={style.images[0]} alt="" loading="lazy" /> : <span>No photo</span>}
-                <span className={`badge ${style.status === "live" ? "accent" : style.status === "draft" ? "warn" : ""}`}>{style.status}{style.preorder ? " · pre-order" : ""}</span>
+                <Photo src={style.images[0]} code={style.code} />
+                {statusBadge(style)}
               </button>
               <div className="style-body">
                 <div className="order-row-top">
@@ -123,11 +187,11 @@ export function Catalogue({ me }: { me: Me }) {
                   <span>{rupees(style.pricePaise)}</span>
                 </div>
                 <div className="muted small-text">
-                  {style.code} · {style.category}
+                  {style.code} · {label(style.category)}
                   {style.attributes?.colour ? ` · ${style.attributes.colour}` : ""} · {total} pc
                 </div>
                 {style.design && (
-                  <button className="btn link small-text design-link" onClick={() => setQ(style.design || "")} title="Show this design's colours">
+                  <button className="btn link design-link" onClick={() => setQ(style.design || "")} title="Show this design's colours">
                     {designCount.get(style.design) || 1} colours · design {style.design}
                   </button>
                 )}
@@ -167,7 +231,8 @@ export function Catalogue({ me }: { me: Me }) {
           );
         })}
       </div>
-      {styles.data && !shown.length && <div className="empty">No styles here yet.</div>}
+      {!styles.data && !styles.error && <Skeleton kind="cards" rows={8} />}
+      {styles.data && !shown.length && <EmptyState icon="hanger" title="No styles here yet">Add a style, or make one from a photo in the Photo studio.</EmptyState>}
       {canWrite && picked.length > 0 && (
         <div className="pick-bar" role="region" aria-label="Ticked styles">
           <span>
@@ -404,11 +469,11 @@ function StyleDialog({ style, suppliers, locations, canStock, canWriteUp = false
             </datalist>
           </div>
           <div className="field">
-            <label htmlFor="price">Price, Rs (incl. GST)</label>
+            <label htmlFor="price">Price (₹, incl. GST)</label>
             <input id="price" className="input" required inputMode="decimal" value={form.price} onChange={set("price")} placeholder="1999" />
           </div>
           <div className="field">
-            <label htmlFor="cost">Buying cost, Rs</label>
+            <label htmlFor="cost">Buying cost (₹)</label>
             <input id="cost" className="input" inputMode="decimal" value={form.cost} onChange={set("cost")} placeholder="optional" />
           </div>
           <div className="field">
