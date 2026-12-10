@@ -11,7 +11,7 @@ import { createStyle, sizeLabel } from "../src/commerce/catalog.js";
 import { receiveStock } from "../src/commerce/stock.js";
 import { createSession } from "../src/auth/sessions.js";
 import { hashPassword } from "../src/security/password.js";
-import { Location, Settings, Sku, StockLevel, User } from "../src/models/index.js";
+import { Location, Settings, Sku, StockLevel, Style, User } from "../src/models/index.js";
 import { apiClient, clearCollections, connectTestDb, listen, testConfig } from "./helpers.js";
 
 // Taking sizes off a piece (only sizes that never had a piece), the "Free size" label, and photos
@@ -94,7 +94,7 @@ test("photos are served smaller as WebP at the widths the website uses", async (
 });
 
 test("without a clean cut-out the rail hangs the flat photos (a co-ord's top over its bottom), never the model", async () => {
-  const { showcase } = await import("../src/commerce/showcase.js");
+  const { showcase, whenCopiesMade } = await import("../src/commerce/showcase.js");
   const { StudioJob } = await import("../src/models/Studio.js");
   const { Style } = await import("../src/models/index.js");
   const tenantId = config.TENANT_ID;
@@ -123,6 +123,8 @@ test("without a clean cut-out the rail hangs the flat photos (a co-ord's top ove
       { kind: "product", key: "product-bottom", part: "bottom", status: "done", url: url("rail-bottom.jpg") },
     ],
   });
+  await showcase({ tenantId, config: cfg });
+  await whenCopiesMade(); // (a piece just put live hangs once its see-through copy is made)
   const out = await showcase({ tenantId, config: cfg });
   const railed = out.rail.find((row) => row.code === "CRD-050");
   assert.ok(railed, JSON.stringify(out.rail.map((row) => row.code)));
@@ -135,6 +137,19 @@ test("without a clean cut-out the rail hangs the flat photos (a co-ord's top ove
   const { data, info } = await sharp(path.join(dir, `studio-${job._id}-set-v2.jpg`)).raw().toBuffer({ resolveWithObject: true });
   const at = (x, y) => [...data.subarray((y * info.width + x) * 3, (y * info.width + x) * 3 + 3)];
   for (const [x, y] of [[0, info.height - 1], [info.width - 1, info.height - 1], [150, info.height - 2]]) assert.ok(at(x, y).every((value) => value >= 245), `white at ${x},${y}: ${at(x, y)}`);
+});
+
+test("a style saves with the AI write-up's longer fabric line (up to 60 letters, as the studio allows)", async () => {
+  // DRS-012: the write-up's fabric ran past 40 letters, and Save said "Too big" with no way past it.
+  const tenantId = config.TENANT_ID;
+  await Settings.create({ tenantId, brandName: "The Hanger" });
+  const { style } = await withTransaction((session) => createStyle({ tenantId, data: { code: "DRS-091", name: "Sequin gown", category: "dresses", pricePaise: 100 }, sizes: ["FREE"], session }));
+  const owner = await login("owner");
+  const fabric = "sequinned mesh over a soft stretch-knit lining";
+  assert.ok(fabric.length > 40 && fabric.length <= 60);
+  const result = await owner(`/api/styles/${style._id}`, { method: "PATCH", body: { attributes: { fabric } } });
+  assert.equal(result.status, 200, JSON.stringify(result.data));
+  assert.equal((await Style.findById(style._id).lean()).attributes.fabric, fabric);
 });
 
 test("Free size only: one save adds FREE and takes off the sizes that never had a piece", async () => {

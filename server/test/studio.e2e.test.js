@@ -418,7 +418,7 @@ test("the rail never hangs a model photo: a piece with only model photos stays o
   baseUrl = await listen(app.server);
   const client = apiClient(baseUrl);
   client.setCookie(api.cookie());
-  const { showcase } = await import("../src/commerce/showcase.js");
+  const { showcase, whenCopiesMade } = await import("../src/commerce/showcase.js");
   const { receiveStock } = await import("../src/commerce/stock.js");
 
   // A bulk-import piece with only model photos, put live with stock.
@@ -444,6 +444,8 @@ test("the rail never hangs a model photo: a piece with only model photos stays o
   const after = await Style.findById(style._id).lean();
   const pieceUrl = after.images.at(-1);
   assert.match(pieceUrl, /product-piece/);
+  await showcase({ tenantId: config.TENANT_ID, config });
+  await whenCopiesMade(); // (a piece just put live hangs once its see-through copy is made)
   out = await showcase({ tenantId: config.TENANT_ID, config });
   const railed = out.rail.find((row) => row.code === style.code);
   assert.ok(railed, "on the rail now");
@@ -480,12 +482,14 @@ test("a write-up only, from photos added to a style outside the studio: no photo
   assert.equal(fresh.attributes.colour, "wine");
 
   // On the website it still hangs on the rail like any piece with its own photos (not dropped for want of a studio photo).
-  const { showcase } = await import("../src/commerce/showcase.js");
+  const { showcase, whenCopiesMade } = await import("../src/commerce/showcase.js");
   const { receiveStock } = await import("../src/commerce/stock.js");
   const store = await Location.create({ tenantId: config.TENANT_ID, code: "HST1", name: "MG Road Store", kind: "store", address: "Indore", pincode: "452001", invoicePrefix: "HST1" });
   const [sku] = await Sku.find({ styleId: style._id });
   await withTransaction((session) => receiveStock({ tenantId: config.TENANT_ID, locationId: store._id, items: [{ sku, qty: 1 }], by: "test", session }));
   assert.equal((await api(`/api/styles/${style._id}`, { method: "PATCH", body: { status: "live" } })).status, 200);
+  await showcase({ tenantId: config.TENANT_ID, config });
+  await whenCopiesMade(); // (a piece just put live hangs once its see-through copy is made)
   const shown = await showcase({ tenantId: config.TENANT_ID, config });
   assert.deepEqual(shown.rail.map((piece) => piece.code), ["DRS-070"]);
 });

@@ -47,13 +47,15 @@ const styleFields = {
   description: z.string().max(2000).optional(),
   attributes: z
     .object({
-      colour: z.string().max(40).optional(),
-      fabric: z.string().max(40).optional(),
-      neckline: z.string().max(40).optional(),
-      sleeve: z.string().max(40).optional(),
-      fit: z.string().max(40).optional(),
-      pattern: z.string().max(40).optional(),
-      occasion: z.array(z.string().max(40)).max(10).optional(),
+      // (60, as the studio's write-up allows: an AI fabric line such as DRS-012's ran past 40 and its
+      // style could not be saved)
+      colour: z.string().max(60).optional(),
+      fabric: z.string().max(60).optional(),
+      neckline: z.string().max(60).optional(),
+      sleeve: z.string().max(60).optional(),
+      fit: z.string().max(60).optional(),
+      pattern: z.string().max(60).optional(),
+      occasion: z.array(z.string().max(60)).max(10).optional(),
     })
     .optional(),
   // Outfit picks: the part of a look, how the sizes run, and the styles it goes with.

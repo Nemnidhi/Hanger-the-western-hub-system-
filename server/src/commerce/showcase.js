@@ -109,6 +109,15 @@ async function onWhite(file, width) {
 // One see-through copy at a time: the server has one processor, and the shop's own requests come first.
 let clearing = Promise.resolve();
 
+/** Settles when every see-through copy asked for so far is made (for tests: a new piece's rail wait). */
+export async function whenCopiesMade() {
+  let last;
+  while (last !== clearing) {
+    last = clearing;
+    await last;
+  }
+}
+
 /** makeClear (clear.js) on a thread of its own; settles when the thread ends, with what it reported ({} if nothing). */
 function makeClearOffThread(file, out, none, frame) {
   return new Promise((resolve) => {
@@ -136,6 +145,17 @@ async function reportPatch(config, source, name, patch) {
     title: `A website photo of ${which} may show a white patch`,
     detail: `Its see-through copy for the rail and the 360° view kept a patch of the white backdrop (${(patch * 100).toFixed(1)}% of the photo): it shows as a white blotch beside the model. Look at it on the website: ${mediaBase(config)}/media/${name}. If it shows, replace or remake that photo in Catalogue.`,
   });
+}
+
+/**
+ * Whether the see-through copy of a photo is still to be made: a photo of the shop's own with neither a
+ * copy nor a "cannot be cleared" marker yet. A photo from elsewhere never gets one, so it is not waiting.
+ */
+async function clearPending(config, url, { frame = false } = {}) {
+  const media = mediaFile(config, url);
+  if (!media || !(await exists(media.file))) return false;
+  const out = path.join(path.resolve(config.UPLOAD_DIR), `${frame ? "frame-v1" : "clear-v2"}-${media.name.replace(/\.[a-z]+$/i, "")}.png`);
+  return !(await exists(out)) && !(await exists(`${out}.none`));
 }
 
 /**
@@ -169,7 +189,11 @@ export async function clearImage(config, url, { wait = true, frame = false } = {
   if (ready) return ready;
   if (await exists(none)) return "";
   if (!making.has(out)) {
-    const work = (clearing = clearing.then(() => makeClearOffThread(media.file, out, none, frame)).then((made) => reportPatch(config, media.name, name, made?.patch)).catch(() => {})).finally(() => making.delete(out));
+    const work = (clearing = clearing
+      .then(() => makeClearOffThread(media.file, out, none, frame))
+      // (a photo the thread could not read at all gets the marker too: the rail never waits on it for good)
+      .then(async (made) => ((await exists(out)) || (await exists(none)) ? reportPatch(config, media.name, name, made?.patch) : writeFile(none, "")))
+      .catch(() => {})).finally(() => making.delete(out));
     making.set(out, work);
   }
   if (!wait) return "";
@@ -356,6 +380,13 @@ export async function showcase({ tenantId, config, only = "" }) {
     ? []
     : [...picked, ...allLooks.filter((look) => !picks.includes(look.key)).sort((a, b) => (newest.get(a.key) ?? 0) - (newest.get(b.key) ?? 0))].slice(0, HERO_MAX);
   const shown = [...new Set([...looks, ...hero])];
+  // A piece whose see-through copy is still being made (just put live) stays off the rail until it is
+  // ready, about a minute: until then it would hang as its plain photo, white space and all, and look
+  // small (DRS-007). Asking for its copy starts the work; the page asks again a minute later.
+  await addClear(config, rail);
+  const hung = [];
+  for (const row of rail) if (row.hang || row.clear || !(await clearPending(config, row.flat || row.images?.[0] || ""))) hung.push(row);
+  rail.splice(0, rail.length, ...hung);
   const all = [...new Set([...rail, ...shown.flatMap((look) => look.pieces)])];
   await addClear(config, [...all, ...all.flatMap((row) => row.colours || [])]);
   await addFrames(config, [...shown, ...shown.flatMap((look) => look.colours || [])]);

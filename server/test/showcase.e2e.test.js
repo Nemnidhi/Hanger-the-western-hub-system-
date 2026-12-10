@@ -307,6 +307,41 @@ test("see-through copies: a patch of backdrop that could not be cleared tells th
   }
 });
 
+test("a piece just put live stays off the rail until its see-through copy is ready, then hangs", async () => {
+  // DRS-007 hung as its plain photo for its first minute, white space and all, and looked small.
+  const tenantId = config.TENANT_ID;
+  const dir = path.resolve(config.UPLOAD_DIR);
+  await mkdir(dir, { recursive: true });
+  const pixels = Buffer.alloc(600 * 800 * 3, 255);
+  for (let y = 100; y < 700; y++) pixels.fill(60, (y * 600 + 250) * 3, (y * 600 + 350) * 3);
+  const photo = path.join(dir, "test-new-piece.jpg");
+  const made = path.join(dir, "clear-v2-test-new-piece.png");
+  await sharp(pixels, { raw: { width: 600, height: 800, channels: 3 } }).jpeg({ quality: 95 }).toFile(photo);
+  await Settings.create({ tenantId, brandName: "The Hanger", onlineLocationCode: "ONL" });
+  const [online] = await Location.create([{ tenantId, code: "ONL", name: "Online", kind: "warehouse", address: "Indore", pincode: "452001", invoicePrefix: "IN1" }]);
+  try {
+    await withTransaction(async (session) => {
+      const rows = [["DRS-101", `${mediaBase(config)}/media/test-new-piece.jpg`], ["DRS-102", "https://img.test/DRS-102.jpg"]];
+      for (const [code, image] of rows) {
+        const result = await createStyle({ tenantId, data: { code, name: code, category: "dresses", pricePaise: 199900, images: [image] }, sizes: ["FREE"], session });
+        Object.assign(result.style, { status: "live", liveAt: new Date() });
+        await result.style.save({ session });
+        await receiveStock({ tenantId, locationId: online._id, items: [{ sku: result.skus[0], qty: 1 }], by: "test", session });
+      }
+    });
+    const before = await showcase({ tenantId, config });
+    assert.ok(!before.rail.some((piece) => piece.code === "DRS-101"), "off the rail while its copy is made");
+    assert.ok(before.rail.some((piece) => piece.code === "DRS-102"), "a photo from elsewhere (no copy to wait for) hangs");
+    await clearImage(config, `${mediaBase(config)}/media/test-new-piece.jpg`);
+    const after = await showcase({ tenantId, config });
+    const hung = after.rail.find((piece) => piece.code === "DRS-101");
+    assert.ok(hung, "on the rail once ready");
+    assert.match(hung.clear, /clear-v2-test-new-piece\.png\?v=/);
+  } finally {
+    for (const file of [photo, made]) await rm(file, { force: true });
+  }
+});
+
 test("the rail hangs up to 12 of each category, so a new batch of one kind never pushes another off", async () => {
   const tenantId = config.TENANT_ID;
   await Settings.create({ tenantId, brandName: "The Hanger", onlineLocationCode: "ONL" });
