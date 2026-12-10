@@ -64,7 +64,8 @@ export const sizeShort = (size: string) => (isFreeSize(size) ? "Free" : size);
  */
 export function photo(url: string | undefined | null, width: 320 | 640 | 960 | 1400): string {
   if (!url) return "";
-  return url.replace(/\/media\/([A-Za-z0-9][A-Za-z0-9._-]*\.(?:jpe?g|png|webp))$/i, `/media/w/${width}/$1`);
+  // (a ?v= version, on a photo made again, stays on, so the sized copy is a new address too)
+  return url.replace(/\/media\/([A-Za-z0-9][A-Za-z0-9._-]*\.(?:jpe?g|png|webp))(\?v=[a-z0-9]+)?$/i, `/media/w/${width}/$1$2`);
 }
 
 /** srcset for a large photo, so phones take the 640 and big screens the 1400. */

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import path from "node:path";
-import { access, mkdir, rm } from "node:fs/promises";
+import { access, mkdir, rm, utimes } from "node:fs/promises";
 import sharp from "sharp";
 import mongoose from "mongoose";
 import { createApp } from "../src/app.js";
@@ -28,6 +28,8 @@ test.before(async () => {
   baseUrl = await listen(server);
 });
 test.beforeEach(clearCollections);
+// A see-through copy's address: the file, then ?v= and when it was made.
+const versionOf = (url) => new RegExp(`^${url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\?v=[a-z0-9]+$`);
 test.after(async () => {
   server?.close();
   await mongoose.disconnect();
@@ -173,7 +175,7 @@ test("see-through copies: the white backdrop and its shadow go, a cream piece st
     const media = (name) => `${mediaBase(config)}/media/${name}`;
     assert.equal(await clearImage(config, media("test-cream-piece.jpg"), { wait: false }), "", "a request only starts the work");
     const url = await clearImage(config, media("test-cream-piece.jpg"));
-    assert.equal(url, media("clear-v2-test-cream-piece.png"));
+    assert.match(url, versionOf(media("clear-v2-test-cream-piece.png")));
     const { data, info } = await sharp(made[0]).raw().toBuffer({ resolveWithObject: true });
     // Trimmed to what is left: the piece alone, the shadow gone.
     assert.ok(Math.abs(info.width - 300) <= 4 && Math.abs(info.height - 550) <= 4, `trimmed to the piece, got ${info.width}x${info.height}`);
@@ -191,7 +193,7 @@ test("see-through copies: the white backdrop and its shadow go, a cream piece st
     assert.equal(await clearImage(config, media("test-cream-piece.jpg"), { wait: false }), url, "made once, then served");
 
     // For the ring (a model photo): the same, but in the photo's whole frame, so it stands where the photo stood.
-    assert.equal(await clearImage(config, media("test-cream-piece.jpg"), { frame: true }), media("frame-v1-test-cream-piece.png"));
+    assert.match(await clearImage(config, media("test-cream-piece.jpg"), { frame: true }), versionOf(media("frame-v1-test-cream-piece.png")));
     const framed = await sharp(made[2]).raw().toBuffer({ resolveWithObject: true });
     assert.deepEqual([framed.info.width, framed.info.height], [600, 800], "the whole frame kept");
     assert.equal(framed.data[3], 0, "its corner (the backdrop) cleared");
@@ -223,14 +225,26 @@ test("see-through copies: a gap the piece encloses goes, but an evenly lit white
   const made = path.join(dir, "frame-v1-test-white-panel.png");
   await sharp(pixels, { raw: { width, height, channels: 3 } }).jpeg({ quality: 95 }).toFile(photo);
   try {
-    assert.equal(await clearImage(config, `${mediaBase(config)}/media/test-white-panel.jpg`, { frame: true }), `${mediaBase(config)}/media/frame-v1-test-white-panel.png`);
+    const first = await clearImage(config, `${mediaBase(config)}/media/test-white-panel.jpg`, { frame: true });
+    assert.match(first, versionOf(`${mediaBase(config)}/media/frame-v1-test-white-panel.png`));
     const { data } = await sharp(made).raw().toBuffer({ resolveWithObject: true });
     const alpha = (x, y) => data[(y * width + x) * 4 + 3];
     assert.equal(alpha(260, 225), 255, "the white panel kept");
     assert.equal(alpha(380, 450), 0, "the gap cleared");
     assert.equal(alpha(20, 20), 0, "the backdrop cleared");
+    // Made again (a better cut): a new address, so phones that cached the old copy fetch this one,
+    // and the website's sized copy is made again from it.
+    const sizedUrl = `${baseUrl}/media/w/320/frame-v1-test-white-panel.png`;
+    const oldSized = Buffer.from(await (await fetch(sizedUrl)).arrayBuffer());
+    await sharp({ create: { width, height, channels: 4, background: { r: 200, g: 0, b: 0, alpha: 1 } } }).png().toFile(made);
+    await utimes(made, new Date(), new Date(Date.now() + 60_000));
+    const again = await clearImage(config, `${mediaBase(config)}/media/test-white-panel.jpg`, { frame: true });
+    assert.match(again, versionOf(`${mediaBase(config)}/media/frame-v1-test-white-panel.png`));
+    assert.notEqual(again, first, "a new address");
+    const newSized = await sharp(Buffer.from(await (await fetch(sizedUrl)).arrayBuffer())).raw().toBuffer();
+    assert.ok(!newSized.equals(oldSized) && newSized[0] > 150 && newSized[1] < 60, "the sized copy made again from the new one");
   } finally {
-    for (const file of [photo, made]) await rm(file, { force: true });
+    for (const file of [photo, made, path.join(dir, "sized", "320-frame-v1-test-white-panel.png.webp")]) await rm(file, { force: true });
   }
 });
 
@@ -278,7 +292,7 @@ test("a model photo on a warm grey backdrop with a textured floor of its own is 
   const made = path.join(dir, "frame-v1-test-warm-model.png");
   await sharp(pixels, { raw: { width, height, channels: 3 } }).jpeg({ quality: 92 }).toFile(photo);
   try {
-    assert.equal(await clearImage(config, `${mediaBase(config)}/media/test-warm-model.jpg`, { frame: true }), `${mediaBase(config)}/media/frame-v1-test-warm-model.png`);
+    assert.match(await clearImage(config, `${mediaBase(config)}/media/test-warm-model.jpg`, { frame: true }), versionOf(`${mediaBase(config)}/media/frame-v1-test-warm-model.png`));
     const { data, info } = await sharp(made).raw().toBuffer({ resolveWithObject: true });
     const alpha = (x, y) => data[(y * info.width + x) * 4 + 3];
     assert.equal(alpha(30, 30), 0, "the wall cleared");

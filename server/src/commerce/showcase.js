@@ -138,8 +138,14 @@ export async function clearImage(config, url, { wait = true, frame = false } = {
   const name = `${frame ? "frame-v1" : "clear-v2"}-${media.name.replace(/\.[a-z]+$/i, "")}.png`;
   const out = path.join(dir, name);
   const none = `${out}.none`;
-  const url2 = `${mediaBase(config)}/media/${name}`;
-  if (await exists(out)) return url2;
+  // Its address carries when it was made (?v=), so a copy made again (a better cut) is a new address:
+  // photos are cached as never changing, and a phone would otherwise keep the old copy for a month.
+  const versioned = async () => {
+    const made = await stat(out).catch(() => null);
+    return made ? `${mediaBase(config)}/media/${name}?v=${Math.round(made.mtimeMs).toString(36)}` : "";
+  };
+  const ready = await versioned();
+  if (ready) return ready;
   if (await exists(none)) return "";
   if (!making.has(out)) {
     const work = (clearing = clearing.then(() => makeClearOffThread(media.file, out, none, frame)).catch(() => {})).finally(() => making.delete(out));
@@ -147,7 +153,7 @@ export async function clearImage(config, url, { wait = true, frame = false } = {
   }
   if (!wait) return "";
   await making.get(out);
-  return (await exists(out)) ? url2 : "";
+  return versioned();
 }
 
 // A co-ord without a cut-out: its "top alone" over its "bottom alone", one photo on white, made once

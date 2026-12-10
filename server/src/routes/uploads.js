@@ -33,7 +33,9 @@ export function createUploadsRouter({ config }) {
       const source = path.join(dir, name);
       if (!(await stat(source).catch(() => null))) return res.status(404).end();
       const out = path.join(dir, "sized", `${width}-${name}.webp`);
-      if (!(await stat(out).catch(() => null))) {
+      // Made again when the photo is newer than its sized copy (a see-through copy made again).
+      const [from, sized] = await Promise.all([stat(source), stat(out).catch(() => null)]);
+      if (!sized || sized.mtimeMs < from.mtimeMs) {
         if (!making.has(out)) {
           const tmp = `${out}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
           const work = mkdir(path.dirname(out), { recursive: true })
