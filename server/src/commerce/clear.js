@@ -14,8 +14,19 @@ export async function makeClear(file, out, none, { frame = false } = {}) {
   // white by the backdrop's own colour (the middle value of each channel along the photo's edges). The
   // cut is found on that copy; the colours kept are the photo's own. A photo that clears the first
   // time is never evened out, so its result stays as it was.
-  const evened = findBackdrop(data, w, h) ? null : evenedOut(data, w, h);
-  const found = evened ? findBackdrop(evened, w, h, { floor: true }) : findBackdrop(data, w, h);
+  // A backdrop with a tint (an AI recolour often leaves studio white faintly pink or violet, deeper
+  // towards a corner) is tried with that tint taken off as well: as it is, the clearing stops where
+  // the tint shows and leaves white islands (TOP-003's recoloured photos). Only the tint is taken off,
+  // nothing brightened, and only islands of backdrop are taken from that try: what it clears where the
+  // piece is on one side (a white shoulder against the white backdrop) stays, as the first try left it.
+  const first = findBackdrop(data, w, h);
+  const evened = first ? null : evenedOut(data, w, h);
+  let found = evened ? findBackdrop(evened, w, h, { floor: true }) : first;
+  if (found === first && first) {
+    const balanced = tintRemoved(data, w, h);
+    const second = balanced ? findBackdrop(balanced, w, h) : null;
+    if (second) first.cleared += backdropIslands(first, second.clear, w, h);
+  }
   // A photo whose edges are not a plain backdrop (a room, a street): leave it to the blend.
   if (!found) {
     await writeFile(none, "");
@@ -111,6 +122,7 @@ export async function makeClear(file, out, none, { frame = false } = {}) {
   // Softened inwards only: spread outwards, it would show the cleared white pixels as a faint rim.
   const edge = await sharp(alpha, { raw: { width: w, height: h, channels: 1 } }).blur(0.6).extractChannel(0).raw().toBuffer();
   for (let i = 0; i < w * h; i++) edge[i] = Math.min(edge[i], alpha[i]);
+  const patch = leftoverPatch(colour, edge, w, h);
   const tmp = `${out}.${process.pid}.tmp`;
   await sharp(colour, { raw: { width: w, height: h, channels: 3 } })
     .joinChannel(edge, { raw: { width: w, height: h, channels: 1 } })
@@ -118,6 +130,47 @@ export async function makeClear(file, out, none, { frame = false } = {}) {
     .toBuffer()
     .then((png) => (frame ? sharp(png) : sharp(png).trim({ threshold: 1 })).resize({ height: 1100, withoutEnlargement: true }).png({ compressionLevel: 9 }).toFile(tmp))
     .then(() => rename(tmp, out));
+  return { patch };
+}
+
+/**
+ * The share of the photo taken by the biggest patch of backdrop left behind: kept, light and colourless,
+ * and edged mostly by what was cleared (or the photo's edge) rather than by the piece. Studio white the
+ * clearing could not reach shows on the website's wall as a white blotch beside the model (TOP-003);
+ * over 0.3% of the photo, the shop is told (clearImage in showcase.js). 0 when there is none.
+ */
+export function leftoverPatch(colour, alpha, w, h) {
+  const light = (i) => {
+    if (alpha[i] <= 200) return false;
+    const r = colour[i * 3];
+    const g = colour[i * 3 + 1];
+    const b = colour[i * 3 + 2];
+    return Math.min(r, g, b) >= 225 && Math.max(r, g, b) - Math.min(r, g, b) <= 14;
+  };
+  const seen = new Uint8Array(w * h);
+  const patch = new Int32Array(w * h);
+  let worst = 0;
+  for (let start = 0; start < w * h; start++) {
+    if (seen[start] || !light(start)) continue;
+    let n = 0;
+    let open = 0;
+    let solid = 0;
+    seen[start] = 1;
+    patch[n++] = start;
+    for (let head = 0; head < n; head++) {
+      const i = patch[head];
+      const x = i % w;
+      for (const next of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i >= w ? i - w : -1, i < w * (h - 1) ? i + w : -1]) {
+        if (next < 0) open++;
+        else if (light(next)) {
+          if (!seen[next]) (seen[next] = 1), (patch[n++] = next);
+        } else if (alpha[next] <= 200) open++;
+        else solid++;
+      }
+    }
+    if (n >= w * h * 0.002 && open > solid * 1.5) worst = Math.max(worst, n / (w * h));
+  }
+  return worst;
 }
 
 /** Steps 1 to 1c on the pixels `px`: what is backdrop, or null when too little of it is (not a plain backdrop). */
@@ -222,6 +275,68 @@ function findBackdrop(px, w, h, { floor = false } = {}) {
   }
   if (tail < w * h * 0.2) return null;
   return { clear, queue, grey, close, neighbours, at, lo, chroma, cleared: tail };
+}
+
+/**
+ * Adds to `found`'s backdrop the patches that `more` clears and it does not, where a patch is mostly
+ * edged by backdrop already cleared or by the photo's edge (an island, or a tinted floor, the clearing
+ * could not reach): a patch edged as much by
+ * the piece is a bite out of it, and stays. A patch low in the photo is the floor, and goes. Returns how many pixels were added.
+ */
+function backdropIslands({ clear, neighbours }, more, w, h) {
+  const seen = new Uint8Array(w * h);
+  const patch = new Int32Array(w * h);
+  let added = 0;
+  for (let start = 0; start < w * h; start++) {
+    if (!more[start] || clear[start] || seen[start]) continue;
+    let n = 0;
+    let open = 0;
+    let piece = 0;
+    let rows = 0;
+    seen[start] = 1;
+    patch[n++] = start;
+    for (let head = 0; head < n; head++) {
+      rows += Math.floor(patch[head] / w);
+      for (const next of neighbours(patch[head])) {
+        if (next < 0) open++; // (the photo's own edge: a floor patch runs out to it)
+        else if (more[next] && !clear[next]) {
+          if (!seen[next]) (seen[next] = 1), (patch[n++] = next);
+        } else if (clear[next]) open++;
+        else piece++;
+      }
+    }
+    // (a floor, low in the photo, is speckled with what neither try cleared, so it is judged by where it is)
+    if (piece > open * 0.25 && rows / n < h * 0.85) continue;
+    for (let k = 0; k < n; k++) clear[patch[k]] = 1;
+    added += n;
+  }
+  return added;
+}
+
+/**
+ * The photo with its backdrop's tint taken off: each channel raised by how far its edge middle sits
+ * below the brightest channel's, so the backdrop reads neutral and everything keeps its own colour
+ * against it. null when the backdrop has no tint to speak of (under 3), or is not light.
+ */
+function tintRemoved(data, w, h) {
+  const middle = edgeMiddles(data, w, h);
+  const top = Math.max(...middle);
+  if (top < 200 || top - Math.min(...middle) < 3) return null;
+  const lift = middle.map((value) => top - value);
+  const out = Buffer.alloc(data.length);
+  for (let i = 0; i < data.length; i++) out[i] = Math.min(255, data[i] + lift[i % 3]);
+  return out;
+}
+
+/** The middle value of each channel along the photo's edges. */
+function edgeMiddles(data, w, h) {
+  const edge = [[], [], []];
+  const add = (i) => {
+    for (let c = 0; c < 3; c++) edge[c].push(data[i * 3 + c]);
+  };
+  for (let x = 0; x < w; x++) (add(x), add((h - 1) * w + x));
+  for (let y = 1; y < h - 1; y++) (add(y * w), add(y * w + w - 1));
+  return edge.map((values) => values.sort((a, b) => a - b)[values.length >> 1]);
 }
 
 /**

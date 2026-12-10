@@ -9,7 +9,7 @@ import { createApp } from "../src/app.js";
 import { withTransaction } from "../src/db.js";
 import { createStyle } from "../src/commerce/catalog.js";
 import { receiveStock } from "../src/commerce/stock.js";
-import { Location, Settings, StudioJob } from "../src/models/index.js";
+import { Alert, Location, Settings, StudioJob } from "../src/models/index.js";
 import { apiClient, clearCollections, connectTestDb, listen, testConfig } from "./helpers.js";
 import { mediaBase } from "../src/studio/studio.js";
 import { clearImage, showcase } from "../src/commerce/showcase.js";
@@ -245,6 +245,65 @@ test("see-through copies: a gap the piece encloses goes, but an evenly lit white
     assert.ok(!newSized.equals(oldSized) && newSized[0] > 150 && newSized[1] < 60, "the sized copy made again from the new one");
   } finally {
     for (const file of [photo, made, path.join(dir, "sized", "320-frame-v1-test-white-panel.png.webp")]) await rm(file, { force: true });
+  }
+});
+
+test("see-through copies: a patch of the backdrop where an AI recolour left a deeper tint is cleared too", async () => {
+  // TOP-003: the recoloured photos' studio white was faintly violet, deeper in one corner; the clearing
+  // stopped where the tint showed and left white islands beside the model.
+  const dir = path.resolve(config.UPLOAD_DIR);
+  await mkdir(dir, { recursive: true });
+  const width = 600;
+  const height = 800;
+  const pixels = Buffer.alloc(width * height * 3);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const t = Math.max(0, 1 - Math.hypot(x - 110, y - 640) / 90); // the tint, deepest at its middle
+      const rgb = x >= 250 && x < 450 && y >= 100 && y < 700 ? [40, 40, 40] : [253 - 3 * t, 249 - 8 * t, 253 - 3 * t].map(Math.round);
+      pixels.set(rgb, (y * width + x) * 3);
+    }
+  }
+  const photo = path.join(dir, "test-tinted.png");
+  const made = path.join(dir, "frame-v1-test-tinted.png");
+  await sharp(pixels, { raw: { width, height, channels: 3 } }).png().toFile(photo);
+  try {
+    await clearImage(config, `${mediaBase(config)}/media/test-tinted.png`, { frame: true });
+    const { data } = await sharp(made).raw().toBuffer({ resolveWithObject: true });
+    const alpha = (x, y) => data[(y * width + x) * 4 + 3];
+    assert.equal(alpha(110, 640), 0, "the tinted patch cleared");
+    assert.equal(alpha(20, 20), 0, "the backdrop cleared");
+    assert.equal(alpha(350, 400), 255, "the piece kept");
+    assert.ok(!(await Alert.exists({ key: "photo-patch:frame-v1-test-tinted.png" })), "a clean copy raises no alert");
+  } finally {
+    for (const file of [photo, made]) await rm(file, { force: true });
+  }
+});
+
+test("see-through copies: a patch of backdrop that could not be cleared tells the owner which photo", async () => {
+  // A grainy light patch of the backdrop beside the piece: too textured to clear, so it stays as a
+  // white blotch on the website's wall. Every copy is checked as it is made, and the owner told.
+  const dir = path.resolve(config.UPLOAD_DIR);
+  await mkdir(dir, { recursive: true });
+  const width = 600;
+  const height = 800;
+  const pixels = Buffer.alloc(width * height * 3, 255);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (x >= 250 && x < 450 && y >= 100 && y < 700) pixels.fill(40, (y * width + x) * 3, (y * width + x) * 3 + 3);
+      else if (x >= 60 && x < 160 && y >= 300 && y < 400) pixels.fill(228 + ((x * 7 + y * 13) % 5) * 5, (y * width + x) * 3, (y * width + x) * 3 + 3);
+    }
+  }
+  const photo = path.join(dir, "test-patch.png");
+  const made = path.join(dir, "frame-v1-test-patch.png");
+  await sharp(pixels, { raw: { width, height, channels: 3 } }).png().toFile(photo);
+  try {
+    await clearImage(config, `${mediaBase(config)}/media/test-patch.png`, { frame: true });
+    const alert = await Alert.findOne({ key: "photo-patch:frame-v1-test-patch.png" }).lean();
+    assert.ok(alert, "the owner is told");
+    assert.equal(alert.kind, "system");
+    assert.match(alert.detail, /frame-v1-test-patch\.png/);
+  } finally {
+    for (const file of [photo, made]) await rm(file, { force: true });
   }
 });
 

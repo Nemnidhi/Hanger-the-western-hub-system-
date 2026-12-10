@@ -7,6 +7,7 @@ import { Style, getSettings } from "../models/index.js";
 import { StudioJob } from "../models/Studio.js";
 import { shopCatalog } from "./shop.js";
 import { mediaBase, mediaFile } from "../studio/studio.js";
+import { raiseAlert } from "../alerts/alerts.js";
 
 // The website's home page showcase: "the rail" (the pieces in stock hanging side by side on one rail,
 // from the photo studio's cut-outs, which keep the hanger) and "Try the Look" (the AI model photos
@@ -108,12 +109,32 @@ async function onWhite(file, width) {
 // One see-through copy at a time: the server has one processor, and the shop's own requests come first.
 let clearing = Promise.resolve();
 
-/** makeClear (clear.js) on a thread of its own; settles when the thread ends, made or not. */
+/** makeClear (clear.js) on a thread of its own; settles when the thread ends, with what it reported ({} if nothing). */
 function makeClearOffThread(file, out, none, frame) {
   return new Promise((resolve) => {
+    let made = {};
     const worker = new Worker(new URL("./clear-worker.js", import.meta.url), { workerData: { file, out, none, frame } });
+    worker.on("message", (message) => (made = message || {}));
     worker.on("error", () => {});
-    worker.on("exit", resolve);
+    worker.on("exit", () => resolve(made));
+  });
+}
+
+/**
+ * A see-through copy that kept a patch of its backdrop (a white blotch beside the model on the website):
+ * the owner is told which piece, to look at it. The check runs on every copy as it is made.
+ */
+async function reportPatch(config, source, name, patch) {
+  if (!(patch >= 0.003) || !config.TENANT_ID) return;
+  const tenantId = config.TENANT_ID;
+  const style = await Style.findOne({ tenantId, images: mongoose.trusted({ $regex: source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") }) }, { code: 1, name: 1 }).lean();
+  const which = style ? `${style.code} (${style.name})` : "a piece";
+  await raiseAlert({
+    tenantId,
+    key: `photo-patch:${name}`,
+    kind: "system",
+    title: `A website photo of ${which} may show a white patch`,
+    detail: `Its see-through copy for the rail and the 360° view kept a patch of the white backdrop (${(patch * 100).toFixed(1)}% of the photo): it shows as a white blotch beside the model. Look at it on the website: ${mediaBase(config)}/media/${name}. If it shows, replace or remake that photo in Catalogue.`,
   });
 }
 
@@ -148,7 +169,7 @@ export async function clearImage(config, url, { wait = true, frame = false } = {
   if (ready) return ready;
   if (await exists(none)) return "";
   if (!making.has(out)) {
-    const work = (clearing = clearing.then(() => makeClearOffThread(media.file, out, none, frame)).catch(() => {})).finally(() => making.delete(out));
+    const work = (clearing = clearing.then(() => makeClearOffThread(media.file, out, none, frame)).then((made) => reportPatch(config, media.name, name, made?.patch)).catch(() => {})).finally(() => making.delete(out));
     making.set(out, work);
   }
   if (!wait) return "";
