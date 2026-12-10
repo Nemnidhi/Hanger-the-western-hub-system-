@@ -114,6 +114,18 @@ const studioJobSchema = new mongoose.Schema(
       ),
       default: null,
     },
+    // What staff said the piece is (New piece): "top", "bottom", "dress", "set" (a co-ord) or "layer" (a
+    // jacket, shrug...). The model photos dress the model to suit (a top over plain bottoms, a set worn
+    // whole) and the write-up's category follows it. "" = not said (older jobs, bulk import).
+    pieceType: { type: String, enum: ["", "top", "bottom", "dress", "set", "layer"], default: "" },
+    // Other colours of the same design, given with the New piece: each a name and a photo of that colour.
+    // When the piece is applied to a style, one "Add colours" job per colour starts from its photos.
+    colours: {
+      type: [new mongoose.Schema({ colour: { type: String, required: true, maxlength: 40 }, image: { type: String, required: true, maxlength: 500 } }, { _id: false })],
+      default: [],
+    },
+    colourJobs: { type: [ObjectId], default: [] },
+    colourError: { type: String, default: "" },
     appliedTo: { type: ObjectId, ref: "Style", default: null },
     appliedAt: { type: Date, default: null },
     createdBy: { type: String, default: "" },

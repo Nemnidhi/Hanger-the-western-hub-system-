@@ -25,9 +25,20 @@ const DEFAULT_LOOK =
 /** When the supplier's picture shows the design in several colours: which one to make. */
 const colourLine = (colour) => (colour ? `The reference may show this design in several colours: show only the ${colour} version, exactly as that one looks in the reference.` : "");
 
-export function modelPrompt({ pose = "standing", hasBack = false, notes = "", look = "", colour = "" }) {
+// What the piece is, as staff said: a top sold alone must not look as if it came with bottoms, and a
+// co-ord set is worn whole, every part exactly as photographed.
+const PIECE_LINES = {
+  top: "The piece for sale is a TOP only. Style the model in plain, simple bottoms in a quiet neutral (plain off-white, beige or black trousers or jeans) that do not draw attention; nothing that could look like part of the piece.",
+  bottom: "The piece for sale is a BOTTOM only (trousers, skirt or shorts). Style the model in a plain, simple fitted top in a quiet neutral that does not draw attention; nothing that could look like part of the piece.",
+  dress: "The piece for sale is a dress (one piece): the model wears just this dress, nothing over it.",
+  set: "The piece for sale is a CO-ORD SET: every garment in the reference (the top and the bottom, and any jacket or shrug) belongs to it. The model wears all of them together, each exactly as in the reference, and nothing else over them.",
+  layer: "The piece for sale is an outer layer (a jacket, shrug, cardigan or cape). The model wears it over a plain, simple top and trousers in a quiet neutral that do not draw attention.",
+};
+
+export function modelPrompt({ pose = "standing", hasBack = false, notes = "", look = "", colour = "", piece = "" }) {
   return [
     `The reference photo${hasBack ? "s show" : " shows"} one garment from a women's fashion boutique${hasBack ? " (first photo: the front, second: the back)" : ""}.`,
+    PIECE_LINES[piece] || "",
     colourLine(colour),
     `Create a photorealistic, high-end fashion e-commerce photo, the kind a premium Indian fashion label puts on its website, of this exact garment worn by ${look || DEFAULT_LOOK}, full length, ${POSE_WORDS[pose] || POSE_WORDS.standing}.`,
     `Keep the garment exactly as in the reference: the same colour${colour ? ` (${colour})` : ""}, print or pattern, fabric texture, neckline, sleeves, length, buttons, trims and fit. Do not add or remove any detail.`,
@@ -100,8 +111,8 @@ export function geminiFromConfig(config, fetchImpl = fetch) {
   return {
     name: "gemini",
     /** Returns { buffer, mediaType } for one model photo from `images` ([front, back?]). */
-    model({ images, pose, notes = "", look = "", colour = "" }) {
-      return generate(modelPrompt({ pose, hasBack: images.length > 1, notes, look, colour }), images);
+    model({ images, pose, notes = "", look = "", colour = "", piece = "" }) {
+      return generate(modelPrompt({ pose, hasBack: images.length > 1, notes, look, colour, piece }), images);
     },
     /** A product photo with no model: part "top" / "bottom" of a set on its own, or "detail" (a close-up). */
     product({ images, part = "top", notes = "", colour = "" }) {

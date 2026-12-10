@@ -252,6 +252,12 @@ a.btn { text-decoration: none; }
 .shot-add { display: grid; place-items: center; aspect-ratio: 4 / 5; border: 1.5px dashed var(--border); border-radius: 8px; cursor: pointer; text-align: center; font-size: 12px; padding: 6px; color: var(--muted); }
 .shot-add:hover { border-color: var(--accent); color: var(--text); }
 .shot-add input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.shot-add-two { display: flex; flex-direction: column; justify-content: center; align-items: stretch; gap: 6px; cursor: default; }
+.shot-add-two .btn, .colour-row label.btn { position: relative; overflow: hidden; cursor: pointer; }
+.shot-add-two .btn input, .colour-row label.btn input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.colour-row { align-items: center; gap: 6px; margin-bottom: 6px; }
+.colour-thumb { width: 44px; height: 55px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); }
+.colour-thumb.empty { display: inline-block; border-style: dashed; }
 .studio textarea.input { resize: vertical; font: inherit; }
 .studio-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .studio-list button { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: 8px; padding: 6px; cursor: pointer; color: var(--text); }

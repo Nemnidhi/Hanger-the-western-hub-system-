@@ -11,6 +11,23 @@ import type { ColourCheck, Style, StudioCopy, StudioJob, StudioKind, StudioReady
 
 const KIND_LABEL: Record<StudioKind, string> = { white: "Clean white", studio: "Brand backdrop", model: "On a model (AI)", ghost: "Ghost mannequin (AI)", product: "Product photo (AI)" };
 const DEFAULT_EXTRAS = { model: true, modelCount: 2, ghost: false, separates: false, detail: false, piece: false };
+
+/** What a piece is: the model photos dress the model to suit, and the write-up's category follows. */
+type PieceType = "top" | "bottom" | "dress" | "set" | "layer";
+const PIECE_TYPES: { value: PieceType; label: string; hint: string }[] = [
+  { value: "top", label: "Top", hint: "Sold alone: the model wears plain, quiet bottoms that don't look part of it." },
+  { value: "bottom", label: "Bottom", hint: "Trousers, skirt or shorts, sold alone: the model wears a plain, quiet top." },
+  { value: "dress", label: "Dress", hint: "One piece: the model wears just the dress." },
+  { value: "set", label: "Co-ord set", hint: "Sold together: the model wears every part exactly as photographed. The top and the bottom alone are ticked below." },
+  { value: "layer", label: "Jacket / layer", hint: "A jacket, shrug, cardigan or cape: worn over a plain top and trousers." },
+];
+
+/** One other colour of the piece on New piece: its name and a photo of it (uploaded). */
+interface ColourRow {
+  id: number;
+  colour: string;
+  url: string;
+}
 const CATEGORIES = ["dresses", "tops", "shirts", "t-shirts", "trousers", "jeans", "skirts", "shorts", "co-ords", "jumpsuits", "jackets", "cardigans", "shrugs", "other"];
 const ago = (iso: string) => {
   const minutes = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
@@ -222,6 +239,11 @@ function CropDialog({ file, onDone, onCancel, onMore, heading, hint, moreLabel }
 
 function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: StudioReady | undefined; onStarted: (job: StudioJob) => void }) {
   const [photos, setPhotos] = useState<string[]>([]);
+  const [pieceType, setPieceType] = useState<PieceType | "">("");
+  const [colours, setColours] = useState<ColourRow[]>([]);
+  const nextColour = useRef(1);
+  const [colourCrop, setColourCrop] = useState<{ file: File; id: number } | null>(null);
+  const [colourBusy, setColourBusy] = useState(0);
   const [notes, setNotes] = useState("");
   const [styleId, setStyleId] = useState("");
   const [extras, setExtras] = useState(DEFAULT_EXTRAS);
@@ -232,7 +254,11 @@ function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: Studio
   const shots = extras.model ? extras.modelCount : 0;
   const suggested = suggestShots(ready, { price: Number(price) || 0, pieces: Number(pieces) || 0, photos: photos.length, engine: chosenEngine });
   const productShots = (extras.separates ? 2 : 0) + (extras.detail ? 1 : 0) + (extras.piece ? 1 : 0);
-  const estimate = studioEstimate(ready, { photos: photos.length || 1, shots, engine: chosenEngine }) + productShots * (ready?.prices?.gemini ?? 0);
+  // Each other colour remakes the piece's whole-piece photos (model photos, the piece alone, a ghost; up to 6) by Gemini, plus its write-up.
+  const colourPhotos = Math.min(6, shots + (extras.piece ? 1 : 0) + (extras.ghost ? 1 : 0));
+  const namedColours = colours.filter((row) => row.url && row.colour.trim());
+  const colourCost = namedColours.length * (colourPhotos * (ready?.prices?.gemini ?? 0) + (ready?.prices?.copy ?? 0));
+  const estimate = studioEstimate(ready, { photos: photos.length || 1, shots, engine: chosenEngine }) + productShots * (ready?.prices?.gemini ?? 0) + colourCost;
   const limit = ready?.monthlyLimit || 0;
   const spent = ready?.spentThisMonth || 0;
   const pickStyle = (id: string) => {
@@ -254,7 +280,7 @@ function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: Studio
   // The photos as chosen (before shrinking), so a crop is cut from the full-size original.
   const originals = useRef(new Map<string, File>());
 
-  async function add(files: FileList | null) {
+  async function add(files: File[] | FileList | null) {
     if (!files?.length) return;
     if (preorder) {
       setCropping({ file: files[0], index: -1 });
@@ -309,9 +335,42 @@ function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: Studio
     setCropping({ file, index });
   }
 
+  const choosePieceType = (value: PieceType) => {
+    setPieceType(value);
+    // A co-ord set: its top and its bottom each on their own too (Gemini), unless staff untick it.
+    if (ready?.prices?.gemini != null) setExtras((now) => ({ ...now, separates: value === "set" }));
+  };
+
+  const changeColour = (id: number, change: Partial<ColourRow>) => setColours((list) => list.map((row) => (row.id === id ? { ...row, ...change } : row)));
+  const colourFiles = useRef(new Map<number, File>());
+  async function colourPhoto(id: number, file: File | undefined) {
+    if (!file) return;
+    setColourBusy((count) => count + 1);
+    setError("");
+    try {
+      colourFiles.current.set(id, file);
+      changeColour(id, { url: await uploadPhoto(file) });
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setColourBusy((count) => count - 1);
+    }
+  }
+
   const start = () =>
     run(async () => {
-      const body = { images: photos, notes: notes.trim(), extras: { model: shots > 0 || chosenEngine === "compare", modelCount: shots, modelEngine: chosenEngine, ghost: extras.ghost, separates: extras.separates, detail: extras.detail, piece: extras.piece }, preorder, ...(styleId ? { styleId } : {}) };
+      if (!pieceType) throw new Error("Choose what the piece is first (top, bottom, dress, co-ord set or jacket).");
+      const unnamed = colours.find((row) => row.url && !row.colour.trim());
+      if (unnamed) throw new Error("Type the name of each other colour (like black or navy), or remove it.");
+      const body = {
+        images: photos,
+        notes: notes.trim(),
+        extras: { model: shots > 0 || chosenEngine === "compare", modelCount: shots, modelEngine: chosenEngine, ghost: extras.ghost, separates: extras.separates, detail: extras.detail, piece: extras.piece },
+        preorder,
+        pieceType,
+        colours: namedColours.map((row) => ({ colour: row.colour.trim(), image: row.url })),
+        ...(styleId ? { styleId } : {}),
+      };
       const { job } = await api<{ job: StudioJob }>("/api/studio/jobs", { method: "POST", body });
       setPhotos([]);
       setNotes("");
@@ -320,12 +379,25 @@ function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: Studio
       setPrice("");
       setPieces("");
       setPreorder(false);
+      setPieceType("");
+      setColours([]);
       onStarted(job);
     });
 
   return (
     <section className="card">
       <h2>New piece</h2>
+      <div className="field">
+        <label>What is this piece?</label>
+        <div className="chips" role="radiogroup" aria-label="What is this piece?">
+          {PIECE_TYPES.map((type) => (
+            <button key={type.value} type="button" role="radio" aria-checked={pieceType === type.value} className={`chip${pieceType === type.value ? " on" : ""}`} onClick={() => choosePieceType(type.value)}>
+              {type.label}
+            </button>
+          ))}
+        </div>
+        <p className="muted small-text">{PIECE_TYPES.find((type) => type.value === pieceType)?.hint || "Choose one: the model photos and the write-up follow it."}</p>
+      </div>
       <label className="check">
         <input type="checkbox" checked={preorder} onChange={(event) => setPreorder(event.target.checked)} disabled={Boolean(styleId)} /> From a supplier&apos;s photo (pre-order, before the pieces arrive)
       </label>
@@ -365,13 +437,27 @@ function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: Studio
           </figure>
         ))}
         {photos.length < 4 && (
-          <label className="shot-add">
-            <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" {...(preorder ? {} : { capture: "environment" as const })} multiple={!preorder} onChange={(event) => add(event.target.files)} />
-            <span>{uploading ? "Uploading…" : photos.length === 0 ? "+ Front photo" : photos.length === 1 ? "+ Back photo" : "+ A detail"}</span>
-          </label>
+          <div className="shot-add shot-add-two">
+            <span>{uploading ? "Uploading…" : photos.length === 0 ? "Front photo" : photos.length === 1 ? "Back photo" : "A detail"}</span>
+            {!preorder && (
+              <label className="btn small">
+                <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(event) => (void add(event.target.files ? [...event.target.files] : null), (event.target.value = ""))} />
+                Take photo
+              </label>
+            )}
+            <label className="btn small">
+              <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" multiple={!preorder} onChange={(event) => (void add(event.target.files ? [...event.target.files] : null), (event.target.value = ""))} />
+              From gallery
+            </label>
+          </div>
         )}
       </div>
-      <p className="muted small-text">Two photos: the front, then the back. Plain light, the whole piece in frame; a hanger or a flat surface is fine. You get a clean white photo of each, the brand backdrop, and the model shots below.</p>
+      {photos.length >= 2 && (
+        <button type="button" className="btn small" onClick={() => setPhotos((list) => [list[1], list[0], ...list.slice(2)])}>
+          Swap front and back
+        </button>
+      )}
+      <p className="muted small-text">Two photos: the front, then the back (take them now, or pick both from the gallery at once). Plain light, the whole piece in frame; a hanger or a flat surface is fine. You get a clean white photo of each, the brand backdrop, and the model shots below.</p>
       <div className="field">
         <label htmlFor="studio-notes">Notes for the write-up</label>
         <textarea id="studio-notes" className="input" rows={2} value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Fabric, lining, stretch, price, anything the photo can't show" maxLength={600} />
@@ -439,8 +525,61 @@ function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: Studio
           </label>
         </>
       )}
+      {ready?.prices?.gemini != null && !styleId && (
+        <div className="field">
+          <label>Other colours of this piece (optional)</label>
+          <p className="muted small-text">
+            The same design in more colours? Add each: its name and a photo of it (one picture showing several colours is fine: crop the one). When you apply this piece, each colour gets its own photos made from this piece&apos;s model and piece-alone photos (same model and pose) and becomes a draft at this piece&apos;s price and sizes, shown on the website as colour choices.
+          </p>
+          {colourCrop && (
+            <CropDialog
+              file={colourCrop.file}
+              heading="Crop this colour"
+              hint="Drag a box round this colour of the piece only (nothing of the other colours)."
+              onCancel={() => setColourCrop(null)}
+              onDone={(file) => {
+                const { id } = colourCrop;
+                setColourCrop(null);
+                void colourPhoto(id, file);
+              }}
+            />
+          )}
+          {colours.map((row) => (
+            <div key={row.id} className="row wrap colour-row">
+              {row.url ? <img className="colour-thumb" src={row.url} alt={`The ${row.colour || "new"} colour`} /> : <span className="colour-thumb empty" />}
+              <input className="input auto" value={row.colour} onChange={(event) => changeColour(row.id, { colour: event.target.value.replace(/[^\p{L} -]/gu, "") })} placeholder="Colour, like black" maxLength={40} aria-label="Colour name" />
+              <label className="btn small">
+                <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(event) => (void colourPhoto(row.id, event.target.files?.[0]), (event.target.value = ""))} />
+                Take photo
+              </label>
+              <label className="btn small">
+                <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => (void colourPhoto(row.id, event.target.files?.[0]), (event.target.value = ""))} />
+                From gallery
+              </label>
+              {row.url && colourFiles.current.get(row.id) && (
+                <button type="button" className="btn small" onClick={() => setColourCrop({ file: colourFiles.current.get(row.id)!, id: row.id })}>
+                  Crop
+                </button>
+              )}
+              <button type="button" className="btn small" onClick={() => setColours((list) => list.filter((item) => item.id !== row.id))} aria-label="Remove this colour">
+                ×
+              </button>
+            </div>
+          ))}
+          {colours.length < 8 && (
+            <button type="button" className="btn small" onClick={() => setColours((list) => [...list, { id: nextColour.current++, colour: "", url: "" }])}>
+              + Add a colour
+            </button>
+          )}
+          {namedColours.length > 0 && (
+            <p className="muted small-text">
+              {namedColours.length} colour{namedColours.length === 1 ? "" : "s"}: about {rs(colourCost)} ({colourPhotos} photo{colourPhotos === 1 ? "" : "s"} each{colourPhotos === 0 ? ": choose model photos or the piece alone, or none can be made" : ""}), included in the total above.
+            </p>
+          )}
+        </div>
+      )}
       <Notice>{error}</Notice>
-      <button className="btn primary" onClick={start} disabled={busy || uploading || !photos.length}>
+      <button className="btn primary" onClick={start} disabled={busy || uploading || colourBusy > 0 || !photos.length || !pieceType}>
         Make photos and write-up
       </button>
     </section>
@@ -1028,8 +1167,13 @@ function JobView({ job, styles, canWrite, canEditStyles, onChanged, usdInr }: { 
         hashtags: tags.slice(0, 30),
         attributes: { colour: draft.colour.trim(), fabric: draft.fabric.trim(), pattern: draft.pattern.trim(), fit: draft.fit.trim(), neckline: draft.neckline.trim(), sleeve: draft.sleeve.trim(), occasion: draft.occasion.split(",").map((item) => item.trim()).filter(Boolean).slice(0, 6) },
       };
-      const result = await api<{ style: { code: string; status: string } }>(`/api/studio/jobs/${job._id}/apply`, { method: "POST", body });
-      setDone(`Applied to ${result.style.code}${result.style.status === "draft" ? " (a draft: add stock and put it live in the catalogue)" : ""}.`);
+      const result = await api<{ style: { code: string; status: string }; colours?: { started: number; error: string } }>(`/api/studio/jobs/${job._id}/apply`, { method: "POST", body });
+      const colourNote = result.colours?.started
+        ? ` Its ${result.colours.started} other colour${result.colours.started === 1 ? " is" : "s are"} being made: each becomes a draft piece in its design group (see the jobs list).`
+        : result.colours?.error
+          ? ` The other colours were not started: ${result.colours.error}`
+          : "";
+      setDone(`Applied to ${result.style.code}${result.style.status === "draft" ? " (a draft: add stock and put it live in the catalogue)" : ""}.${colourNote}`);
       onChanged();
     });
 

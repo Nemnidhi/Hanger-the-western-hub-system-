@@ -6,7 +6,7 @@ import { can } from "../auth/permissions.js";
 import { audit } from "../audit.js";
 import { StudioJob, getSettings } from "../models/index.js";
 import { httpError, parseBody, route } from "./validate.js";
-import { addPieceShot, applyStudioJob, colourOptions, remakeShot, retryStudioJob, startColourJobs, startStudioJob, studioStatus } from "../studio/studio.js";
+import { addPieceShot, applyStudioJob, colourOptions, remakeShot, retryStudioJob, startColourJobs, startJobColours, startStudioJob, studioStatus } from "../studio/studio.js";
 import { CATEGORIES } from "../studio/copywriter.js";
 
 // The photo studio for the staff app: start a job from uploaded photos, follow it, try failed parts
@@ -14,6 +14,7 @@ import { CATEGORIES } from "../studio/copywriter.js";
 
 const id = z.string().refine((value) => mongoose.isValidObjectId(value), "an id");
 const word = z.string().trim().max(60);
+const colourWord = z.string().trim().min(2).max(40).regex(/^[\p{L} -]+$/u, "a colour name in words, like black or camel");
 
 export function createStudioRouter({ config, services }) {
   const router = express.Router();
@@ -54,6 +55,10 @@ export function createStudioRouter({ config, services }) {
           .default({ model: false, modelCount: 1, ghost: false }),
         // plain: false = no cut-out photos (white, backdrop), for a supplier's collage.
         plain: z.boolean().default(true),
+        // What the piece is (the model photos and the write-up follow it), and its other colours: each a
+        // name and a photo of that colour, made from this piece's photos once it is applied to a style.
+        pieceType: z.enum(["", "top", "bottom", "dress", "set", "layer"]).default(""),
+        colours: z.array(z.object({ colour: colourWord, image: z.string().max(500) })).max(8).default([]),
         // Bulk import from a supplier's pictures: make the draft style by itself when the photos are done.
         // colour + design: one of several colours shown in the same picture, each its own piece.
         draft: z
@@ -68,8 +73,8 @@ export function createStudioRouter({ config, services }) {
     );
     const settings = await getSettings(tenantId);
     const extras = { ...body.extras, plain: body.plain, modelEngine: body.extras.modelEngine || settings.studio?.modelEngine || "gemini" };
-    const job = await startStudioJob({ tenantId, config, services, sources: body.images, notes: body.notes, extras, styleId: body.styleId || null, preorder: body.preorder, draft: body.draft || null, by: req.user?.name || "" });
-    await audit({ req, action: "studio.start", meta: { studioJobId: job._id, photos: body.images.length, extras: body.extras, plain: body.plain, draft: Boolean(body.draft) } });
+    const job = await startStudioJob({ tenantId, config, services, sources: body.images, notes: body.notes, extras, styleId: body.styleId || null, preorder: body.preorder, draft: body.draft || null, pieceType: body.pieceType, colours: body.colours, by: req.user?.name || "" });
+    await audit({ req, action: "studio.start", meta: { studioJobId: job._id, photos: body.images.length, extras: body.extras, plain: body.plain, draft: Boolean(body.draft), pieceType: body.pieceType, colours: body.colours.map((row) => row.colour) } });
     res.status(201).json({ job: job.toJSON() });
   }));
 
@@ -147,7 +152,10 @@ export function createStudioRouter({ config, services }) {
     const { styleId, newStyle, images, ...fields } = body;
     const style = await applyStudioJob({ tenantId, job, styleId, newStyle: newStyle && { code: newStyle.code, sizes: newStyle.sizes, pricePaise: Math.round(newStyle.price * 100) }, images, fields });
     await audit({ req, action: "studio.apply", meta: { studioJobId: job._id, styleId: style._id, created: Boolean(newStyle), photos: images.length } });
-    res.json({ style: { _id: style._id, code: style.code, name: style.name, status: style.status } });
+    // The other colours given with the piece start now, from the photos just put on it.
+    const colours = await startJobColours({ tenantId, config, services, job, style, by: req.user?.name || "" });
+    if (colours.started) await audit({ req, action: "studio.colours", meta: { styleId: style._id, colours: job.colours.map((row) => row.colour), studioJobId: job._id } });
+    res.json({ style: { _id: style._id, code: style.code, name: style.name, status: style.status }, colours });
   }));
 
   return router;

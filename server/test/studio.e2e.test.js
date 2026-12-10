@@ -13,6 +13,7 @@ import { createStyle } from "../src/commerce/catalog.js";
 import { createSession } from "../src/auth/sessions.js";
 import { hashPassword } from "../src/security/password.js";
 import { RetryableError } from "../src/jobs/queue.js";
+import { modelPrompt } from "../src/studio/gemini.js";
 import sharp from "sharp";
 import { Location, Settings, Sku, Style, StudioJob, User } from "../src/models/index.js";
 import { apiClient, clearCollections, connectTestDb, listen, testConfig } from "./helpers.js";
@@ -589,4 +590,72 @@ test("add colours to a live piece: each boxed colour recolours the piece's own p
   const draftAfter = await Style.findById(camelDraft._id).lean();
   assert.deepEqual(draftAfter.images, [after.outputs[0].url, camel.outputs[1].url]);
   assert.equal((await client(`/api/studio/jobs/${black._id}/remake`, { method: "POST", body: { key: "nope" } })).status, 404);
+});
+
+test("New piece: staff say what the piece is (the model photos and write-up follow it) and give its other colours, made once it is applied", async () => {
+  const knit = (main) => sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400"><rect width="100%" height="100%" fill="#ffffff"/><rect x="80" y="60" width="140" height="280" fill="${main}"/></svg>`)).jpeg().toBuffer();
+  async function send(buffer) {
+    const response = await fetch(`${baseUrl}/api/uploads`, { method: "POST", headers: { "x-hanger-app": "1", "content-type": "image/jpeg", cookie: api.cookie() }, body: buffer });
+    assert.equal(response.status, 201);
+    return (await response.json()).url;
+  }
+  const calls = { model: [], recolour: [] };
+  app.server.close();
+  app = start({
+    ...createServices(config),
+    studioImages: fakeImages,
+    copywriter: fakeCopywriter,
+    studioGemini: {
+      name: "gemini",
+      async model({ pose, piece }) { calls.model.push({ pose, piece }); return { buffer: await knit("#7a1f2b"), mediaType: "image/jpeg" }; },
+      async product() { return { buffer: await knit("#7a1f2b"), mediaType: "image/jpeg" }; },
+      async recolour({ colour, alone }) { calls.recolour.push({ colour, alone }); return { buffer: await knit("#1b1b1d"), mediaType: "image/jpeg" }; },
+    },
+  });
+  baseUrl = await listen(app.server);
+  const client = apiClient(baseUrl);
+  client.setCookie(api.cookie());
+
+  // The prompt: a top sold alone is worn over plain bottoms; a set is worn whole.
+  assert.match(modelPrompt({ piece: "top" }), /TOP only.*plain, simple bottoms/s);
+  assert.match(modelPrompt({ piece: "set" }), /CO-ORD SET: every garment/);
+  assert.doesNotMatch(modelPrompt({}), /TOP only|CO-ORD SET/);
+
+  const front = await send(await knit("#7a1f2b"));
+  const blackBox = await send(await knit("#1b1b1d"));
+  const body = { images: [front], pieceType: "top", extras: { model: true, modelCount: 1, piece: true }, colours: [{ colour: "Black", image: blackBox }] };
+  assert.equal((await client("/api/studio/jobs", { method: "POST", body: { ...body, colours: [{ colour: "black", image: blackBox }, { colour: "Black", image: blackBox }] } })).status, 400, "a colour twice is refused");
+  assert.equal((await client("/api/studio/jobs", { method: "POST", body: { ...body, colours: [{ colour: "black", image: "https://elsewhere.test/x.jpg" }] } })).status, 400, "only the shop's own uploads");
+  const started = await client("/api/studio/jobs", { method: "POST", body });
+  assert.equal(started.status, 201, JSON.stringify(started.data));
+  assert.equal(started.data.job.pieceType, "top");
+  assert.deepEqual(started.data.job.colours, [{ colour: "black", image: blackBox }]);
+  await drain(app.handlers, { now });
+
+  assert.deepEqual(calls.model.map((call) => call.piece), ["top"], "Gemini is told it is a top");
+  const job = await StudioJob.findById(started.data.job._id).lean();
+  // The writer is told, and its category follows: the stand-in writer said "dresses", a top is filed under tops.
+  assert.ok(behaviour.calls.some((call) => /this is a top, sold on its own/.test(call.context?.notes || "")));
+  assert.equal(job.copy.category, "tops");
+  assert.equal(job.copy.outfitPart, "top");
+  assert.equal(calls.recolour.length, 0, "no colour made before the piece is applied");
+
+  const made = job.outputs.filter((output) => output.status === "done" && ["model", "product"].includes(output.kind)).map((output) => output.url);
+  assert.equal(made.length, 2);
+  const applied = await client(`/api/studio/jobs/${job._id}/apply`, { method: "POST", body: { newStyle: { code: "TOP-050", sizes: ["S", "M"], price: 1499 }, images: made, category: "tops", attributes: { colour: "wine" } } });
+  assert.equal(applied.status, 200, JSON.stringify(applied.data));
+  assert.deepEqual(applied.data.colours, { started: 1, error: "" });
+  await drain(app.handlers, { now });
+  assert.deepEqual(calls.recolour.map((call) => [call.colour, call.alone]), [["black", false], ["black", true]], "the model photo and the piece alone, in black");
+  const top = await Style.findOne({ code: "TOP-050" }).lean();
+  assert.ok(top.design, "the piece starts a design group");
+  const black = await Style.findOne({ design: top.design, _id: mongoose.trusted({ $ne: top._id }) }).lean();
+  assert.ok(black, "the black one is a draft in the same design group");
+  assert.equal(black.pricePaise, 149900);
+  assert.equal(black.attributes.colour, "black");
+  // Applied again: the colours are not started twice.
+  const again = await client(`/api/studio/jobs/${job._id}/apply`, { method: "POST", body: { styleId: String(top._id), images: made } });
+  assert.equal(again.status, 200, JSON.stringify(again.data));
+  assert.equal(again.data.colours.started, 0);
+  assert.equal(await StudioJob.countDocuments({ "recolour.fromStyleId": top._id }), 1);
 });

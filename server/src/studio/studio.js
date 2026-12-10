@@ -187,10 +187,16 @@ export function studioPlan({ sources = 1, extras = {} }) {
 }
 
 /** Starts a studio job: the photos staff uploaded, their notes, and which extra AI shots they want. */
-export async function startStudioJob({ tenantId, config, services, sources, notes = "", extras = {}, styleId = null, preorder = false, draft = null, by = "", now = new Date() }) {
-  for (const url of sources) {
+export async function startStudioJob({ tenantId, config, services, sources, notes = "", extras = {}, styleId = null, preorder = false, draft = null, pieceType = "", colours = [], by = "", now = new Date() }) {
+  for (const url of [...sources, ...colours.map((row) => row.image)]) {
     const media = mediaFile(config, url);
     if (!media || !(await stat(media.file).catch(() => null))) throw fail(400, "Upload the photos here first (they must be the shop's own uploads).", "BAD_SOURCE");
+  }
+  if (colours.length) {
+    if (draft) throw fail(400, "A bulk-import piece gives its colours in the import itself.", "BAD_DRAFT");
+    if (!services.studioGemini?.recolour) throw fail(409, "Other colours need Gemini connected.", "NOT_CONNECTED");
+    const names = colours.map((row) => row.colour.trim().toLowerCase());
+    if (new Set(names).size < names.length) throw fail(400, "A colour is there twice.", "DUPLICATE_COLOUR");
   }
   if (styleId && !(await Style.exists({ _id: styleId, tenantId }))) throw fail(404, "Style not found", "NOT_FOUND");
   const plan = studioPlan({ sources: sources.length, extras });
@@ -209,7 +215,7 @@ export async function startStudioJob({ tenantId, config, services, sources, note
   return withTransaction(async (session) => {
     const [job] = await StudioJob.create(
       [{
-        tenantId, sources, notes, styleId, preorder, createdBy: by,
+        tenantId, sources, notes, styleId, preorder, createdBy: by, pieceType, colours: colours.map((row) => ({ colour: row.colour.trim().toLowerCase(), image: row.image })),
         ...(draft ? { draft: { sizes: draft.sizes, colour: draft.colour || "", design: draft.design || "", state: "waiting" } } : {}),
         outputs: plan.map((shot) => {
           const ready = Boolean(routeFor(shot, services));
@@ -368,6 +374,29 @@ export async function startColourJobs({ tenantId, config, services, styleId, col
 }
 
 /**
+ * The other colours given with a New piece, started once the piece is applied to a style: one "Add
+ * colours" job per colour, recolouring the photos applied that show the piece whole (model photos, the
+ * piece alone, a ghost mannequin), up to 6. Started once; a refusal (the month's limit, no such photo)
+ * is kept on the job and returned, and never undoes the apply.
+ */
+export async function startJobColours({ tenantId, config, services, job, style, by = "" }) {
+  if (!job.colours?.length || job.colourJobs?.length) return { started: 0, error: "" };
+  const fresh = await StudioJob.findOne({ _id: job._id, tenantId }, { outputs: 1 }).lean();
+  const whole = new Set((fresh?.outputs || []).filter((output) => output.status === "done" && (output.kind === "model" || output.kind === "ghost" || (output.kind === "product" && output.part === "piece"))).map((output) => output.url));
+  const photos = style.images.filter((url) => whole.has(url)).slice(0, 6);
+  try {
+    if (!photos.length) throw fail(400, "The other colours are made from the piece's model photos or its piece-alone photo: put at least one on the piece, then use Add colours.", "NO_PHOTOS");
+    const jobs = await startColourJobs({ tenantId, config, services, styleId: style._id, colours: job.colours, photos, by });
+    await StudioJob.updateOne({ _id: job._id, tenantId }, { $set: { colourJobs: jobs.map((row) => row._id), colourError: "" } });
+    return { started: jobs.length, error: "" };
+  } catch (error) {
+    const message = error?.status ? error.message : "The other colours could not be started.";
+    await StudioJob.updateOne({ _id: job._id, tenantId }, { $set: { colourError: message } });
+    return { started: 0, error: `${message} Add them from Add colours instead.` };
+  }
+}
+
+/**
  * "Add colours": makes one photo again (staff did not like its colour or look), within the month's
  * studio limit. The new photo replaces the old one, also on the draft piece when it is already made.
  */
@@ -473,7 +502,7 @@ export function createStudioHandlers({ config, services }) {
           if (job.sources[1]) images.push(await readSource(config, job.sources[1]));
           made = output.kind === "product"
             ? await studioGemini.product({ images, part: output.part || "top", notes: job.notes, colour: job.draft?.colour || "" })
-            : await studioGemini.model({ images, pose: output.pose || "standing", notes: job.notes, look: settings.studio?.modelLook || "", colour: job.draft?.colour || "" });
+            : await studioGemini.model({ images, pose: output.pose || "standing", notes: job.notes, look: settings.studio?.modelLook || "", colour: job.draft?.colour || "", piece: job.pieceType || "" });
         } else {
           made = await studioImages.render({ image: source, kind: output.kind, backdrop: settings.studio?.backdrop, pose: output.pose || "standing" });
         }
@@ -523,8 +552,9 @@ export function createStudioHandlers({ config, services }) {
         const sizes = style ? (await Sku.find({ tenantId, styleId: style._id }).lean()).map((sku) => sku.size) : [];
         const { usage, ...copy } = await copywriter.write({
           images,
-          context: { brandName: settings.brandName, city: settings.brand?.city || "", line: settings.brand?.line || "", voice: settings.studio?.voice, hashtags: settings.studio?.hashtags || [], notes: [job.notes, job.draft?.colour ? `Write about the ${job.draft.colour} one only (the photo may show the design in other colours too).` : "", job.preorder ? PREORDER_NOTE : ""].filter(Boolean).join("\n"), styleName: style?.name || "", price: style ? rupees(style.pricePaise) : "", sizes },
+          context: { brandName: settings.brandName, city: settings.brand?.city || "", line: settings.brand?.line || "", voice: settings.studio?.voice, hashtags: settings.studio?.hashtags || [], notes: [job.notes, PIECE_NOTES[job.pieceType] || "", job.draft?.colour ? `Write about the ${job.draft.colour} one only (the photo may show the design in other colours too).` : "", job.preorder ? PREORDER_NOTE : ""].filter(Boolean).join("\n"), styleName: style?.name || "", price: style ? rupees(style.pricePaise) : "", sizes },
         });
+        Object.assign(copy, pieceFollows(job.pieceType, copy));
         await StudioJob.updateOne({ _id: jobId, tenantId }, { $set: { copy, copyStatus: "done", copyError: "", copyCostUsd: copyCostUsd(usage, usage?.model || config.STUDIO_COPY_MODEL) } });
       } catch (error) {
         await recordFailure({ tenantId, jobId, error, attempt: queued?.attempts ?? MAX_ATTEMPTS });
@@ -541,6 +571,28 @@ export function createStudioHandlers({ config, services }) {
  * earlier photos), the write-up, attributes and Instagram caption. With `newStyle` it makes a draft
  * style instead. Only photos from this studio job can be chosen.
  */
+// What the writer is told about the piece, as staff said what it is.
+const PIECE_NOTES = {
+  top: "Staff say: this is a top, sold on its own. Any bottoms in a photo are not part of it.",
+  bottom: "Staff say: this is a bottom (trousers, skirt or shorts), sold on its own. Any top in a photo is not part of it.",
+  dress: "Staff say: this is a dress.",
+  set: "Staff say: this is a co-ord set; every garment shown is part of it and sold together.",
+  layer: "Staff say: this is an outer layer (jacket, shrug, cardigan or cape), sold on its own.",
+};
+// The write-up's category and outfit part, kept in line with what staff said the piece is.
+const PIECE_KINDS = {
+  top: { part: "top", categories: ["tops", "shirts", "t-shirts"] },
+  bottom: { part: "bottom", categories: ["trousers", "jeans", "skirts", "shorts"] },
+  dress: { part: "dress", categories: ["dresses", "jumpsuits"] },
+  set: { part: "dress", categories: ["co-ords"] },
+  layer: { part: "layer", categories: ["jackets", "cardigans", "shrugs"] },
+};
+export function pieceFollows(pieceType, copy = {}) {
+  const kind = PIECE_KINDS[pieceType];
+  if (!kind) return {};
+  return { outfitPart: kind.part, category: kind.categories.includes(copy.category) ? copy.category : kind.categories[0] };
+}
+
 // What the writer is told for a pre-order, so the copy does not promise stock the shop does not have.
 export const PREORDER_NOTE = "Pre-order: the piece is not in the shop yet (shown from the supplier's photo). Do not say it is in stock. End the Instagram caption with 'Coming soon - DM to reserve yours.'";
 const PREORDER_LINE = "Coming soon - DM to reserve yours.";

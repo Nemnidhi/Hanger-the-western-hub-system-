@@ -352,6 +352,11 @@ export interface StudioJob {
   draft?: { sizes: string[]; colour?: string; design?: string; state: "waiting" | "making" | "made" | "failed"; styleId: string | null; error: string } | null;
   /** "Add colours": the live piece this colour's photos are recoloured from, and the box's colours. */
   recolour?: { fromStyleId: string; fromCode: string; swatch: string; accent: string } | null;
+  /** What staff said the piece is, and the other colours given with it (started when it is applied). */
+  pieceType?: "" | "top" | "bottom" | "dress" | "set" | "layer";
+  colours?: { colour: string; image: string }[];
+  colourJobs?: string[];
+  colourError?: string;
   copyError: string;
   copy: StudioCopy | null;
   appliedTo: string | null;
