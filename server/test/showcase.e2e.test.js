@@ -205,6 +205,35 @@ test("see-through copies: the white backdrop and its shadow go, a cream piece st
   }
 });
 
+test("see-through copies: a gap the piece encloses goes, but an evenly lit white panel of the piece stays", async () => {
+  // COR-015: a white tracksuit with black panels came out full of holes, its smooth white fabric
+  // taken for gaps. A real gap shows the backdrop, as light as it; the white fabric is darker.
+  const dir = path.resolve(config.UPLOAD_DIR);
+  await mkdir(dir, { recursive: true });
+  const width = 600;
+  const height = 800;
+  const pixels = Buffer.alloc(width * height * 3, 255);
+  const fill = (x0, y0, x1, y1, v) => {
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) pixels.fill(v, (y * width + x) * 3, (y * width + x) * 3 + 3);
+  };
+  fill(150, 100, 450, 650, 40); // the piece: black
+  fill(200, 150, 320, 300, 236); // a white panel on it, evenly lit, no colour
+  fill(350, 400, 410, 500, 255); // a gap through it to the white backdrop
+  const photo = path.join(dir, "test-white-panel.jpg");
+  const made = path.join(dir, "frame-v1-test-white-panel.png");
+  await sharp(pixels, { raw: { width, height, channels: 3 } }).jpeg({ quality: 95 }).toFile(photo);
+  try {
+    assert.equal(await clearImage(config, `${mediaBase(config)}/media/test-white-panel.jpg`, { frame: true }), `${mediaBase(config)}/media/frame-v1-test-white-panel.png`);
+    const { data } = await sharp(made).raw().toBuffer({ resolveWithObject: true });
+    const alpha = (x, y) => data[(y * width + x) * 4 + 3];
+    assert.equal(alpha(260, 225), 255, "the white panel kept");
+    assert.equal(alpha(380, 450), 0, "the gap cleared");
+    assert.equal(alpha(20, 20), 0, "the backdrop cleared");
+  } finally {
+    for (const file of [photo, made]) await rm(file, { force: true });
+  }
+});
+
 test("the rail hangs up to 12 of each category, so a new batch of one kind never pushes another off", async () => {
   const tenantId = config.TENANT_ID;
   await Settings.create({ tenantId, brandName: "The Hanger", onlineLocationCode: "ONL" });

@@ -25,6 +25,14 @@ export async function makeClear(file, out, none, { frame = false } = {}) {
   let { cleared } = found;
   // 2. Enclosed gaps (between a sleeve and the body, between the legs): backdrop grey that no step above
   // could reach, if big enough to be a gap and not so big it could be a grey piece itself.
+  // A gap shows the backdrop itself, so it is about as light as the backdrop: evenly lit white or grey
+  // fabric is colourless and smooth too, but darker (COR-015's white tracksuit, 15 to 25 below its
+  // backdrop, came out full of holes). The backdrop's lightness is the middle of what step 1 cleared.
+  // In the bottom tenth a darker gap is the floor's shadow between the feet, and still goes.
+  const sample = [];
+  for (let k = 0; k < cleared; k += 53) sample.push(lo(queue[k]));
+  sample.sort((a, b) => a - b);
+  const backdrop = sample[sample.length >> 1] ?? 255;
   const seen = new Uint8Array(w * h);
   const minGap = Math.round(w * h * 0.0015);
   const maxGap = Math.round(w * h * 0.06);
@@ -38,6 +46,13 @@ export async function makeClear(file, out, none, { frame = false } = {}) {
       for (const n of neighbours(i)) if (n >= 0 && !seen[n] && !clear[n] && grey(n) && close(i, n)) (seen[n] = 1), (queue[n0++] = n);
     }
     if (n0 < minGap || n0 > maxGap) continue;
+    let below = 0;
+    let rows = 0;
+    for (let k = 0; k < n0; k++) {
+      if (lo(queue[k]) < backdrop - 10) below++;
+      rows += Math.floor(queue[k] / w);
+    }
+    if (below * 2 > n0 && rows / n0 < h * 0.9) continue; // mostly darker than the backdrop: the piece itself
     for (let k = 0; k < n0; k++) clear[queue[k]] = 1;
     cleared += n0;
   }
