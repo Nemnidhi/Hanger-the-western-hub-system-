@@ -6,6 +6,7 @@ import { useBag } from "@/lib/bag";
 import { errorText, shop } from "@/lib/client";
 import { backdrop, occasionWords, rupees, sizeName, photo } from "@/lib/format";
 import type { Account, FittingPick, LookPart, SavedLook, Style, StyledLook } from "@/lib/types";
+import { FittingWheel } from "./FittingWheel";
 
 // The fitting room: she puts a dress, or a top and a bottom, and a layer on the form, sees them
 // together, and buys the whole look in one tap. The server suggests what goes with what is on (the
@@ -63,7 +64,7 @@ function suggestSize(style: Style, letter: string): { size: string; note: string
   const all = style.sizes.map((row) => row.size).sort((a, b) => rank(a) - rank(b));
   const left = style.sizes.filter((row) => row.inStock).map((row) => row.size).sort((a, b) => rank(a) - rank(b));
   if (!left.length) return { size: "", note: "" };
-  if (left.length === 1 && all.length === 1) return { size: left[0], note: left[0] === "FREE" ? "free size" : "" };
+  if (left.length === 1 && all.length === 1) return { size: left[0], note: "" };
   const want = letter ? (isNumeric(all[0]) ? WAIST[letter] || "" : letter) : "";
   if (!want) return { size: left.length === 1 ? left[0] : "", note: "" };
   let index = all.indexOf(want);
@@ -88,12 +89,19 @@ export function FittingRoom({ pieces, styled, start, whatsapp, brand }: { pieces
     return { look: {}, name: "Your look" };
   }, [byCode, start, styled]);
 
+  // Only the parts there is something in stock for: no empty tab, slot or "and a bottom" to promise.
+  const stocked = useMemo(() => new Set(PARTS.filter((part) => pieces.some((style) => style.part === part))), [pieces]);
+  const firstTab = (wanted: LookPart): LookPart => (stocked.has(wanted) ? wanted : PARTS.find((part) => stocked.has(part)) || "dress");
+
   const [look, setLook] = useState<Look>(firstLook.look);
   const [lookName, setLookName] = useState(firstLook.name);
   const [fresh, setFresh] = useState("");
   const [chosen, setChosen] = useState<Record<string, string>>({});
   const [letter, setLetter] = useState("");
-  const [tab, setTab] = useState<LookPart>(firstLook.look.dress ? "layer" : "dress");
+  const [tab, setTab] = useState<LookPart>(firstTab(firstLook.look.dress ? "layer" : "dress"));
+  const [open, setOpen] = useState(false);
+  const [origin, setOrigin] = useState("");
+  useEffect(() => setOrigin(window.location.origin), []);
   const [picks, setPicks] = useState<{ complete: FittingPick[]; swap: FittingPick[] } | null>(null);
   const [picking, setPicking] = useState(false);
   const [account, setAccount] = useState<Account | null | undefined>(undefined);
@@ -203,9 +211,9 @@ export function FittingRoom({ pieces, styled, start, whatsapp, brand }: { pieces
     setLook((current) => wearInto(current, style));
     setLookName(name);
     setFresh(style.code);
-    if (style.part === "top" && !look.bottom) setTab("bottom");
-    else if (style.part === "bottom" && !look.top) setTab("top");
-    else if (style.part === "dress" && !look.layer) setTab("layer");
+    if (style.part === "top" && !look.bottom && stocked.has("bottom")) setTab("bottom");
+    else if (style.part === "bottom" && !look.top && stocked.has("top")) setTab("top");
+    else if ((style.part === "dress" || style.part === "top") && !look.layer && stocked.has("layer")) setTab("layer");
   };
   const takeOff = (code: string) => {
     setNotice(null);
@@ -252,8 +260,9 @@ export function FittingRoom({ pieces, styled, start, whatsapp, brand }: { pieces
     let added = 0;
     const unsized = codes.map((code) => byCode.get(code)).filter((style): style is Style => Boolean(style) && !sizeOf(style as Style).size);
     if (unsized.length) {
-      setNotice({ text: `Choose a size for the ${unsized.map((style) => style.name.toLowerCase()).join(" and the ")}, or pick your usual size below.`, tone: "warn" });
-      cardRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      setNotice({ text: `Choose a size for the ${unsized.map((style) => style.name.toLowerCase()).join(" and the ")}, or pick your usual size.`, tone: "warn" });
+      setOpen(true);
+      cardRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
       return;
     }
     const missing: string[] = [];
@@ -328,8 +337,11 @@ export function FittingRoom({ pieces, styled, start, whatsapp, brand }: { pieces
       setNotice({ text: url });
     }
   };
-  const shareText = encodeURIComponent(`My look from ${brand}: ${typeof window === "undefined" ? "" : `${window.location.origin}/fitting-room?look=${codes.join(",")}`}`);
-  const askText = encodeURIComponent(`Hi! Can you keep this look aside for me to try at the store? ${typeof window === "undefined" ? "" : `${window.location.origin}/fitting-room?look=${codes.join(",")}`}`);
+  // The site's address is known only in the browser: read once after the first paint, so the server's
+  // HTML and the browser's first render match (else React warned and kept links without the address).
+  const lookUrl = origin ? `${origin}/fitting-room?look=${codes.join(",")}` : "";
+  const shareText = encodeURIComponent(`My look from ${brand}: ${lookUrl}`);
+  const askText = encodeURIComponent(`Hi! Can you keep this look aside for me to try at the store? ${lookUrl}`);
   const shopNumber = whatsapp.replace(/\D/g, "");
 
   // A styled look is named by its occasion; two for the same occasion take their lead piece's name too.
@@ -340,8 +352,14 @@ export function FittingRoom({ pieces, styled, start, whatsapp, brand }: { pieces
     return repeats ? `${title}: the ${lead}` : title;
   });
   const railPieces = pieces.filter((style) => style.part === tab);
+  const tabs = TABS.filter(([part]) => stocked.has(part));
   const pickRows = picks ? [...picks.complete, ...picks.swap.slice(0, Math.max(0, 4 - picks.complete.length))] : [];
-  const emptyParts: LookPart[] = look.dress ? (look.layer ? [] : ["layer"]) : (["top", "bottom", "layer"] as LookPart[]).filter((part) => !look[part]);
+  const emptyParts: LookPart[] = (look.dress ? (["layer"] as LookPart[]) : (["top", "bottom", "layer"] as LookPart[])).filter((part) => !look[part] && stocked.has(part));
+  // A piece with a see-through copy is worn on the form; the grey form itself then steps back.
+  const wearing = codes.some((code) => Boolean(byCode.get(code)?.form));
+  // "a dress, or a top and a bottom" only says what there is in stock today.
+  const startWords = [stocked.has("dress") ? "a dress" : "", stocked.has("top") ? (stocked.has("bottom") ? "a top and a bottom" : "a top") : stocked.has("bottom") ? "a bottom" : ""].filter(Boolean).join(stocked.has("bottom") && stocked.has("top") ? ", or " : " or ") || "a piece";
+  const addWords = codes.length === 1 ? "Add to bag" : "Add the whole look";
 
   if (!pieces.length) {
     return (
@@ -358,52 +376,74 @@ export function FittingRoom({ pieces, styled, start, whatsapp, brand }: { pieces
         <h1>
           Dress the form, <em>buy the whole look.</em>
         </h1>
-        <p className="muted">Pick a dress, or a top and a bottom, and a layer if you like. See them together, then add the whole look in one tap.</p>
+        <p className="muted">
+          Pick {startWords}
+          {stocked.has("layer") ? ", and a layer if you like" : ""}. See them together, then add the whole look in one tap.
+        </p>
       </div>
 
+      {/* The form and the look card stay pinned on the left on a wide screen; on a phone the wheel beside the form puts pieces on. */}
       <div className="fr-stage" ref={lookRef}>
-        <div className={`fr-board${look.dress ? " is-dress" : ""}`} aria-label={`${lookName}: ${codes.map((code) => byCode.get(code)?.name).join(", ") || "nothing on the form yet"}`}>
-          <svg className="fr-form" viewBox="0 0 200 260" aria-hidden="true">
-            <ellipse cx="100" cy="16" rx="9" ry="7" />
-            <path d="M92 22h16v10H92z" />
-            <path d="M58 40c14-8 70-8 84 0 8 30 2 56-8 74 8 18 10 40 8 58H58c-2-18 0-40 8-58-10-18-16-44-8-74z" />
-            <path d="M98 172h4v64h-4z" />
-            <ellipse cx="100" cy="242" rx="34" ry="6" />
-          </svg>
-          {PARTS.map((part) => {
-            const code = look[part];
-            const style = code ? byCode.get(code) : undefined;
-            if (!style) {
-              if (!emptyParts.includes(part)) return null;
+        {tabs.length > 1 && (
+          <div className="fr-wheel-tabs" role="tablist" aria-label="What to put on">
+            {tabs.map(([part, label]) => (
+              <button key={part} role="tab" aria-selected={tab === part} className={`chip${tab === part ? " on" : ""}`} onClick={() => setTab(part)}>
+                {label.replace(" & sets", "")}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="fr-try">
+          <div className={`fr-board${look.dress ? " is-dress" : ""}${wearing ? " wearing" : ""}`} aria-label={`${lookName}: ${codes.map((code) => byCode.get(code)?.name).join(", ") || "nothing on the form yet"}`}>
+            <svg className="fr-form" viewBox="0 0 200 260" aria-hidden="true">
+              <ellipse cx="100" cy="16" rx="9" ry="7" />
+              <path d="M92 22h16v10H92z" />
+              <path d="M58 40c14-8 70-8 84 0 8 30 2 56-8 74 8 18 10 40 8 58H58c-2-18 0-40 8-58-10-18-16-44-8-74z" />
+              <path d="M98 172h4v64h-4z" />
+              <ellipse cx="100" cy="242" rx="34" ry="6" />
+            </svg>
+            {PARTS.map((part) => {
+              const code = look[part];
+              const style = code ? byCode.get(code) : undefined;
+              if (!style) {
+                if (!emptyParts.includes(part)) return null;
+                return (
+                  <button key={part} className={`fr-slot slot-${part} empty`} onClick={() => setTab(part)}>
+                    <span>+ Add {ADD_WORDS[part]}</span>
+                  </button>
+                );
+              }
               return (
-                <button key={part} className={`fr-slot slot-${part} empty`} onClick={() => setTab(part)}>
-                  <span>+ Add {ADD_WORDS[part]}</span>
-                </button>
+                <figure key={part} className={`fr-slot slot-${part}${style.form ? " cut" : ""}${fresh === style.code ? " fresh" : ""}`} style={{ "--bg": backdrop(style.code) } as CSSProperties}>
+                  {style.form || style.images[0] ? (
+                    // On the form as a see-through copy of the piece alone, worn over what is under it; else its photo on a card.
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={photo(style.form || style.images[0], 640)} alt={style.imageAlt || style.name} />
+                  ) : (
+                    <span className="none">{style.name.charAt(0)}</span>
+                  )}
+                  <figcaption>{style.name}</figcaption>
+                  <button className="fr-off" aria-label={`Take off the ${style.name}`} onClick={() => takeOff(style.code)}>
+                    ×
+                  </button>
+                </figure>
               );
-            }
-            return (
-              <figure key={part} className={`fr-slot slot-${part}${style.form ? " cut" : ""}${fresh === style.code ? " fresh" : ""}`} style={{ "--bg": backdrop(style.code) } as CSSProperties}>
-                {style.form || style.images[0] ? (
-                  // On the form as a see-through copy of the piece alone; else its photo on a card.
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={photo(style.form || style.images[0], 640)} alt={style.imageAlt || style.name} />
-                ) : (
-                  <span className="none">{style.name.charAt(0)}</span>
-                )}
-                <figcaption>{style.name}</figcaption>
-                <button className="fr-off" aria-label={`Take off the ${style.name}`} onClick={() => takeOff(style.code)}>
-                  ×
-                </button>
-              </figure>
-            );
-          })}
-          {!codes.length && <p className="fr-hint">Start with a dress, or a top and a bottom.</p>}
+            })}
+            {!codes.length && <p className="fr-hint">Start with {startWords}.</p>}
+          </div>
+          {railPieces.length > 0 && <FittingWheel key={tab} pieces={railPieces} on={look[tab] || ""} onPut={(style) => put(style)} />}
         </div>
-      </div>
 
-      <div className="fr-look" ref={cardRef}>
+        <div className={`fr-look${open ? " open" : ""}`} ref={cardRef}>
           <div className="fr-look-head">
-            <h2>{lookName}</h2>
+            <button className="fr-look-toggle" aria-expanded={open} disabled={!codes.length} onClick={() => setOpen((value) => !value)}>
+              <h2>{lookName}</h2>
+              {codes.length > 0 && (
+                <span className="small muted">
+                  {codes.length} piece{codes.length === 1 ? "" : "s"} <span className="fr-caret" aria-hidden="true">▾</span>
+                </span>
+              )}
+            </button>
             <span className="fr-total">{rupees(total)}</span>
           </div>
           {codes.length ? (
@@ -413,12 +453,13 @@ export function FittingRoom({ pieces, styled, start, whatsapp, brand }: { pieces
                 if (!style) return null;
                 const { size, note } = sizeOf(style);
                 const row = style.sizes.find((item) => item.size === size);
+                const one = style.sizes.length === 1;
                 return (
                   <li key={code}>
                     <Link href={`/p/${style.slug}`} className="fr-thumb" style={{ "--bg": backdrop(style.code) } as CSSProperties}>
                       {style.images[0] && (
                         // eslint-disable-next-line @next/next/no-img-element
-                        <img src={photo(style.images[0], 640)} alt="" />
+                        <img src={photo(style.images[0], 320)} alt="" />
                       )}
                     </Link>
                     <div className="fr-worn-text">
@@ -427,31 +468,37 @@ export function FittingRoom({ pieces, styled, start, whatsapp, brand }: { pieces
                       </Link>
                       <span className="small muted">
                         {rupees(priceOf(style, size))}
-                        {row?.few ? ` · only a few left in ${size}` : ""}
+                        {row?.few ? " · only a few left" : ""}
                         {note ? ` · ${note}` : ""}
                       </span>
                     </div>
-                    <label className="visually-hidden" htmlFor={`size-${code}`}>
-                      Size for the {style.name}
-                    </label>
-                    <select id={`size-${code}`} className={`input fr-size${size ? "" : " ask"}`} value={size} onChange={(event) => {
-                      setNotice(null);
-                      setChosen((current) => ({ ...current, [code]: event.target.value }));
-                    }}>
-                      {!size && (
-                        <option value="" disabled>
-                          Size
-                        </option>
-                      )}
-                      {[...style.sizes]
-                        .sort((a, b) => rank(a.size) - rank(b.size))
-                        .map((item) => (
-                          <option key={item.code} value={item.size} disabled={!item.inStock}>
-                            {sizeName(item.size)}
-                            {item.inStock ? "" : " (sold out)"}
-                          </option>
-                        ))}
-                    </select>
+                    {one ? (
+                      <span className="small muted fr-one-size">{sizeName(style.sizes[0].size)}</span>
+                    ) : (
+                      <>
+                        <label className="visually-hidden" htmlFor={`size-${code}`}>
+                          Size for the {style.name}
+                        </label>
+                        <select id={`size-${code}`} className={`input fr-size${size ? "" : " ask"}`} value={size} onChange={(event) => {
+                          setNotice(null);
+                          setChosen((current) => ({ ...current, [code]: event.target.value }));
+                        }}>
+                          {!size && (
+                            <option value="" disabled>
+                              Size
+                            </option>
+                          )}
+                          {[...style.sizes]
+                            .sort((a, b) => rank(a.size) - rank(b.size))
+                            .map((item) => (
+                              <option key={item.code} value={item.size} disabled={!item.inStock}>
+                                {sizeName(item.size)}
+                                {item.inStock ? "" : " (sold out)"}
+                              </option>
+                            ))}
+                        </select>
+                      </>
+                    )}
                     <button className="fr-x" aria-label={`Take off the ${style.name}`} onClick={() => takeOff(code)}>
                       ×
                     </button>
@@ -461,15 +508,15 @@ export function FittingRoom({ pieces, styled, start, whatsapp, brand }: { pieces
             </ul>
           ) : (
             <p className="small muted" style={{ margin: 0 }}>
-              Nothing on the form yet. Tap a piece on the rail.
+              Nothing on the form yet. Pick a piece to put on.
             </p>
           )}
           <div className="fr-actions">
             <button className="btn wine" disabled={!codes.length} onClick={addLook}>
-              Add the whole look · {rupees(total)}
+              {addWords} · {rupees(total)}
             </button>
             <button className="btn ghost small" disabled={!codes.length} onClick={saveLook}>
-              Save look
+              Save
             </button>
             <button className="btn ghost small" disabled={!codes.length} onClick={share}>
               Share
@@ -508,6 +555,7 @@ export function FittingRoom({ pieces, styled, start, whatsapp, brand }: { pieces
               )}
             </p>
           )}
+        </div>
       </div>
 
       {/* Only when there are letter sizes to choose between (every piece Free size: nothing to pick). */}
@@ -526,6 +574,51 @@ export function FittingRoom({ pieces, styled, start, whatsapp, brand }: { pieces
           </div>
         </section>
       )}
+
+      {/* The clothes come first on the right: what she came to try on. */}
+      <section className="fr-block fr-rail-block" aria-labelledby="fr-rail">
+        <h3 id="fr-rail" className="visually-hidden">
+          The rail
+        </h3>
+        <div className="fr-tabs" role="tablist" aria-label="Pieces">
+          {tabs.map(([part, label]) => {
+            const count = pieces.filter((style) => style.part === part).length;
+            return (
+              <button key={part} role="tab" aria-selected={tab === part} className={`fr-tab${tab === part ? " on" : ""}${parts.has(part) ? " has" : ""}`} onClick={() => setTab(part)}>
+                {label} <span>{count}</span>
+              </button>
+            );
+          })}
+        </div>
+        {railPieces.length ? (
+          <div className="fr-rail" role="tabpanel">
+            {railPieces.map((style) => {
+              const on = codes.includes(style.code);
+              const left = style.sizes.filter((row) => row.inStock).length;
+              return (
+                <button key={style.code} className={`fr-piece${on ? " on" : ""}`} aria-pressed={on} onClick={() => put(style)}>
+                  <span className="fr-piece-frame" style={{ "--bg": backdrop(style.code) } as CSSProperties}>
+                    {style.images[0] ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={photo(style.images[0], 640)} alt={style.imageAlt || style.name} loading="lazy" />
+                    ) : (
+                      <span className="none">{style.name.charAt(0)}</span>
+                    )}
+                    {on && <span className="tag fr-on-tag">On the form</span>}
+                    {!on && left === 1 && <span className="tag">Last size</span>}
+                  </span>
+                  <span className="fr-piece-name">{style.name}</span>
+                  <span className="small muted">
+                    {style.listPaise > 0 && <s>{rupees(style.listPaise)}</s>} {rupees(style.pricePaise)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="small muted">No {TABS.find(([part]) => part === tab)?.[1].toLowerCase()} in stock just now.</p>
+        )}
+      </section>
 
       {styled.length > 0 && (
         <section className="fr-block" aria-labelledby="fr-styled">
@@ -590,50 +683,6 @@ export function FittingRoom({ pieces, styled, start, whatsapp, brand }: { pieces
         </section>
       )}
 
-      <section className="fr-block fr-rail-block" aria-labelledby="fr-rail">
-        <h3 id="fr-rail" className="visually-hidden">
-          The rail
-        </h3>
-        <div className="fr-tabs" role="tablist" aria-label="Pieces">
-          {TABS.map(([part, label]) => {
-            const count = pieces.filter((style) => style.part === part).length;
-            return (
-              <button key={part} role="tab" aria-selected={tab === part} className={`fr-tab${tab === part ? " on" : ""}${parts.has(part) ? " has" : ""}`} onClick={() => setTab(part)}>
-                {label} <span>{count}</span>
-              </button>
-            );
-          })}
-        </div>
-        {railPieces.length ? (
-          <div className="fr-rail" role="tabpanel">
-            {railPieces.map((style) => {
-              const on = codes.includes(style.code);
-              const left = style.sizes.filter((row) => row.inStock).length;
-              return (
-                <button key={style.code} className={`fr-piece${on ? " on" : ""}`} aria-pressed={on} onClick={() => put(style)}>
-                  <span className="fr-piece-frame" style={{ "--bg": backdrop(style.code) } as CSSProperties}>
-                    {style.images[0] ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={photo(style.images[0], 640)} alt={style.imageAlt || style.name} loading="lazy" />
-                    ) : (
-                      <span className="none">{style.name.charAt(0)}</span>
-                    )}
-                    {on && <span className="tag fr-on-tag">On the form</span>}
-                    {!on && left === 1 && <span className="tag">Last size</span>}
-                  </span>
-                  <span className="fr-piece-name">{style.name}</span>
-                  <span className="small muted">
-                    {style.listPaise > 0 && <s>{rupees(style.listPaise)}</s>} {rupees(style.pricePaise)}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        ) : (
-          <p className="small muted">No {TABS.find(([part]) => part === tab)?.[1].toLowerCase()} in stock just now.</p>
-        )}
-      </section>
-
       {saved.length > 0 && (
         <section className="fr-block" aria-labelledby="fr-saved">
           <h3 id="fr-saved" className="eyebrow">
@@ -680,7 +729,7 @@ export function FittingRoom({ pieces, styled, start, whatsapp, brand }: { pieces
         <div>
           <b>Size exchange</b>
           <span>
-            Free size exchange. <a href="/refunds">How it works</a>
+            Within 2 working days of delivery. <a href="/refunds">How it works</a>
           </span>
         </div>
         <div>
@@ -698,7 +747,7 @@ export function FittingRoom({ pieces, styled, start, whatsapp, brand }: { pieces
             <b>{rupees(total)}</b>
           </div>
           <button className="btn wine small" onClick={addLook}>
-            Add the look
+            {codes.length === 1 ? "Add to bag" : "Add the look"}
           </button>
         </div>
       )}

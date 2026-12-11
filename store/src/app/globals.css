@@ -24,6 +24,9 @@
 /* Nothing may make a phone page wider than the screen (a long word, a wide strip): it would slide sideways. */
 html { scroll-behavior: smooth; overflow-x: clip; }
 body { margin: 0; background: var(--ivory); color: var(--ink); font-family: var(--font-sans), system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 16px; line-height: 1.55; -webkit-font-smoothing: antialiased; overflow-x: hidden; }
+/* Where clip is known, use it: "hidden" made the body its own scroll box (the html has a clip), so
+   nothing could stay pinned while the page scrolled (the fitting room's form). Older iPhones keep hidden. */
+@supports (overflow-x: clip) { body { overflow-x: clip; } }
 body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 60; background: var(--ivory); }
 a { color: inherit; }
 button { font: inherit; color: inherit; cursor: pointer; }

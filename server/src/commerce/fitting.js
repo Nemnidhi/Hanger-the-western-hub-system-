@@ -85,7 +85,8 @@ function reasonsFor(view, trying) {
   }
   if (view.parts.colour >= 0.75 && view.colour) reasons.push(`${view.colour} works with what you have on`);
   if (view.parts.occasion >= 0.5 && view.why.occasion.startsWith("Same occasion:")) reasons.push(`Also for ${view.why.occasion.replace("Same occasion: ", "")}`);
-  if (view.parts.size >= 0.75) reasons.push(`In your size (${view.size})`);
+  // A free-size piece fits everyone: "In your size (FREE)" read like a code, not a reason.
+  if (view.parts.size >= 0.75) reasons.push(view.size === "FREE" ? "Free size" : `In your size (${view.size})`);
   return reasons.slice(0, 3);
 }
 

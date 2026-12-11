@@ -1,21 +1,28 @@
-/* The fitting room: the form on the left (sticky on a wide screen), everything to choose on the right.
-   Pieces sit on the form as photo cards - a dress in the middle, or a top over a bottom - with the
-   layer hung over one shoulder, so any photo (white, backdrop or model) reads as one outfit. */
-.fr { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); column-gap: 56px; row-gap: 0; align-items: start; padding-block: 36px 120px; }
+/* The fitting room: the form and the look card pinned on the left of a wide screen, the clothes to
+   choose on the right. A piece with a see-through copy is worn on the form - a layer over the dress or
+   top, on the shoulders; a piece with only a photo sits on the form as a photo card (its layer hung
+   over one shoulder). On a phone a half wheel beside the form puts pieces on. */
+.fr { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); column-gap: 56px; row-gap: 0; align-items: start; padding-block: 24px 120px; }
 .fr > * { grid-column: 2; min-width: 0; }
-.fr-intro { margin-bottom: 26px; }
-.fr-intro h1 { font-size: clamp(36px, 4.6vw, 62px); line-height: 1.02; margin: 10px 0 12px; }
+.fr-intro { margin-bottom: 18px; }
+.fr-intro h1 { font-size: clamp(32px, 3.4vw, 48px); line-height: 1.02; margin: 8px 0 10px; }
 .fr-intro p { max-width: 520px; margin: 0; }
 .fr-block { margin-bottom: 30px; }
 .fr-block > .eyebrow { margin: 0 0 12px; font-family: var(--font-sans), sans-serif; font-weight: 600; letter-spacing: 0.22em; }
 
-.fr-stage { grid-column: 1; grid-row: 1 / span 9; position: sticky; top: calc(84px + env(safe-area-inset-top, 0px)); display: grid; gap: 16px; scroll-margin-top: 90px; }
+.fr-stage { grid-column: 1; grid-row: 1 / span 9; position: sticky; top: calc(84px + env(safe-area-inset-top, 0px)); display: flex; flex-direction: column; gap: 12px; scroll-margin-top: 90px;
+  height: calc(100vh - 150px - env(safe-area-inset-top, 0px)); height: calc(100svh - 150px - env(safe-area-inset-top, 0px)); min-height: 400px; }
+/* The form takes whatever height the look card leaves, and keeps its 4:5 shape. */
+.fr-try { flex: 1 1 0; min-height: 0; display: flex; justify-content: center; }
+.fr-wheel-tabs, .fr-wheel { display: none; }
 
 /* The board */
-.fr-board { position: relative; width: min(100%, max(320px, calc((100vh - 130px) * 0.8))); width: min(100%, max(320px, calc((100svh - 130px) * 0.8))); margin-inline: auto; aspect-ratio: 4 / 5; border-radius: 28px; overflow: hidden; isolation: isolate;
+.fr-board { position: relative; height: 100%; width: auto; max-width: 100%; aspect-ratio: 4 / 5; border-radius: 28px; overflow: hidden; isolation: isolate;
   background: radial-gradient(120% 80% at 50% 0%, var(--paper) 0%, #f6ede3 55%, var(--champagne) 100%); border: 1px solid var(--line); }
 .fr-board::after { content: ""; position: absolute; inset: auto 0 0; height: 18%; background: linear-gradient(to top, rgba(31, 26, 30, 0.06), transparent); z-index: -1; }
-.fr-form { position: absolute; inset: 5% 16% 2%; width: 68%; height: 93%; fill: rgba(31, 26, 30, 0.07); z-index: -1; }
+.fr-form { position: absolute; inset: 5% 16% 2%; width: 68%; height: 93%; fill: rgba(31, 26, 30, 0.07); z-index: -1; transition: opacity 0.4s; }
+/* Worn pieces cover the form; its grey shoulders and hips would only peek out around them. */
+.fr-board.wearing .fr-form { opacity: 0; }
 .fr-slot { position: absolute; margin: 0; border-radius: 18px; overflow: hidden; background: var(--bg); box-shadow: 0 24px 40px -26px rgba(31, 26, 30, 0.55); transition: transform 0.5s var(--ease), box-shadow 0.5s var(--ease); }
 .fr-slot img { width: 100%; height: 100%; object-fit: cover; }
 .fr-slot .none { position: absolute; inset: 0; display: grid; place-items: center; font-family: var(--font-serif), serif; font-size: 48px; color: rgba(31, 26, 30, 0.3); }
@@ -25,21 +32,33 @@
 .slot-top { left: 22%; top: 5%; width: 54%; height: 45%; z-index: 3; }
 .slot-bottom { left: 25%; top: 48%; width: 49%; height: 47%; z-index: 2; }
 .slot-layer { right: 4%; top: 15%; width: 36%; height: 48%; z-index: 4; transform: rotate(5deg); }
+/* A see-through layer is worn: on the shoulders, at the body's scale, over the dress or top. */
+.slot-layer.cut { left: 8%; right: auto; top: 4%; width: 84%; height: 57%; transform: none; }
+.slot-layer.cut .fr-off { top: auto; bottom: 6%; right: 14%; }
+.slot-layer.cut figcaption { display: none; }
 .fr-slot.empty { background: rgba(255, 253, 249, 0.55); border: 1.5px dashed rgba(31, 26, 30, 0.28); box-shadow: none; display: grid; place-items: center; color: var(--muted); font-weight: 600; font-size: 14px; padding: 8px; text-align: center; }
 .slot-layer.empty { right: 2.5%; top: 24%; width: 17%; height: 26%; transform: none; font-size: 12px; line-height: 1.3; padding: 4px; border-radius: 14px; }
 .fr-slot.fresh { animation: fr-on 0.55s var(--ease); }
-.slot-layer.fresh { animation-name: fr-on-tilt; }
+.slot-layer.fresh:not(.cut) { animation-name: fr-on-tilt; }
 @keyframes fr-on { from { transform: translateY(18px) scale(0.94); opacity: 0; } }
 @keyframes fr-on-tilt { from { transform: rotate(12deg) translateY(18px) scale(0.94); opacity: 0; } }
 .fr-hint { position: absolute; inset: auto 12% 6%; text-align: center; font-size: 13px; color: var(--muted); margin: 0; }
 
 /* The look */
-.fr-look { margin-bottom: 28px; background: var(--paper); border: 1px solid var(--line); border-radius: 24px; padding: 18px 20px; display: grid; gap: 14px; }
-.fr-look-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-.fr-look-head h2 { font-size: 26px; }
+.fr-look { flex: none; background: var(--paper); border: 1px solid var(--line); border-radius: 22px; padding: 14px 18px; display: grid; gap: 10px; }
+.fr-look-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.fr-look-toggle { border: 0; background: none; padding: 0; display: flex; align-items: baseline; gap: 10px; text-align: left; color: inherit; min-width: 0; }
+.fr-look-toggle h2 { font-size: 21px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fr-caret { display: inline-block; transition: transform 0.25s; }
+.fr-look.open .fr-caret { transform: rotate(180deg); }
+/* Pinned under the form, the card stays short: the pieces and the WhatsApp links open from "2 pieces". */
+.fr-look:not(.open) .fr-worn, .fr-look:not(.open) .fr-share { display: none; }
+.fr-one-size { white-space: nowrap; padding: 0 4px; }
 .fr-total { font-weight: 700; font-size: 18px; font-variant-numeric: tabular-nums; }
 .fr-worn { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
-.fr-worn li { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto auto; align-items: center; gap: 12px; }
+.fr-worn { max-height: 34vh; overflow-y: auto; }
+.fr-worn li { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto auto; align-items: center; gap: 10px; }
+.fr-worn .fr-thumb { width: 36px; height: 46px; }
 .fr-thumb { width: 44px; height: 58px; border-radius: 10px; overflow: hidden; background: var(--bg); display: block; flex: none; }
 .fr-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .fr-worn-text { display: grid; min-width: 0; }
@@ -64,7 +83,8 @@
 .fr-reasons { font-size: 12.5px; color: var(--ok); }
 .fr-put { font-size: 13px; font-weight: 700; border: 1px solid var(--ink); border-radius: 999px; padding: 6px 12px; white-space: nowrap; }
 
-.fr-tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 16px; scrollbar-width: none; border-bottom: 1px solid var(--line); }
+.fr-tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 16px; scrollbar-width: none; border-bottom: 1px solid var(--line);
+  position: sticky; top: calc(72px + env(safe-area-inset-top, 0px)); z-index: 5; background: var(--ivory); padding-top: 6px; }
 .fr-tab { border: 0; background: none; padding: 10px 12px; font-weight: 600; font-size: 14px; white-space: nowrap; border-bottom: 2px solid transparent; margin-bottom: -5px; color: var(--muted); }
 .fr-tab span { font-size: 11px; opacity: 0.7; }
 .fr-tab.on { color: var(--ink); border-bottom-color: var(--wine); }
@@ -101,8 +121,34 @@
   .fr { grid-template-columns: minmax(0, 1fr); padding-top: 22px; }
   .fr > *, .fr-stage { grid-column: 1; grid-row: auto; }
   .fr-intro { order: -1; margin-bottom: 18px; }
-  .fr-stage { position: static; margin-bottom: 26px; }
-  .fr-board { width: min(100%, 460px); }
+  .fr-stage { position: static; height: auto; min-height: 0; margin-bottom: 26px; display: grid; }
+  .fr-try { display: grid; grid-template-columns: minmax(0, 460px) 104px; justify-content: center; align-items: stretch; }
+  .fr-board { width: 100%; height: auto; }
+  .fr-look:not(.open) .fr-worn, .fr-look:not(.open) .fr-share { display: grid; }
+  .fr-look:not(.open) .fr-share { display: block; }
+  .fr-look-toggle { pointer-events: none; }
+  .fr-caret { display: none; }
+  .fr-worn { max-height: none; }
+  .fr-tabs { top: calc(60px + env(safe-area-inset-top, 0px)); }
+
+  /* The half wheel */
+  .fr-wheel-tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+  .fr-wheel-tabs .chip { flex: none; }
+  .fr-wheel { display: block; position: relative; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab; outline-offset: -2px; }
+  .fr-wheel.dragging { cursor: grabbing; }
+  .fr-wheel-arc { position: absolute; inset: 0; pointer-events: none; }
+  .fr-wheel-arc circle { fill: none; stroke: rgba(31, 26, 30, 0.14); stroke-width: 1.5; stroke-dasharray: 3 6; }
+  .fr-wheel-item { position: absolute; left: 0; top: 0; width: 60px; height: 60px; border-radius: 50%; background: var(--bg); border: 2px solid var(--paper);
+    box-shadow: 0 10px 20px -12px rgba(31, 26, 30, 0.6); overflow: hidden; display: grid; place-items: center; transition: transform 0.35s var(--ease), opacity 0.35s; will-change: transform; }
+  .fr-wheel.dragging .fr-wheel-item { transition: none; }
+  .fr-wheel-item img { width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+  .fr-wheel-item img.cut { object-fit: contain; padding: 4px; }
+  .fr-wheel-item span { font-family: var(--font-serif), serif; font-size: 22px; color: rgba(31, 26, 30, 0.35); }
+  .fr-wheel-item.on { border-color: var(--wine); box-shadow: 0 0 0 2px var(--wine), 0 10px 20px -12px rgba(31, 26, 30, 0.6); }
+  .fr-wheel-name { position: absolute; left: 4px; right: 4px; bottom: 4px; display: grid; gap: 1px; font-size: 11px; line-height: 1.25; pointer-events: none;
+    background: rgba(255, 253, 249, 0.92); border-radius: 10px; padding: 5px 7px; z-index: 20; }
+  .fr-wheel-name b { font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .fr-wheel-name span { color: var(--muted); }
   .fr-bar { left: 0; right: 0; transform: none; bottom: 0; width: auto; border-radius: 0; border-width: 1px 0 0; box-shadow: none; animation: none;
     padding: 10px max(16px, env(safe-area-inset-right, 0px)) calc(10px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
 }
@@ -119,7 +165,7 @@
 
 /* A piece as a see-through copy: no card, it sits on the form with a soft shadow of its own. */
 .fr-slot.cut { background: transparent; box-shadow: none; overflow: visible; border-radius: 0; }
-.fr-slot.cut img { object-fit: contain; filter: drop-shadow(0 18px 22px rgba(31, 26, 30, 0.28)); }
+.fr-slot.cut img { object-fit: contain; object-position: 50% 0; filter: drop-shadow(0 18px 22px rgba(31, 26, 30, 0.28)); }
 .fr-slot.cut figcaption { left: 50%; transform: translateX(-50%); right: auto; }
 
 /* 16px on touch phones, so iPhone Safari does not zoom in when the size menu is tapped. */
