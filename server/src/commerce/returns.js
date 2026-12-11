@@ -2,13 +2,17 @@ import mongoose from "mongoose";
 import { Invoice, Location, Order, Return, RETURN_REASONS, getSettings, nextNumber } from "../models/index.js";
 import { restock } from "./stock.js";
 import { issueInvoice } from "./invoices.js";
-import { historyEntry, httpError } from "./orders.js";
+import { historyEntry, httpError, refundFor } from "./orders.js";
 import { pointsForReturn } from "./loyalty.js";
 
 // Returns: some or all pieces of a delivered order (a WhatsApp or website order, or a store bill) come
 // back, each with a reason. Pieces fit to sell go back on the shelf where they came back to; damaged
 // ones stay out of stock. Each return gets a GST credit note for exactly its pieces, and the refund
 // (or exchange) is recorded. The reasons feed the reports and the buying desk.
+
+// The shop's fault: a wrong, damaged or defective piece. Online, these need the customer's unedited,
+// uncut opening (unboxing) video and photos; the refund is then in full.
+export const SHOP_FAULT = ["damaged", "wrong_item", "quality"];
 
 // Refund methods that send money out of the shop (exchange and store credit keep it in).
 const MONEY_BACK = ["original", "cash", "upi", "card"];
@@ -31,7 +35,7 @@ export const REASON_LABELS = {
  * Takes pieces back. `items`: [{ skuCode, qty, reason, condition }]. `locationId`: where they came
  * back to (default: the order's own location). Returns { ret, creditNote, order }.
  */
-export async function returnPieces({ tenantId, order, items, note = "", refund = {}, locationId = null, by, session, now = new Date() }) {
+export async function returnPieces({ tenantId, order, items, note = "", refund = {}, videoSeen = false, locationId = null, by, session, now = new Date() }) {
   if (order.status !== "delivered") throw httpError(409, "Only a delivered order (or a store bill) can have pieces returned.", "NOT_DELIVERED");
   if (!items?.length) throw httpError(400, "Choose the pieces that came back.", "NO_ITEMS");
   const settings = await getSettings(tenantId, session);
@@ -61,8 +65,15 @@ export async function returnPieces({ tenantId, order, items, note = "", refund =
 
   const location = locationId ? await Location.findOne({ _id: locationId, tenantId, active: true }).session(session) : await Location.findById(order.locationId).session(session);
   if (!location) throw httpError(404, "Location not found", "NO_LOCATION");
-  const amountPaise = lines.reduce((sum, line) => sum + line.unitPaise * line.qty, 0);
+  const piecesPaise = lines.reduce((sum, line) => sum + line.unitPaise * line.qty, 0);
   const method = refund.method || (order.channel === "store" ? "cash" : "original");
+  const shopFault = lines.every((line) => SHOP_FAULT.includes(line.reason));
+  // An online order's wrong, damaged or defective piece is taken back only with her opening video.
+  if (order.channel !== "store" && lines.some((line) => SHOP_FAULT.includes(line.reason)) && method !== "none" && !videoSeen) {
+    throw httpError(409, "A wrong, damaged or defective piece is refunded or exchanged only with the customer's unedited, uncut opening video and photos. Tick that you have seen them.", "VIDEO_NEEDED");
+  }
+  // Back to the card or UPI she paid online with: less the payment gateway's charge, unless it was our fault.
+  const { amountPaise, feePaise } = method === "original" && order.payment?.method === "prepaid" ? refundFor(piecesPaise, settings, { shopFault }) : { amountPaise: piecesPaise, feePaise: 0 };
   // Money going back out: a store-staff login can give up to the owner's limit; above it, a manager or
   // the owner records it. Exchanges and store credit keep the money in the shop, so they are not limited.
   if (MONEY_BACK.includes(method) && typeof by === "object" && by?.role === "staff") {
@@ -85,7 +96,8 @@ export async function returnPieces({ tenantId, order, items, note = "", refund =
         locationId: location._id,
         lines,
         note: String(note || "").slice(0, 300),
-        refund: { method, amountPaise, note: String(refund.note || "").slice(0, 200) },
+        refund: { method, amountPaise, feePaise, note: String(refund.note || "").slice(0, 200) },
+        videoSeen: Boolean(videoSeen),
         by: who(by),
         at: now,
       },

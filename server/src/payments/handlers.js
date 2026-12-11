@@ -1,8 +1,8 @@
 import express from "express";
 import { Contact, Order, WebhookEvent, getSettings } from "../models/index.js";
-import { RetryableError } from "../jobs/queue.js";
+import { RetryableError, enqueue } from "../jobs/queue.js";
 import { isDuplicateKeyError, withTransaction } from "../db.js";
-import { historyEntry, paymentReceived, tellCustomer } from "../commerce/orders.js";
+import { historyEntry, linkAmount, paymentReceived, tellCustomer } from "../commerce/orders.js";
 import * as say from "../commerce/messages.js";
 import { maybeAskOffers } from "../commerce/consent.js";
 import { isValidRazorpaySignature } from "./razorpay.js";
@@ -15,6 +15,7 @@ export function createPaymentHandlers({ config, razorpay, now = () => new Date()
     async "payment.createLink"({ orderId }) {
       const order = await Order.findById(orderId);
       if (!order || order.payment.linkId || order.payment.status === "paid" || order.status !== "awaiting_payment") return;
+      if (order.payment.method === "cod" && (order.cod?.feePaidAt || !order.totals.codFeePaise)) return;
       if (!razorpay) throw new Error("Payment links are not set up (Razorpay settings missing)");
       const settings = await getSettings(tenantId);
       const contact = order.contactId ? await Contact.findById(order.contactId) : null;
@@ -22,9 +23,10 @@ export function createPaymentHandlers({ config, razorpay, now = () => new Date()
       let link;
       try {
         link = await razorpay.createPaymentLink({
-          amountPaise: order.totals.totalPaise,
-          referenceId: reference,
-          description: `Order ${reference}`,
+          amountPaise: linkAmount(order),
+          // A fresh reference for a COD charge: Razorpay refuses a reference_id used before.
+          referenceId: order.payment.method === "cod" ? `${reference}-COD` : reference,
+          description: order.payment.method === "cod" ? `Cash on delivery charge, order ${reference}` : `Order ${reference}`,
           customerName: order.shipTo?.name || contact?.name || contact?.profileName,
           phone: contact?.waId,
           // Razorpay needs at least 15 minutes; the stock hold decides the real deadline.
@@ -38,13 +40,27 @@ export function createPaymentHandlers({ config, razorpay, now = () => new Date()
       }
       await withTransaction(async (session) => {
         const fresh = await Order.findById(orderId).session(session);
-        if (fresh.payment.linkId || fresh.status !== "awaiting_payment") return;
+        if (fresh.payment.linkId || fresh.status !== "awaiting_payment" || fresh.payment.method !== order.payment.method) {
+          // Not needed any more (cancelled, or the way to pay changed meanwhile): nobody should pay it.
+          await enqueue("payment.cancelLink", { linkId: link.id }, { session });
+          return;
+        }
         fresh.payment.linkId = link.id;
         fresh.payment.url = link.url;
         fresh.history.push(historyEntry("system", "payment_link_created", "", now()));
         await tellCustomer({ tenantId, order: fresh, content: say.paymentLink(fresh, settings.orderPrefix, link.url, settings.paymentHoldMinutes), settings, session, now: now() });
         await fresh.save({ session });
       });
+    },
+    /** An unpaid link for an order that is gone: cancelled at Razorpay so it cannot be paid. */
+    async "payment.cancelLink"({ linkId }) {
+      if (!linkId || !razorpay?.cancelPaymentLink) return;
+      try {
+        await razorpay.cancelPaymentLink(linkId);
+      } catch (error) {
+        if (error.retryable) throw new RetryableError(error.message);
+        // Already paid, expired or cancelled: nothing to do (a late payment is recorded as paid_late).
+      }
     },
   };
 }
@@ -75,10 +91,11 @@ export function createRazorpayWebhookRouter({ config, logger, now = () => new Da
         // The link's amount is set by us, but the money that arrived is checked against the order too.
         const link = body.payload.payment_link.entity;
         const paidPaise = Number(link.amount_paid ?? body?.payload?.payment?.entity?.amount ?? NaN);
-        if (Number.isFinite(paidPaise) && paidPaise < order.totals.totalPaise) {
-          order.history.push(historyEntry("system", "payment_short", `Razorpay reported ₹${(paidPaise / 100).toFixed(2)} paid of ₹${(order.totals.totalPaise / 100).toFixed(2)}; not marked paid`, now()));
+        const expected = linkAmount(order);
+        if (Number.isFinite(paidPaise) && paidPaise < expected) {
+          order.history.push(historyEntry("system", "payment_short", `Razorpay reported ₹${(paidPaise / 100).toFixed(2)} paid of ₹${(expected / 100).toFixed(2)}; not marked paid`, now()));
           await order.save({ session });
-          await raiseAlert({ tenantId: config.TENANT_ID, key: `payment-short:${order._id}`, kind: "security", severity: "high", title: `Payment for order ${order.number} is short`, detail: `Razorpay reported ₹${(paidPaise / 100).toFixed(2)} paid against ₹${(order.totals.totalPaise / 100).toFixed(2)}. The order was not marked paid. Check the payment in Razorpay before packing.`, now: now() });
+          await raiseAlert({ tenantId: config.TENANT_ID, key: `payment-short:${order._id}`, kind: "security", severity: "high", title: `Payment for order ${order.number} is short`, detail: `Razorpay reported ₹${(paidPaise / 100).toFixed(2)} paid against ₹${(expected / 100).toFixed(2)}. The order was not marked paid. Check the payment in Razorpay before packing.`, now: now() });
           return;
         }
         await paymentReceived({ tenantId: config.TENANT_ID, order, session, now: now() });

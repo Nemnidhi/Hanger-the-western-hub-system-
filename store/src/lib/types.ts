@@ -75,6 +75,14 @@ export interface ShopInfo {
   grievanceName?: string;
   holdMinutes?: number;
   codConfirmHours?: number;
+  /** Set by the owner (Settings > Payments and delivery). 0 = free delivery / no COD charge. */
+  deliveryPaise?: number;
+  /** Delivery is free when the pieces come to this much (0 = no free-delivery value). */
+  freeDeliveryAbovePaise?: number;
+  /** The cash on delivery charge, paid online when ordering. */
+  codFeePaise?: number;
+  /** The payment gateway's charge (%) kept back when a prepaid order is refunded because she cancelled. */
+  refundFeePct?: number;
   /** "Mon to Sat, 11 am to 9 pm" - shown with the store address ("" = not set yet). */
   storeHours?: string;
   /** Style codes the home page leads with, in order (the owner picks them in Settings > Website). */
@@ -118,6 +126,13 @@ export interface Quote {
   listPaise: number;
   memberSavingPaise: number;
   quote: { code: { kind: string; code: string; label: string; pct: number; paise: number } | null; points: { used: number; paise: number; available: number; max: number }; totalPaise: number };
+  /** The pieces after members' prices, code and points. */
+  itemsPaise: number;
+  deliveryPaise: number;
+  freeDeliveryAbovePaise: number;
+  /** Added when paying cash on delivery; paid online when ordering. */
+  codFeePaise: number;
+  /** The pieces + delivery (the COD charge is added when cash on delivery is chosen). */
   totalPaise: number;
   codAllowed: boolean;
   prepaidAllowed: boolean;
@@ -131,9 +146,17 @@ export interface CustomerOrder {
   placedAt: string;
   lines: { skuCode: string; slug: string; name: string; size: string; qty: number; unitPaise: number; returnedQty: number }[];
   totalPaise: number;
+  itemsPaise: number;
+  deliveryPaise: number;
+  codFeePaise: number;
+  /** Cash on delivery: what she pays the courier. */
+  dueOnDeliveryPaise: number;
+  /** A paid order she cancelled: what comes back to her card or UPI. */
+  refundDuePaise: number;
   discount: { code: string; codePaise: number; pointsUsed: number; pointsPaise: number } | null;
   payment: { method: string; status: string; url: string };
-  cod: { band: string; needsConfirm: boolean; prepayOnly: boolean } | null;
+  /** feeDue: the COD charge's payment page is waiting; feePaid: it was paid online. */
+  cod: { band: string; needsConfirm: boolean; prepayOnly: boolean; feeDue?: boolean; feePaid?: boolean } | null;
   holdUntil: string | null;
   shipTo: { name: string; address: string; pincode: string };
   shipment: { courier: string; awb: string; trackingUrl: string };

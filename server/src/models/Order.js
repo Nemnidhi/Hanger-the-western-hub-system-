@@ -88,8 +88,12 @@ const orderSchema = new mongoose.Schema(
     },
     locationId: { type: ObjectId, ref: "Location", required: true },
     lines: { type: [lineSchema], validate: [(lines) => lines.length > 0, "An order needs at least one item"] },
+    // totalPaise = the pieces + delivery + the cash on delivery charge. A COD charge is paid online when
+    // ordering (cod.feePaidAt), so the courier collects totalPaise - codFeePaise.
     totals: {
       itemsPaise: { type: Number, default: 0 },
+      deliveryPaise: { type: Number, default: 0 },
+      codFeePaise: { type: Number, default: 0 },
       totalPaise: { type: Number, default: 0 },
     },
     payment: {
@@ -104,6 +108,14 @@ const orderSchema = new mongoose.Schema(
       band: { type: String, enum: ["", "low", "medium", "high"], default: "" },
       reasons: { type: [String], default: [] },
       confirmedAt: { type: Date, default: null },
+      // The COD charge paid online (its payment link is payment.linkId).
+      feePaidAt: { type: Date, default: null },
+    },
+    // A prepaid order cancelled after it was paid: what to refund (paid less the gateway charge kept back,
+    // unless the shop cancelled), sent by staff from Razorpay.
+    refundDue: {
+      amountPaise: { type: Number, default: 0 },
+      feePaise: { type: Number, default: 0 },
     },
     // A discount on the whole bill: a creator's code, a referral code (first bill), and / or points.
     discount: {

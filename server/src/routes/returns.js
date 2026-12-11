@@ -38,6 +38,7 @@ export function createReturnsRouter({ config }) {
         items: z.array(z.object({ skuCode: z.string().min(3).max(40), qty: z.number().int().min(1).max(20), reason: z.enum(RETURN_REASONS), condition: z.enum(["resell", "damaged"]).default("resell") })).min(1).max(50),
         note: z.string().max(300).default(""),
         refund: z.object({ method: z.enum(REFUND_METHODS), note: z.string().max(200).default("") }),
+        videoSeen: z.boolean().default(false),
         location: z.string().max(6).optional(),
       }),
       req,
@@ -52,7 +53,7 @@ export function createReturnsRouter({ config }) {
         if (!location) throw httpError(404, "Location not found", "NO_LOCATION");
         locationId = location._id;
       }
-      return returnPieces({ tenantId, order, items: body.items, note: body.note, refund: body.refund, locationId, by: req.user, session });
+      return returnPieces({ tenantId, order, items: body.items, note: body.note, refund: body.refund, videoSeen: body.videoSeen, locationId, by: req.user, session });
     });
     await audit({ req, action: "order.return", targetType: "order", targetId: result.order._id, meta: { orderId: result.order._id, number: result.order.number, returnId: result.ret._id, pieces: result.ret.lines.reduce((sum, line) => sum + line.qty, 0), refundMethod: result.ret.refund.method, refundPaise: result.ret.refund.amountPaise } });
     res.status(201).json({ return: result.ret, creditNote: result.creditNote, order: result.order });

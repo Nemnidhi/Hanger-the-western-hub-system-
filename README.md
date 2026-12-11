@@ -11,7 +11,7 @@ commerce catalogue) used directly as tech partner. No Shopify. Phase 1: the serv
   reason), transfer. Every change is a stock move. Carts hold stock; nothing is sold twice.
 - **WhatsApp ordering**: the customer sends a cart from the WhatsApp catalogue, then the address, then
   picks prepaid (Razorpay link) or cash on delivery. An unpaid / unconfirmed cart gives its stock
-  back when its hold runs out (30 minutes by default).
+  back when its hold runs out (10 minutes by default).
 - **COD check**: a graded 0-1 risk score with reasons (customer's record, pincode's record, value,
   pieces, address, time). Low: confirmed at once. Medium: the customer confirms first. High: prepaid
   only. The bands are the owner's settings.

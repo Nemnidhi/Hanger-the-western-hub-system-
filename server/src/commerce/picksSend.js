@@ -54,7 +54,7 @@ export async function sendPicks({ tenantId, config, phone, pieces, styleCodes = 
       insideWindow,
       template: settings.picks?.template,
       brandName: settings.brandName,
-      storeLine: `${settings.brandName} · ${result.location.kind === "store" ? result.location.name : "free size exchange"}`,
+      storeLine: `${settings.brandName} · ${result.location.kind === "store" ? result.location.name : "size exchange in 2 working days"}`,
     });
     if (!message) {
       throw fail(409, "She has not messaged the shop in the last 24 hours, so WhatsApp allows only an approved template. Add the picks template in Settings, under Outfit picks.", "NEEDS_TEMPLATE");

@@ -40,6 +40,20 @@ export function razorpayFromConfig(config, fetchImpl = fetch) {
       }
       return { id: data.id, url: data.short_url };
     },
+    /** Cancels an unpaid link (a paid, expired or cancelled one is refused, which is fine). */
+    async cancelPaymentLink(linkId) {
+      let response;
+      try {
+        response = await fetchImpl(`${base}/v1/payment_links/${encodeURIComponent(linkId)}/cancel`, { method: "POST", headers: { Authorization: auth, "Content-Type": "application/json" }, body: "{}", signal: AbortSignal.timeout(15_000) });
+      } catch (error) {
+        throw Object.assign(new Error(`Could not reach Razorpay: ${error?.message}`), { retryable: true });
+      }
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw Object.assign(new Error(`Razorpay did not cancel the link (HTTP ${response.status}): ${data?.error?.description || "no details"}`), { retryable: response.status === 429 || response.status >= 500 });
+      }
+      return true;
+    },
   };
 }
 

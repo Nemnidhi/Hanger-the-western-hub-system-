@@ -50,8 +50,21 @@ const SECTIONS: SectionDef[] = [
     tab: "shop",
     title: "WhatsApp and payments",
     words: "razorpay online payment upi card window minutes order update template whatsapp meta online orders ship from location refund refunds cash back store staff limit",
-    summary: ({ settings: s, paymentsReady }) => join(`Razorpay ${paymentsReady ? "connected" : "not connected"}`, `pay within ${s.paymentHoldMinutes || 30} min`, `store refunds up to ${rs(s.refunds?.staffLimitPaise ?? 200000)}`),
+    summary: ({ settings: s, paymentsReady }) => join(`Razorpay ${paymentsReady ? "connected" : "not connected"}`, `pay within ${s.paymentHoldMinutes || 10} min`, `store refunds up to ${rs(s.refunds?.staffLimitPaise ?? 200000)}`),
     body: (c) => <PaymentsForm settings={c.settings} paymentsReady={c.paymentsReady} locations={c.locations.data?.locations || []} canWrite={c.canWrite} onSaved={c.onSaved} />,
+  },
+  {
+    id: "charges",
+    tab: "shop",
+    title: "Delivery and charges",
+    words: "delivery charge shipping charge free delivery above order value cod charge cash on delivery fee refund transaction charge gateway razorpay deduction cancel",
+    summary: ({ settings: s }) =>
+      join(
+        s.delivery?.chargePaise ? `delivery ${rs(s.delivery.chargePaise)}${s.delivery.freeAbovePaise ? `, free above ${rs(s.delivery.freeAbovePaise)}` : ""}` : "free delivery",
+        s.cod?.feePaise ? `COD charge ${rs(s.cod.feePaise)}` : "no COD charge",
+        s.refunds?.feePct ? `refunds keep ${s.refunds.feePct}%` : "refunds in full",
+      ),
+    body: (c) => <ChargesForm settings={c.settings} canWrite={c.canWrite} onSaved={c.onSaved} />,
   },
   {
     id: "locations",
@@ -603,6 +616,75 @@ function PaymentsForm({ settings, paymentsReady, locations, canWrite, onSaved }:
       {canWrite && (
         <button className="btn primary" disabled={busy}>
           Save WhatsApp and payments
+        </button>
+      )}
+    </form>
+  );
+}
+
+/** What online orders add to the pieces: delivery, the COD charge; and what a prepaid refund keeps back. */
+function ChargesForm({ settings, canWrite, onSaved }: { settings: Settings; canWrite: boolean; onSaved: () => void }) {
+  const fromPaise = (paise?: number) => (paise ? String(paise / 100) : "0");
+  const start = () => ({ delivery: fromPaise(settings.delivery?.chargePaise), freeAbove: fromPaise(settings.delivery?.freeAbovePaise), codFee: fromPaise(settings.cod?.feePaise), feePct: String(settings.refunds?.feePct ?? 0) });
+  const [form, setForm] = useState(start);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => setForm(start()), [settings]);
+  const { busy, error, run } = useRun();
+  const [saved, setSaved] = useState("");
+  const set = (key: keyof ReturnType<typeof start>) => (event: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [key]: event.target.value });
+  const save = () =>
+    run(async () => {
+      const money = (text: string, what: string) => {
+        const paise = text.trim() ? toPaise(text) : 0;
+        if (!Number.isFinite(paise) || paise < 0) throw new Error(`${what}: type an amount in rupees, or 0.`);
+        return paise;
+      };
+      const feePct = Number(form.feePct || 0);
+      if (!Number.isFinite(feePct) || feePct < 0 || feePct > 10) throw new Error("Transaction charge: a percentage from 0 to 10.");
+      await api("/api/settings", {
+        method: "PATCH",
+        body: {
+          delivery: { chargePaise: money(form.delivery, "Delivery charge"), freeAbovePaise: money(form.freeAbove, "Free delivery above") },
+          cod: { feePaise: money(form.codFee, "Cash on delivery charge") },
+          refunds: { feePct },
+        },
+      });
+      setSaved("Saved. The website shows the new charges within a few minutes.");
+      onSaved();
+    });
+  return (
+    <form className="card form-card" onSubmit={(event) => (event.preventDefault(), save())}>
+      <h2>Delivery and charges</h2>
+      <p className="muted small-text">For website and WhatsApp orders (not store bills). Charges go on the GST invoice with the pieces, and the bag, checkout and policy pages show them.</p>
+      <fieldset disabled={!canWrite}>
+        <div className="form-grid">
+          <div className="field">
+            <label htmlFor="delivery-charge">Delivery charge (₹ per order)</label>
+            <input id="delivery-charge" className="input" inputMode="decimal" value={form.delivery} onChange={set("delivery")} />
+            <span className="muted small-text">0: delivery is free.</span>
+          </div>
+          <div className="field">
+            <label htmlFor="free-above">Free delivery when the order is (₹) or more</label>
+            <input id="free-above" className="input" inputMode="decimal" value={form.freeAbove} onChange={set("freeAbove")} />
+            <span className="muted small-text">0: the delivery charge applies to every order.</span>
+          </div>
+          <div className="field">
+            <label htmlFor="cod-fee">Cash on delivery charge (₹ per order)</label>
+            <input id="cod-fee" className="input" inputMode="decimal" value={form.codFee} onChange={set("codFee")} />
+            <span className="muted small-text">Paid online when she orders, which confirms the order; the courier collects the rest. Needs Razorpay. 0: no charge.</span>
+          </div>
+          <div className="field">
+            <label htmlFor="refund-fee">Transaction charge kept on refunds (%)</label>
+            <input id="refund-fee" className="input" inputMode="decimal" value={form.feePct} onChange={set("feePct")} />
+            <span className="muted small-text">Taken off a prepaid order she cancels or returns (Razorpay: 2% + GST = 2.36). A wrong, damaged or defective piece, or an order you cancel, is refunded in full.</span>
+          </div>
+        </div>
+      </fieldset>
+      <Notice>{error}</Notice>
+      <Notice tone="ok">{saved}</Notice>
+      {canWrite && (
+        <button className="btn primary" disabled={busy}>
+          Save delivery and charges
         </button>
       )}
     </form>
@@ -1189,7 +1271,7 @@ function toForm(settings: Settings) {
     orderPrefix: settings.orderPrefix || "ORD",
     onlineLocationCode: settings.onlineLocationCode || "",
     defaultHsn: settings.defaultHsn || "6204",
-    paymentHoldMinutes: String(settings.paymentHoldMinutes || 30),
+    paymentHoldMinutes: String(settings.paymentHoldMinutes || 10),
     codEnabled: settings.cod?.enabled ?? true,
     lowBelow: String(settings.cod?.lowBelow ?? 0.35),
     highFrom: String(settings.cod?.highFrom ?? 0.6),

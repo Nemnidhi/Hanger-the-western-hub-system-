@@ -28,11 +28,14 @@ export function ReturnDialog({ orderId, lines, channel, location, onClose, onDon
   const [picks, setPicks] = useState<Record<string, Pick>>(() => Object.fromEntries(open.map((line) => [line.skuCode, { qty: open.length === 1 ? line.qty - (line.returnedQty || 0) : 0, reason: "", damaged: false }])));
   const [method, setMethod] = useState(channel === "store" ? "exchange" : "original");
   const [note, setNote] = useState("");
+  const [videoSeen, setVideoSeen] = useState(false);
   const { busy, error, setError, run } = useRun();
   const chosen = open.filter((line) => picks[line.skuCode]?.qty > 0);
   const amount = chosen.reduce((sum, line) => sum + line.unitPaise * picks[line.skuCode].qty, 0);
   const set = (code: string, change: Partial<Pick>) => setPicks({ ...picks, [code]: { ...picks[code], ...change } });
   const methods = channel === "store" ? ["exchange", "cash", "upi", "card", "store_credit"] : ["original", "upi", "exchange", "store_credit", "none"];
+  // An online order's wrong, damaged or defective piece: only with her unedited opening video and photos.
+  const shopFault = channel !== "store" && chosen.some((line) => ["damaged", "wrong_item", "quality"].includes(picks[line.skuCode].reason));
 
   async function submit() {
     if (!chosen.length) return setError("Choose how many of each piece came back.");
@@ -41,7 +44,7 @@ export function ReturnDialog({ orderId, lines, channel, location, onClose, onDon
     const done = await run(() =>
       api<ReturnDone>(`/api/orders/${orderId}/returns`, {
         method: "POST",
-        body: { items: chosen.map((line) => ({ skuCode: line.skuCode, qty: picks[line.skuCode].qty, reason: picks[line.skuCode].reason, condition: picks[line.skuCode].damaged ? "damaged" : "resell" })), note: note.trim(), refund: { method }, location },
+        body: { items: chosen.map((line) => ({ skuCode: line.skuCode, qty: picks[line.skuCode].qty, reason: picks[line.skuCode].reason, condition: picks[line.skuCode].damaged ? "damaged" : "resell" })), note: note.trim(), refund: { method }, videoSeen: shopFault && videoSeen, location },
       }),
     );
     if (done) onDone(done);
@@ -102,13 +105,19 @@ export function ReturnDialog({ orderId, lines, channel, location, onClose, onDon
           <input id="ret-note" className="input" maxLength={300} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Tag still on, packed well" />
         </div>
       </div>
+      {shopFault && method !== "none" && (
+        <label className="check">
+          <input type="checkbox" checked={videoSeen} onChange={(event) => setVideoSeen(event.target.checked)} /> I have seen her unedited, uncut opening video and photos of the piece
+        </label>
+      )}
       <p className="muted small-text">
-        {chosen.length ? `${rupees(amount)} back` : "Nothing chosen yet"}. Pieces fit to sell go back on the shelf{location ? " of this store" : ""}; a credit note is made for exactly these pieces.
+        {chosen.length ? `${rupees(amount)} back` : "Nothing chosen yet"}.
+        {method === "original" && channel !== "store" ? " For an online payment, the transaction charge in Settings is kept back unless the piece was wrong, damaged or defective." : ""} Pieces fit to sell go back on the shelf{location ? " of this store" : ""}; a credit note is made for exactly these pieces.
         {method === "original" ? " Refund the online payment in Razorpay, or by UPI for cash on delivery." : ""}
       </p>
       <Notice>{error}</Notice>
       <div className="row-actions">
-        <button className="btn primary" disabled={busy || !chosen.length} onClick={submit}>
+        <button className="btn primary" disabled={busy || !chosen.length || (shopFault && method !== "none" && !videoSeen)} onClick={submit}>
           {busy ? "Saving…" : method === "exchange" ? "Take back, then bill the new pieces" : "Take back"}
         </button>
         <button className="btn" onClick={onClose}>

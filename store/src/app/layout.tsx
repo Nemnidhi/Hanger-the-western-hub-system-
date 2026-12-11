@@ -8,6 +8,7 @@ import { AddedToast } from "@/components/AddedToast";
 import { AttributionKeeper } from "@/components/Attribution";
 import { getCatalog, getInfo, siteUrl } from "@/lib/server";
 import { brandOf, brandColours } from "@/lib/brand";
+import { deliveryShort, deliveryWords, returnsLine, shippingLine } from "@/lib/policy";
 
 const serif = Fraunces({ subsets: ["latin"], variable: "--font-serif", style: ["normal", "italic"], display: "swap" });
 // Two families only (a phone downloads every one): Fraunces for the voice, Manrope for the facts and the
@@ -20,7 +21,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     metadataBase: new URL(siteUrl()),
     title: { default: `${brand} · ${[line, city].filter(Boolean).join(", ")}`, template: `%s · ${brand}` },
-    description: about || `${brand}: ${line.toLowerCase()}${city ? ` from ${city}` : ""}. Free delivery across India, cash on delivery, free size exchange.`,
+    description: about || `${brand}: ${line.toLowerCase()}${city ? ` from ${city}` : ""}. ${deliveryWords(info)}, cash on delivery, size exchange.`,
     openGraph: { siteName: brand, type: "website", locale: "en_IN" },
     twitter: { card: "summary_large_image" },
     alternates: { canonical: "/" },
@@ -46,9 +47,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               computer. */}
           <div className="ticker">
             {info?.demo && <span className="ticker-demo">Demo shop: orders here are not real · </span>}
-            <span className="ticker-short">Free delivery · Free size exchange{info?.cod.enabled ? " · COD" : ""}</span>
+            <span className="ticker-short">
+              {deliveryShort(info)} · Size exchange{info?.cod.enabled ? " · COD" : ""}
+            </span>
             <span className="ticker-long">
-              {info?.shippingNote || "Free delivery across India"} <i aria-hidden="true">✦</i> {info?.returnsNote || "Free size exchange"}
+              {shippingLine(info)} <i aria-hidden="true">✦</i> {returnsLine(info)}
             </span>
           </div>
           <Header brand={brand.name} tagline={[brand.line, brand.city].filter(Boolean).join(" · ")} sale={Boolean(facets?.sale)} categories={menuCategories} info={{ whatsapp: info?.whatsapp, address: info?.address, storeHours: info?.storeHours }} />

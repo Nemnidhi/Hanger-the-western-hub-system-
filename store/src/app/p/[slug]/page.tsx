@@ -10,6 +10,7 @@ import { rupees, titleCase } from "@/lib/format";
 import { brandOf } from "@/lib/brand";
 import { getShowcase, ringCount, ringOfPiece } from "@/lib/showcase";
 import { ReadMore } from "@/components/ReadMore";
+import { returnsLine, shippingLine } from "@/lib/policy";
 
 export const revalidate = 60;
 
@@ -104,11 +105,11 @@ export default async function ProductPage({ params, searchParams }: Props) {
           <div className="notes">
             <div>
               <span aria-hidden="true">✦</span>
-              <span>{info?.shippingNote}</span>
+              <span>{shippingLine(info)}</span>
             </div>
             <div>
               <span aria-hidden="true">✦</span>
-              <span>{info?.returnsNote}</span>
+              <span>{returnsLine(info)}</span>
             </div>
             {info?.loyalty.enabled && (
               <div>

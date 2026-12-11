@@ -178,6 +178,22 @@ function OrderDetail({ me, prefix, order, invoices, courierReady, photos, onChan
                   <td className="num">{rupees(line.unitPaise * line.qty)}</td>
                 </tr>
               ))}
+              {(order.totals.deliveryPaise || 0) > 0 && (
+                <tr>
+                  <td>Delivery</td>
+                  <td />
+                  <td className="num">{rupees(order.totals.deliveryPaise || 0)}</td>
+                </tr>
+              )}
+              {(order.totals.codFeePaise || 0) > 0 && (
+                <tr>
+                  <td>
+                    Cash on delivery charge <span className="muted small-text">{order.cod?.feePaidAt ? "paid online" : "not paid yet"}</span>
+                  </td>
+                  <td />
+                  <td className="num">{rupees(order.totals.codFeePaise || 0)}</td>
+                </tr>
+              )}
               <tr>
                 <td>
                   <strong>Total</strong> <span className="muted small-text">incl. GST</span>
@@ -278,7 +294,18 @@ function OrderDetail({ me, prefix, order, invoices, courierReady, photos, onChan
         </div>
       )}
 
-      {ask === "cancel" && <AskDialog title="Cancel this order" label="Why?" placeholder="Customer called to cancel" busy={busy} onClose={() => setAsk(null)} onSubmit={(reason) => act("cancel", { reason })} note={order.invoiceId ? "Stock goes back on the shelf and a credit note is made. Refund an online payment in Razorpay." : "The held stock is released."} />}
+      {ask === "cancel" && (
+        <AskDialog
+          title="Cancel this order"
+          label="Why?"
+          placeholder="Customer called to cancel"
+          busy={busy}
+          onClose={() => setAsk(null)}
+          check={order.payment.method === "prepaid" && order.payment.status === "paid" ? "We are cancelling it (out of stock, cannot deliver): refund in full, no transaction charge kept" : undefined}
+          onSubmit={(reason, shopFault) => act("cancel", { reason, shopFault })}
+          note={order.invoiceId ? "Stock goes back on the shelf and a credit note is made. The refund to send from Razorpay shows on the order." : "The held stock is released."}
+        />
+      )}
       {ask === "return" && <ReturnDialog orderId={order._id} lines={order.lines} channel={order.channel} onClose={() => setAsk(null)} onDone={() => (setAsk(null), onChanged())} />}
       {ask === "rto" && <AskDialog title="Came back undelivered (RTO)" label="Note (optional)" placeholder="Customer refused" optional busy={busy} onClose={() => setAsk(null)} onSubmit={(note) => act("rto", { note })} note="Counts against the customer's and the pincode's COD record." />}
       {ask === "ship" && <ShipDialog busy={busy} onClose={() => setAsk(null)} onSubmit={(courier, awb) => act("ship", { courier, awb })} />}
@@ -427,7 +454,10 @@ function NextStep({ order, busy, canWrite, canFulfil, courierReady, act, setAsk 
       </button>
     );
   }
-  if (order.status === "cancelled") text = `Cancelled${order.cancelReason ? `: ${order.cancelReason}` : ""}.`;
+  if (order.status === "cancelled") {
+    text = `Cancelled${order.cancelReason ? `: ${order.cancelReason}` : ""}.`;
+    if (order.refundDue?.amountPaise) text += ` Refund ${rupees(order.refundDue.amountPaise)} from Razorpay${order.refundDue.feePaise ? ` (${rupees(order.refundDue.feePaise)} transaction charge kept)` : " (in full)"}.`;
+  }
   if (order.status === "rto") text = "Came back undelivered; the stock is back on the shelf.";
   if (order.status === "returned") text = "Everything came back; pieces fit to sell are back on the shelf.";
 
@@ -442,20 +472,26 @@ function NextStep({ order, busy, canWrite, canFulfil, courierReady, act, setAsk 
   );
 }
 
-function AskDialog({ title, label, placeholder, note, optional = false, busy, onClose, onSubmit }: { title: string; label: string; placeholder: string; note: string; optional?: boolean; busy: boolean; onClose: () => void; onSubmit: (value: string) => void }) {
+function AskDialog({ title, label, placeholder, note, optional = false, check, busy, onClose, onSubmit }: { title: string; label: string; placeholder: string; note: string; optional?: boolean; check?: string; busy: boolean; onClose: () => void; onSubmit: (value: string, checked: boolean) => void }) {
   const [value, setValue] = useState("");
+  const [checked, setChecked] = useState(false);
   return (
     <Dialog title={title} onClose={onClose}>
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          onSubmit(value.trim());
+          onSubmit(value.trim(), checked);
         }}
       >
         <div className="field">
           <label htmlFor="ask-value">{label}</label>
           <input id="ask-value" className="input" autoFocus value={value} placeholder={placeholder} onChange={(event) => setValue(event.target.value)} />
         </div>
+        {check && (
+          <label className="check">
+            <input type="checkbox" checked={checked} onChange={(event) => setChecked(event.target.checked)} /> {check}
+          </label>
+        )}
         <p className="muted small-text">{note}</p>
         <div className="actions">
           <button type="button" className="btn" onClick={onClose}>
@@ -613,7 +649,7 @@ function BookCourierDialog({ order, onClose, onBooked }: { order: Order; onClose
         </button>
       </form>
       <p className="muted small-text">
-        To {order.shipTo.pincode} · {rates.data?.cod ? `cash on delivery: collect ${rupees(order.totals.totalPaise)}` : "prepaid"}
+        To {order.shipTo.pincode} · {rates.data?.cod ? `cash on delivery: collect ${rupees(order.totals.totalPaise - (order.cod?.feePaidAt ? order.totals.codFeePaise || 0 : 0))}` : "prepaid"}
       </p>
       <Notice>{rates.error}</Notice>
       {!rates.data && !rates.error && <p className="muted">Asking the couriers…</p>}

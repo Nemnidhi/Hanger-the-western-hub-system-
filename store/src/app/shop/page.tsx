@@ -5,6 +5,7 @@ import { brandOf } from "@/lib/brand";
 import { ProductCard } from "@/components/ProductCard";
 import { SortSelect } from "@/components/SortSelect";
 import { occasionWords, titleCase } from "@/lib/format";
+import { deliveryWords } from "@/lib/policy";
 
 export const revalidate = 60;
 
@@ -13,8 +14,9 @@ type Params = { category?: string; size?: string; occasion?: string; sale?: stri
 export async function generateMetadata({ searchParams }: { searchParams: Promise<Params> }): Promise<Metadata> {
   const params = await searchParams;
   const title = params.sale ? "Sale" : params.category ? titleCase(params.category) : params.occasion ? `${occasionWords(params.occasion).title} outfits` : "Shop all";
-  const { name, line, city } = brandOf(await getInfo());
-  return { title, description: `${title}: ${line.toLowerCase()} from ${[name, city].filter(Boolean).join(", ")}. Free delivery across India.`, alternates: { canonical: params.category ? `/shop?category=${params.category}` : "/shop" } };
+  const info = await getInfo();
+  const { name, line, city } = brandOf(info);
+  return { title, description: `${title}: ${line.toLowerCase()} from ${[name, city].filter(Boolean).join(", ")}. ${deliveryWords(info)}.`, alternates: { canonical: params.category ? `/shop?category=${params.category}` : "/shop" } };
 }
 
 export default async function Shop({ searchParams }: { searchParams: Promise<Params> }) {

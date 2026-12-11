@@ -98,9 +98,11 @@ export interface Order {
   shipTo: { name: string; address: string; pincode: string; stateCode: string; state: string; stateSure: boolean };
   locationId: string;
   lines: OrderLine[];
-  totals: { itemsPaise: number; totalPaise: number };
+  totals: { itemsPaise: number; deliveryPaise?: number; codFeePaise?: number; totalPaise: number };
   payment: { method: "" | "prepaid" | "cod" | "store_cash" | "store_upi" | "store_card"; status: "none" | "pending" | "paid" | "refunded"; url: string; paidAt: string | null };
-  cod: { score: number | null; band: "" | "low" | "medium" | "high"; reasons: string[]; confirmedAt: string | null };
+  cod: { score: number | null; band: "" | "low" | "medium" | "high"; reasons: string[]; confirmedAt: string | null; feePaidAt?: string | null };
+  /** A paid prepaid order that was cancelled: what to refund from Razorpay, and the charge kept back. */
+  refundDue?: { amountPaise: number; feePaise: number };
   status: OrderStatus;
   chatStep: string;
   stockState: "held" | "committed" | "released";
@@ -172,8 +174,9 @@ export interface Settings {
   onlineLocationCode: string;
   defaultHsn: string;
   paymentHoldMinutes: number;
-  refunds?: { staffLimitPaise: number };
-  cod: { enabled: boolean; maxOrderPaise: number; lowBelow: number; highFrom: number; confirmHours: number };
+  refunds?: { staffLimitPaise: number; feePct?: number };
+  delivery?: { chargePaise: number; freeAbovePaise: number };
+  cod: { enabled: boolean; maxOrderPaise: number; lowBelow: number; highFrom: number; confirmHours: number; feePaise?: number };
   templates: { orderUpdate: { name: string; language: string } };
   shipping: { pickupLocation: string; weightGrams: number; lengthCm: number; breadthCm: number; heightCm: number };
   picks?: PickSettings;

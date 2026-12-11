@@ -160,7 +160,11 @@ export default function Checkout() {
                       <span>
                         <b>Cash on delivery</b>
                         <br />
-                        <span className="small muted">Pay the courier in cash or UPI. Some orders are asked to confirm first.</span>
+                        <span className="small muted">
+                          {quote.codFeePaise > 0
+                            ? `A ${rupees(quote.codFeePaise)} cash on delivery charge is paid online now, and confirms your order. Pay the rest to the courier in cash or UPI.`
+                            : "Pay the courier in cash or UPI. Some orders are asked to confirm first."}
+                        </span>
                       </span>
                     </label>
                   )}
@@ -227,18 +231,32 @@ export default function Checkout() {
               )}
               <div>
                 <span>Delivery</span>
-                <span>Free</span>
+                <span>{quote.deliveryPaise ? rupees(quote.deliveryPaise) : "Free"}</span>
               </div>
+              {quote.deliveryPaise > 0 && quote.freeDeliveryAbovePaise > quote.itemsPaise && (
+                <div className="small muted">Add {rupees(quote.freeDeliveryAbovePaise - quote.itemsPaise)} more for free delivery.</div>
+              )}
+              {method === "cod" && quote.codFeePaise > 0 && (
+                <div>
+                  <span>Cash on delivery charge</span>
+                  <span>{rupees(quote.codFeePaise)}</span>
+                </div>
+              )}
               <div className="total">
                 <span>To pay</span>
-                <span>{rupees(quote.totalPaise)}</span>
+                <span>{rupees(quote.totalPaise + (method === "cod" ? quote.codFeePaise : 0))}</span>
               </div>
+              {method === "cod" && quote.codFeePaise > 0 && (
+                <div className="small muted">
+                  Now, online: {rupees(quote.codFeePaise)}. On delivery: {rupees(quote.totalPaise)}.
+                </div>
+              )}
               <div className="small muted">Prices include GST. A GST invoice comes with your order.</div>
             </div>
           )}
           {error && <div className="notice">{error}</div>}
           <button className="btn wine block" disabled={!account || !addressOk || !method || !quote || busy} onClick={place}>
-            {busy ? "Placing your order…" : method === "prepaid" ? "Place order and pay" : "Place order"}
+            {busy ? "Placing your order…" : method === "prepaid" ? "Place order and pay" : method === "cod" && quote?.codFeePaise ? `Place order and pay ${rupees(quote.codFeePaise)}` : "Place order"}
           </button>
           {account && !addressOk && <p className="small muted" style={{ margin: 0 }}>Add your name, full address and pincode to carry on.</p>}
         </aside>

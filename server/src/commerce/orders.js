@@ -85,8 +85,42 @@ export async function priceLines({ tenantId, items, settings, session, statuses 
 
 const totalsOf = (lines) => {
   const itemsPaise = lines.reduce((total, line) => total + line.unitPaise * line.qty, 0);
-  return { itemsPaise, totalPaise: itemsPaise };
+  return { itemsPaise, deliveryPaise: 0, codFeePaise: 0, totalPaise: itemsPaise };
 };
+
+/**
+ * What an online order adds to its pieces (Settings > Payments and delivery): the delivery charge, unless
+ * the pieces come to the free-delivery value, and the cash on delivery charge when paying on delivery.
+ */
+export function chargesFor(itemsPaise, settings, method = "") {
+  const delivery = settings.delivery || {};
+  const free = !delivery.chargePaise || (delivery.freeAbovePaise > 0 && itemsPaise >= delivery.freeAbovePaise);
+  const deliveryPaise = free ? 0 : delivery.chargePaise;
+  const codFeePaise = method === "cod" ? settings.cod?.feePaise || 0 : 0;
+  return { deliveryPaise, codFeePaise };
+}
+
+/** An online order's totals for the way it pays: the pieces, delivery and any COD charge. */
+export function setTotals(order, settings, method = order.payment?.method || "") {
+  const itemsPaise = order.lines.reduce((total, line) => total + line.unitPaise * line.qty, 0);
+  const { deliveryPaise, codFeePaise } = chargesFor(itemsPaise, settings, method);
+  order.totals = { itemsPaise, deliveryPaise, codFeePaise, totalPaise: itemsPaise + deliveryPaise + codFeePaise };
+  return order.totals;
+}
+
+/** A payment link asks for the whole order, or for a COD order only its COD charge. */
+export const linkAmount = (order) => (order.payment?.method === "cod" ? order.totals.codFeePaise || 0 : order.totals.totalPaise);
+/** What the customer pays the courier: a COD order's total, less the COD charge paid when ordering. */
+export const dueOnDelivery = (order) => (order.payment?.method === "cod" && order.payment?.status !== "paid" ? order.totals.totalPaise - (order.cod?.feePaidAt ? order.totals.codFeePaise || 0 : 0) : 0);
+
+/** The refund for a paid prepaid order: all of it when the shop is at fault, else less the gateway's charge. */
+export function refundFor(paidPaise, settings, { shopFault = false } = {}) {
+  const feePaise = shopFault ? 0 : Math.round((paidPaise * (settings.refunds?.feePct || 0)) / 100);
+  return { amountPaise: paidPaise - feePaise, feePaise };
+}
+
+// Waiting for the delivery address (WhatsApp): at least 30 minutes, however short the payment window is.
+const ADDRESS_HOLD_MINUTES = 30;
 
 export async function onlineLocation({ tenantId, settings, session }) {
   const location = settings.onlineLocationCode
@@ -121,9 +155,10 @@ export async function placeOnlineOrder({ tenantId, channel, contact, conversatio
     status: "draft",
     chatStep: "awaiting_address",
     stockState: "held",
-    holdUntil: new Date(now.getTime() + settings.paymentHoldMinutes * 60_000),
+    holdUntil: new Date(now.getTime() + Math.max(ADDRESS_HOLD_MINUTES, settings.paymentHoldMinutes) * 60_000),
     history: [historyEntry("customer", "placed", `${lines.reduce((total, line) => total + line.qty, 0)} piece(s) via ${channel}`, now)],
   });
+  setTotals(order, settings, "");
   await scheduleExpiry(order, session);
   const saved = contact?.lastAddress?.address ? contact.lastAddress : null;
   await tellCustomer({ tenantId, order, content: saved ? say.askSavedAddress(order, settings.orderPrefix, saved) : say.askAddress(order, settings.orderPrefix), settings, session, now });
@@ -154,13 +189,14 @@ export async function setAddress({ tenantId, order, address, name = "", razorpay
   order.chatStep = "awaiting_payment_choice";
   order.history.push(historyEntry("customer", "address", `${pincode}${state.state ? `, ${state.state}` : ""}`, now));
   const options = paymentOptions(order, settings, razorpayReady);
-  await tellCustomer({ tenantId, order, content: options.codAllowed || options.prepaidAllowed ? say.askPayment(order, options) : say.noPaymentOption(), settings, session, now });
+  await tellCustomer({ tenantId, order, content: options.codAllowed || options.prepaidAllowed ? say.askPayment(order, { ...options, codFeePaise: settings.cod?.feePaise || 0 }) : say.noPaymentOption(), settings, session, now });
   await order.save({ session });
   return order;
 }
 
 export function paymentOptions(order, settings, razorpayReady) {
-  const codAllowed = settings.cod.enabled && (!settings.cod.maxOrderPaise || order.totals.totalPaise <= settings.cod.maxOrderPaise);
+  const piecesPaise = order.totals.itemsPaise ?? order.totals.totalPaise;
+  const codAllowed = settings.cod.enabled && (!settings.cod.maxOrderPaise || piecesPaise <= settings.cod.maxOrderPaise);
   return { codAllowed, prepaidAllowed: Boolean(razorpayReady) };
 }
 
@@ -189,8 +225,13 @@ export async function choosePayment({ tenantId, order, method, razorpayReady, by
 
   if (method === "prepaid") {
     if (!options.prepaidAllowed) throw httpError(409, "Online payment is not set up.", "NO_PAYMENTS");
+    // (from cash on delivery: its charge comes off, and a link made for the charge is no longer used)
+    if (order.payment.linkId && order.payment.method === "cod") await enqueue("payment.cancelLink", { linkId: order.payment.linkId }, { session });
     order.payment.method = "prepaid";
     order.payment.status = "pending";
+    order.payment.linkId = "";
+    order.payment.url = "";
+    setTotals(order, settings, "prepaid");
     order.status = "awaiting_payment";
     order.chatStep = "";
     order.holdUntil = new Date(now.getTime() + settings.paymentHoldMinutes * 60_000);
@@ -206,9 +247,15 @@ export async function choosePayment({ tenantId, order, method, razorpayReady, by
   const { score, reasons } = await scoreCod({ tenantId, order, session, now });
   const band = codBand(score, settings.cod);
   order.payment.method = "cod";
-  order.cod = { score, band, reasons, confirmedAt: null };
+  order.cod = { score, band, reasons, confirmedAt: null, feePaidAt: null };
+  setTotals(order, settings, "cod");
   order.history.push(historyEntry(by, "payment_chosen", `cash on delivery, risk ${score} (${band}): ${reasons.join("; ")}`, now));
 
+  // A COD charge: paid online now (a payment link), which confirms the order; the rest on delivery.
+  if (band !== "high" && order.totals.codFeePaise > 0) {
+    if (!options.prepaidAllowed) throw httpError(409, "The cash on delivery charge is paid online, and online payment is not set up.", "NO_PAYMENTS");
+    return askCodFee({ order, settings, session, now });
+  }
   if (band === "low") return confirmOrder({ tenantId, order, by: "system", session, now });
 
   order.status = "awaiting_confirmation";
@@ -223,12 +270,26 @@ export async function choosePayment({ tenantId, order, method, razorpayReady, by
   return order;
 }
 
+/** The COD charge's payment link: the order waits for it like a prepaid one (the payment window). */
+export async function askCodFee({ order, settings, session, now = new Date() }) {
+  order.status = "awaiting_payment";
+  order.chatStep = "";
+  order.payment.status = "none";
+  order.holdUntil = new Date(now.getTime() + settings.paymentHoldMinutes * 60_000);
+  await scheduleExpiry(order, session);
+  await enqueue("payment.createLink", { orderId: String(order._id) }, { session, dedupeKey: `paylink:${order._id}:cod:${now.getTime()}` });
+  await order.save({ session });
+  return order;
+}
+
 /** The order is final: stock leaves the shelf, the GST invoice is written, the customer is told. */
 export async function confirmOrder({ tenantId, order, by, session, now = new Date() }) {
   if (!OPEN_STATUSES.includes(order.status) || order.stockState !== "held") throw httpError(409, "Only an open order can be confirmed.", "NOT_OPEN");
   if (!order.shipTo?.pincode && order.channel !== "store") throw httpError(409, "The delivery address is needed first.", "NO_ADDRESS");
   if (order.payment.method === "prepaid" && order.payment.status !== "paid") throw httpError(409, "This order is waiting for its payment.", "NOT_PAID");
   if (order.payment.method === "cod" && order.cod.band === "high" && who(by) === "customer") throw httpError(409, "This order needs online payment.", "PREPAY_ONLY");
+  // The COD charge is paid online first; staff can still confirm by hand (e.g. it was paid by UPI).
+  if (order.payment.method === "cod" && order.totals.codFeePaise > 0 && !order.cod?.feePaidAt && who(by) === "customer") throw httpError(409, "Please pay the cash on delivery charge first: the link is on this chat.", "COD_FEE_DUE");
   const settings = await getSettings(tenantId, session);
   await commitStock({ tenantId, locationId: order.locationId, lines: order.lines, orderId: order._id, by: who(by), session, at: now });
   order.stockState = "committed";
@@ -271,6 +332,16 @@ export async function setDeliveryState({ tenantId, order, stateCode, state, by, 
 /** A payment arrived for an order waiting for it. A repeat (or a late one) changes nothing. */
 export async function paymentReceived({ tenantId, order, by = "razorpay", session, now = new Date() }) {
   if (order.payment.status === "paid") return order;
+  // A COD order's charge: paid online, so the order is confirmed; the rest is paid on delivery.
+  if (order.payment.method === "cod") {
+    if (order.cod?.feePaidAt) return order;
+    order.cod.feePaidAt = now;
+    order.history.push(historyEntry(by, "cod_fee_paid", `COD charge ₹${(order.totals.codFeePaise / 100).toFixed(2)} paid online`, now));
+    if (order.status === "awaiting_payment" && order.stockState === "held") return confirmOrder({ tenantId, order, by, session, now });
+    order.history.push(historyEntry(by, "paid_late", "The COD charge arrived after the order was cancelled: refund it or place the order again by hand.", now));
+    await order.save({ session });
+    return order;
+  }
   order.payment.status = "paid";
   order.payment.paidAt = now;
   if (order.status === "awaiting_payment" && order.stockState === "held") return confirmOrder({ tenantId, order, by, session, now });
@@ -281,7 +352,7 @@ export async function paymentReceived({ tenantId, order, by = "razorpay", sessio
 }
 
 /** Cancels an order that has not shipped: held stock is released, taken stock goes back on the shelf. */
-export async function cancelOrder({ tenantId, order, by, reason = "", session, now = new Date() }) {
+export async function cancelOrder({ tenantId, order, by, reason = "", shopFault = false, session, now = new Date() }) {
   if (["shipped", "delivered", "rto", "returned", "cancelled"].includes(order.status)) throw httpError(409, "A shipped, delivered or cancelled order cannot be cancelled.", "NOT_CANCELLABLE");
   if (order.shipment?.providerOrderId) throw httpError(409, "A courier is booked for this order. Cancel the courier booking first.", "COURIER_BOOKED");
   const settings = await getSettings(tenantId, session);
@@ -292,6 +363,17 @@ export async function cancelOrder({ tenantId, order, by, reason = "", session, n
     await restock({ tenantId, locationId: order.locationId, lines: order.lines, orderId: order._id, kind: "cancel", by: who(by), note: reason, session, at: now });
     order.stockState = "released";
     if (order.invoiceId) order.creditNoteId = (await issueInvoice({ tenantId, order, settings, kind: "credit_note", session, at: now }))?._id || null;
+  }
+  // An unpaid payment link is cancelled at Razorpay too, so nobody pays for an order that is gone
+  // (Razorpay keeps a link open at least 15 minutes, longer than a short payment window).
+  const paid = order.payment.status === "paid" || Boolean(order.cod?.feePaidAt);
+  if (order.payment.linkId && !paid) await enqueue("payment.cancelLink", { linkId: order.payment.linkId }, { session });
+  // Paid online: what to refund (Razorpay), less the gateway's charge unless the shop cancelled.
+  if (order.payment.method === "prepaid" && order.payment.status === "paid") {
+    order.refundDue = refundFor(order.totals.totalPaise, settings, { shopFault });
+    order.history.push(historyEntry(by, "refund_due", `Refund ₹${(order.refundDue.amountPaise / 100).toFixed(2)} from Razorpay${order.refundDue.feePaise ? ` (₹${(order.refundDue.feePaise / 100).toFixed(2)} transaction charge kept)` : " (in full)"}`, now));
+  } else if (order.cod?.feePaidAt) {
+    order.history.push(historyEntry(by, "cod_fee_paid_before_cancel", `The COD charge of ₹${(order.totals.codFeePaise / 100).toFixed(2)} was paid online.`, now));
   }
   order.status = "cancelled";
   order.chatStep = "";

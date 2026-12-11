@@ -9,6 +9,7 @@ import { queuePush } from "../push/push.js";
 import { queueOutbound } from "../whatsapp/outbound.js";
 import { asJobError } from "../studio/copywriter.js";
 import { bestSize, customerProfile, loadCandidates, orderSizes, pickLocation } from "./picks.js";
+import { policyNotes } from "./policy.js";
 
 // The WhatsApp stylist. When the owner turns it on, a customer's question in her own words ("do you
 // have this in M?", "something for a sangeet under 3000?") gets an answer from Claude, with pieces that
@@ -207,7 +208,7 @@ export function createStylistHandlers({ config, stylist = stylistFromConfig(conf
         city: settings.city || "",
         siteUrl: config.PUBLIC_STORE_URL || "",
         notes: setup.notes || "",
-        shopNotes: [settings.shop?.shippingNote, settings.shop?.returnsNote].filter(Boolean).join(" "),
+        shopNotes: policyNotes(settings),
         stock: stockLines(candidates),
         customer: describeCustomer(profile),
         orders: describeOrders(orders),

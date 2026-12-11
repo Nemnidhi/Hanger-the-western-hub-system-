@@ -30,11 +30,21 @@ const settingsSchema = new mongoose.Schema(
     // HSN for a style that has none of its own (6204: women's woven dresses, suits, skirts, trousers).
     defaultHsn: { type: String, default: "6204", match: /^\d{4,8}$/ },
     // A prepaid order holds its stock this long while the customer pays.
-    paymentHoldMinutes: { type: Number, default: 30, min: 5, max: 24 * 60 },
+    paymentHoldMinutes: { type: Number, default: 10, min: 5, max: 24 * 60 },
     // Money back (cash, UPI, card, to the original payment) above this needs a manager or the owner;
     // a store-staff login can give up to it. Exchanges and store credit are not limited. 0 = none.
     refunds: {
       staffLimitPaise: { type: Number, default: 200000, min: 0 },
+      // The payment gateway's charge kept back when a prepaid order is refunded because the customer
+      // cancelled or returned it (2.36 = Razorpay's 2% + GST). A wrong, damaged or defective piece, or an
+      // order the shop cancelled, is refunded in full.
+      feePct: { type: Number, default: 0, min: 0, max: 10 },
+    },
+    // Delivery for online orders (website and WhatsApp; not store bills): a flat charge, free when the
+    // pieces come to freeAbovePaise or more. Both 0 = free delivery.
+    delivery: {
+      chargePaise: { type: Number, default: 0, min: 0 },
+      freeAbovePaise: { type: Number, default: 0, min: 0 },
     },
     cod: {
       enabled: { type: Boolean, default: true },
@@ -46,6 +56,9 @@ const settingsSchema = new mongoose.Schema(
       highFrom: { type: Number, default: 0.6, min: 0, max: 1 },
       // An unconfirmed COD order is cancelled and its stock released after this many hours.
       confirmHours: { type: Number, default: 12, min: 1, max: 72 },
+      // The cash on delivery charge, paid online when ordering (a payment link); the rest is paid on
+      // delivery. Paying it confirms the order. 0 = no charge.
+      feePaise: { type: Number, default: 0, min: 0 },
     },
     // Courier booking defaults. pickupLocation is the pickup address's name in the Shiprocket account.
     shipping: {
@@ -126,8 +139,8 @@ const settingsSchema = new mongoose.Schema(
       // The pieces whose models stand in the home page's turning ring, in this order (at most 8);
       // empty: the newest.
       heroRing: { type: [String], default: [] },
-      shippingNote: { type: String, default: "Free delivery across India in 3 to 7 days. Cash on delivery on most pincodes." },
-      returnsNote: { type: String, default: "Free size exchange within 7 days of delivery. Unworn, with tags." },
+      shippingNote: { type: String, default: "Delivery across India in 3 to 7 days. Cash on delivery on most pincodes." },
+      returnsNote: { type: String, default: "Size exchange only, within 2 working days of delivery. Unworn, with tags." },
       sizeCharts: {
         type: [{ _id: false, name: String, categories: [String], unit: String, columns: [String], rows: [[String]], note: String }],
         default: [

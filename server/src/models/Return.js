@@ -42,8 +42,12 @@ const returnSchema = new mongoose.Schema(
     refund: {
       method: { type: String, enum: REFUND_METHODS, required: true },
       amountPaise: { type: Number, required: true },
+      // The payment gateway's charge kept back (Settings > refunds), on a card/UPI refund of a prepaid order.
+      feePaise: { type: Number, default: 0 },
       note: { type: String, default: "", maxlength: 200 },
     },
+    // Staff saw her unedited opening video and photos (a wrong, damaged or defective online piece).
+    videoSeen: { type: Boolean, default: false },
     // An exchange: the new bill the credit went into.
     exchangeOrderId: { type: ObjectId, ref: "Order", default: null },
     creditNoteId: { type: ObjectId, ref: "Invoice", default: null },

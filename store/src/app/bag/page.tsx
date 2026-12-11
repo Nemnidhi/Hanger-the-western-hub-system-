@@ -160,12 +160,16 @@ export default function BagPage() {
               )}
               <div>
                 <span>Delivery</span>
-                <span>Free</span>
+                <span>{quote.deliveryPaise ? rupees(quote.deliveryPaise) : "Free"}</span>
               </div>
+              {quote.deliveryPaise > 0 && quote.freeDeliveryAbovePaise > quote.itemsPaise && (
+                <div className="small muted">Add {rupees(quote.freeDeliveryAbovePaise - quote.itemsPaise)} more for free delivery.</div>
+              )}
               <div className="total">
                 <span>Total</span>
                 <span>{rupees(quote.totalPaise)}</span>
               </div>
+              {quote.codAllowed && quote.codFeePaise > 0 && <div className="small muted">Cash on delivery adds {rupees(quote.codFeePaise)}, paid online when you order.</div>}
               <div className="small muted">Prices include GST. Codes and points at the next step.</div>
             </div>
           )}

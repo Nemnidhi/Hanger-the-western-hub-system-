@@ -3,7 +3,7 @@ import mongoose from "mongoose";
 import { Location, Order, WebhookEvent, getSettings, orderLabel } from "../models/index.js";
 import { enqueue, RetryableError } from "../jobs/queue.js";
 import { isDuplicateKeyError, withTransaction } from "../db.js";
-import { httpError } from "../commerce/orders.js";
+import { dueOnDelivery, httpError } from "../commerce/orders.js";
 import { applyTracking, parseCourierTime } from "./tracking.js";
 import { isValidWebhookToken } from "./shiprocket.js";
 
@@ -86,7 +86,8 @@ async function bookingPayload({ order, settings, reference, box, courier, now })
     shipping_is_billing: true,
     order_items: order.lines.map((line) => ({ name: `${line.name} (${line.size})`.slice(0, 100), sku: line.skuCode, units: line.qty, selling_price: line.unitPaise / 100, tax: line.gstRate, hsn: line.hsn })),
     payment_method: cod ? "COD" : "Prepaid",
-    sub_total: order.totals.totalPaise / 100,
+    // Cash on delivery: what the courier collects (the COD charge was paid online when ordering).
+    sub_total: (cod ? dueOnDelivery(order) : order.totals.totalPaise) / 100,
     length: box.lengthCm,
     breadth: box.breadthCm,
     height: box.heightCm,

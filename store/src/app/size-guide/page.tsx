@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { getInfo } from "@/lib/server";
 import { SizeChartTable } from "@/components/SizeChartTable";
+import { returnsLine } from "@/lib/policy";
 
 export const metadata: Metadata = { title: "Size guide", description: "Size charts for dresses, tops, co-ords, jeans and trousers, in inches.", alternates: { canonical: "/size-guide" } };
 export const revalidate = 300;
@@ -25,7 +26,7 @@ export default async function SizeGuide() {
         ))}
       </div>
       <p className="small muted" style={{ marginTop: 24 }}>
-        {info?.returnsNote}
+        {returnsLine(info)}
       </p>
     </div>
   );

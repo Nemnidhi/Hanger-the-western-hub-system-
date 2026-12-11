@@ -6,6 +6,7 @@ import { statusWords } from "../commerce/messages.js";
 import { stateForAddress } from "../commerce/pincode.js";
 import { detectIntent, HANDOFF_INTENTS } from "./intents.js";
 import { lookUrl, trackLink } from "../instagram/links.js";
+import { CLAIM_WORDS, codLine, returnsLine, shippingLine } from "../commerce/policy.js";
 
 // The reply engine (docs/MESSAGING_AUTOMATION.md). One decision for a customer's message, the same for
 // Instagram DMs and WhatsApp; the channel only changes how the answer is sent. Layers, first that
@@ -288,12 +289,12 @@ export async function decideReply({ tenantId, config, settings, channel, text, p
     }
     case "delivery": {
       const state = found.pincode ? stateForAddress({ pincode: found.pincode }).state : "";
-      out.text = [found.pincode ? `Yes, we deliver to ${found.pincode}${state ? ` (${state})` : ""}.` : "", settings.shop?.shippingNote || "We deliver across India."].filter(Boolean).join(" ");
+      out.text = [found.pincode ? `Yes, we deliver to ${found.pincode}${state ? ` (${state})` : ""}.` : "", shippingLine(settings), codLine(settings)].filter(Boolean).join(" ");
       out.cards = cards(named.slice(0, 1));
       return out;
     }
     case "returns_policy":
-      out.text = settings.shop?.returnsNote || "Size exchange is possible; a person from our team will tell you more.";
+      out.text = `${returnsLine(settings)} ${CLAIM_WORDS}`;
       return out;
     case "store": {
       const stores = await Location.find({ tenantId, kind: "store", active: true }).lean();

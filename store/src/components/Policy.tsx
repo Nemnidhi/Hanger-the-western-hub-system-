@@ -6,7 +6,7 @@ import { brandOf } from "@/lib/brand";
 // The contact and policy pages. Every fact about the shop comes from its settings (Settings > Business
 // and Settings > Website and contact in the staff app), so the pages stay true when the owner edits them.
 
-export const POLICY_UPDATED = "4 December 2026";
+export const POLICY_UPDATED = "10 December 2026";
 
 export function PolicyPage({ eyebrow, title, em, children }: { eyebrow: string; title: string; em: string; children: ReactNode }) {
   return (

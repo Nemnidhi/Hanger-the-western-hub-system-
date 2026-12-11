@@ -10,6 +10,8 @@ const invoiceLineSchema = new mongoose.Schema(
     description: { type: String, required: true },
     // The size code sold (for reports); older lines carry it only in the description.
     skuCode: { type: String, default: "" },
+    // A charge, not a piece: "delivery" or "cod" (the cash on delivery charge).
+    charge: { type: String, default: "" },
     hsn: { type: String, required: true },
     qty: { type: Number, required: true },
     unitPaise: { type: Number, required: true },

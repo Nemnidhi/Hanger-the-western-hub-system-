@@ -459,7 +459,8 @@ export function createCommerceRouter({ config, services }) {
   // Staff actions on an order. Each runs in one transaction with everything it changes.
   const actions = {
     confirm: { permission: "orders:write", schema: z.object({}), run: (order, body, req, session) => orders.confirmOrder({ tenantId, order, by: req.user, session }) },
-    cancel: { permission: "orders:write", schema: z.object({ reason: z.string().min(2).max(200) }), run: (order, body, req, session) => orders.cancelOrder({ tenantId, order, by: req.user, reason: body.reason, session }) },
+    // shopFault: the shop cancelled (out of stock, cannot deliver): a paid order is refunded in full.
+    cancel: { permission: "orders:write", schema: z.object({ reason: z.string().min(2).max(200), shopFault: z.boolean().default(false) }), run: (order, body, req, session) => orders.cancelOrder({ tenantId, order, by: req.user, reason: body.reason, shopFault: body.shopFault, session }) },
     "payment-choice": { permission: "orders:write", schema: z.object({ method: z.enum(["prepaid", "cod"]) }), run: (order, body, req, session) => orders.choosePayment({ tenantId, order, method: body.method, razorpayReady, by: req.user, session }) },
     state: {
       permission: "orders:write",
@@ -555,8 +556,9 @@ export function createCommerceRouter({ config, services }) {
         onlineLocationCode: z.string().max(6).optional(),
         defaultHsn: z.string().regex(/^\d{4,8}$/).optional(),
         paymentHoldMinutes: z.number().int().min(5).max(1440).optional(),
-        refunds: z.object({ staffLimitPaise: z.number().int().min(0).max(100_000_000).optional() }).optional(),
-        cod: z.object({ enabled: z.boolean().optional(), maxOrderPaise: z.number().int().min(0).optional(), lowBelow: z.number().min(0).max(1).optional(), highFrom: z.number().min(0).max(1).optional(), confirmHours: z.number().int().min(1).max(72).optional() }).optional(),
+        refunds: z.object({ staffLimitPaise: z.number().int().min(0).max(100_000_000).optional(), feePct: z.number().min(0).max(10).optional() }).optional(),
+        delivery: z.object({ chargePaise: z.number().int().min(0).max(1_000_000).optional(), freeAbovePaise: z.number().int().min(0).max(100_000_000).optional() }).optional(),
+        cod: z.object({ enabled: z.boolean().optional(), maxOrderPaise: z.number().int().min(0).optional(), lowBelow: z.number().min(0).max(1).optional(), highFrom: z.number().min(0).max(1).optional(), confirmHours: z.number().int().min(1).max(72).optional(), feePaise: z.number().int().min(0).max(1_000_000).optional() }).optional(),
         shipping: z.object({ pickupLocation: z.string().trim().max(60).optional(), weightGrams: z.number().int().min(50).max(30000).optional(), lengthCm: z.number().int().min(1).max(200).optional(), breadthCm: z.number().int().min(1).max(200).optional(), heightCm: z.number().int().min(1).max(200).optional() }).optional(),
         picks: z
           .object({

@@ -33,7 +33,10 @@ export default async function Terms() {
       <ul>
         <li>An order is accepted when we confirm it on WhatsApp. We may decline or cancel an order, for example when a piece is no longer available or a cash on delivery order is not confirmed, and refund anything paid.</li>
         <li>Online payments are taken by Razorpay. Your card, UPI and bank details go to Razorpay and its banks; we never see or keep them.</li>
-        <li>Cash on delivery is offered where the courier allows it and may be limited for some orders.</li>
+        <li>Cash on delivery is offered where the courier allows it and may be limited for some orders. Its charge, if any, is paid online when you order.</li>
+        <li>Delivery and cash on delivery charges, if any, are shown at checkout and are part of the order&apos;s total on its GST invoice.</li>
+        <li>An online payment must be completed within the time shown at checkout, or the order is cancelled.</li>
+        <li>A prepaid order you cancel is refunded after deducting the payment gateway&apos;s transaction charge. An order we cancel is refunded in full.</li>
       </ul>
       <h2>Delivery, returns and refunds</h2>
       <p>

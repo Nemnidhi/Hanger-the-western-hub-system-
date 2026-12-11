@@ -5,7 +5,7 @@ import { enqueue } from "../jobs/queue.js";
 import { queuePush } from "../push/push.js";
 import { queueOutbound } from "../whatsapp/outbound.js";
 import { outfitPart, waIdFromPhone } from "./picks.js";
-import { confirmOrder, historyEntry, httpError, onlineLocation, paymentOptions, priceLines, scheduleExpiry, scoreCod } from "./orders.js";
+import { askCodFee, chargesFor, dueOnDelivery, confirmOrder, historyEntry, httpError, onlineLocation, paymentOptions, priceLines, scheduleExpiry, scoreCod, setTotals } from "./orders.js";
 import { codBand } from "./codRisk.js";
 import { holdStock } from "./stock.js";
 import { findPincode, stateForAddress } from "./pincode.js";
@@ -210,8 +210,13 @@ export async function shopInfo({ tenantId, razorpayReady, demo = false }) {
     heroFirst: settings.shop?.heroFirst || [],
     // For the policy pages: how long an unpaid online order holds its pieces, and how long a cash on
     // delivery order waits for her confirmation.
-    holdMinutes: settings.paymentHoldMinutes || 30,
+    holdMinutes: settings.paymentHoldMinutes || 10,
     codConfirmHours: settings.cod?.confirmHours || 12,
+    // Charges the owner sets (Settings > Payments and delivery), for the bag and the policy pages.
+    deliveryPaise: settings.delivery?.chargePaise || 0,
+    freeDeliveryAbovePaise: settings.delivery?.chargePaise ? settings.delivery?.freeAbovePaise || 0 : 0,
+    codFeePaise: settings.cod?.feePaise || 0,
+    refundFeePct: settings.refunds?.feePct || 0,
     sizeCharts: settings.shop?.sizeCharts || [],
     loyalty: { enabled: settings.loyalty?.enabled !== false, pointValuePaise: settings.loyalty?.pointValuePaise || 100, tiers: settings.loyalty?.tiers || [] },
   };
@@ -382,9 +387,23 @@ export async function shopQuote({ tenantId, contact, items, code = "", redeem = 
   const memberSavingPaise = contact ? await memberPrices({ tenantId, lines, settings, session: null }) : 0;
   const grossPaise = lines.reduce((sum, line) => sum + line.unitPaise * line.qty, 0);
   const quote = await quoteDiscount({ tenantId, settings, contact, code, redeemPoints: redeem, grossPaise, session: null });
-  const totalPaise = grossPaise - quote.totalPaise;
-  const options = paymentOptions({ totals: { totalPaise } }, settings, razorpayReady);
-  return { lines: lines.map(({ skuCode, styleCode, name, size, qty, unitPaise }) => ({ skuCode, styleCode, name, size, qty, unitPaise })), listPaise, memberSavingPaise, quote, totalPaise, ...options };
+  const itemsPaise = grossPaise - quote.totalPaise;
+  const options = paymentOptions({ totals: { itemsPaise, totalPaise: itemsPaise } }, settings, razorpayReady);
+  // Delivery (free above the owner's value) and the COD charge, shown before she chooses.
+  const { deliveryPaise } = chargesFor(itemsPaise, settings);
+  const codFeePaise = settings.cod?.feePaise || 0;
+  return {
+    lines: lines.map(({ skuCode, styleCode, name, size, qty, unitPaise }) => ({ skuCode, styleCode, name, size, qty, unitPaise })),
+    listPaise,
+    memberSavingPaise,
+    quote,
+    itemsPaise,
+    deliveryPaise,
+    freeDeliveryAbovePaise: settings.delivery?.chargePaise ? settings.delivery?.freeAbovePaise || 0 : 0,
+    codFeePaise,
+    totalPaise: itemsPaise + deliveryPaise,
+    ...options,
+  };
 }
 
 /**
@@ -451,6 +470,7 @@ export async function placeWebsiteOrder({ tenantId, contact, items, address, met
   if (method === "prepaid") {
     order.payment.method = "prepaid";
     order.payment.status = "pending";
+    setTotals(order, settings, "prepaid");
     order.status = "awaiting_payment";
     order.history.push(historyEntry("customer", "payment_chosen", "prepaid", now));
     await scheduleExpiry(order, session);
@@ -462,8 +482,14 @@ export async function placeWebsiteOrder({ tenantId, contact, items, address, met
   const { score, reasons } = await scoreCod({ tenantId, order, session, now });
   const band = codBand(score, settings.cod);
   order.payment.method = "cod";
-  order.cod = { score, band, reasons, confirmedAt: null };
+  order.cod = { score, band, reasons, confirmedAt: null, feePaidAt: null };
+  setTotals(order, settings, "cod");
   order.history.push(historyEntry("customer", "payment_chosen", `cash on delivery, risk ${score} (${band}): ${reasons.join("; ")}`, now));
+  // The COD charge is paid online now (its page waits for it, like a prepaid order); paying confirms it.
+  if (band !== "high" && order.totals.codFeePaise > 0) {
+    if (!options.prepaidAllowed) throw httpError(409, "The cash on delivery charge is paid online, and online payment is not set up yet.", "NO_PAYMENTS");
+    return askCodFee({ order, settings, session, now });
+  }
   if (band === "low") return confirmOrder({ tenantId, order, by: "system", session, now });
   order.status = "awaiting_confirmation";
   order.holdUntil = new Date(now.getTime() + settings.cod.confirmHours * 3600_000);
@@ -498,9 +524,15 @@ export function customerOrder(order, settings) {
     placedAt: order.createdAt,
     lines: order.lines.map(({ skuCode, styleCode, name, size, qty, unitPaise, returnedQty }) => ({ skuCode, styleCode, slug: String(styleCode || "").toLowerCase(), name, size, qty, unitPaise, returnedQty: returnedQty || 0 })),
     totalPaise: order.totals.totalPaise,
+    itemsPaise: order.totals.itemsPaise ?? order.totals.totalPaise,
+    deliveryPaise: order.totals.deliveryPaise || 0,
+    codFeePaise: order.totals.codFeePaise || 0,
+    // A COD order: what she pays the courier (after the COD charge paid online).
+    dueOnDeliveryPaise: dueOnDelivery(order),
+    refundDuePaise: order.refundDue?.amountPaise || 0,
     discount: order.discount?.code || order.discount?.pointsUsed ? { code: order.discount.code, codePaise: order.discount.codePaise, pointsUsed: order.discount.pointsUsed, pointsPaise: order.discount.pointsPaise } : null,
     payment: { method: order.payment.method, status: order.payment.status, url: order.status === "awaiting_payment" ? order.payment.url || "" : "" },
-    cod: order.payment.method === "cod" ? { band: order.cod?.band || "", needsConfirm: order.status === "awaiting_confirmation" && order.cod?.band === "medium", prepayOnly: order.status === "awaiting_confirmation" && order.cod?.band === "high" } : null,
+    cod: order.payment.method === "cod" ? { band: order.cod?.band || "", needsConfirm: order.status === "awaiting_confirmation" && order.cod?.band === "medium", prepayOnly: order.status === "awaiting_confirmation" && order.cod?.band === "high", feeDue: order.status === "awaiting_payment" && !order.cod?.feePaidAt, feePaid: Boolean(order.cod?.feePaidAt) } : null,
     holdUntil: order.holdUntil,
     shipTo: { name: order.shipTo?.name || "", address: order.shipTo?.address || "", pincode: order.shipTo?.pincode || "" },
     shipment: { courier: order.shipment?.courier || "", awb: order.shipment?.awb || "", trackingUrl: order.shipment?.awb && order.shipment?.provider === "shiprocket" ? `https://shiprocket.co/tracking/${encodeURIComponent(order.shipment.awb)}` : "" },

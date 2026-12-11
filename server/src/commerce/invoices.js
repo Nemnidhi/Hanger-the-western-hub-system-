@@ -22,6 +22,29 @@ export function placeOfSupply(order, settings) {
 }
 
 /**
+ * Delivery and the COD charge, as lines of the invoice. Taxed as part of the sale of the clothes (a
+ * composite supply: the clothes are the principal supply), so at the highest GST rate of the order's
+ * pieces and under that piece's HSN. TO CONFIRM WITH THE CA before relying on it for returns.
+ */
+function chargeLines(order, interState) {
+  const charges = [
+    ["delivery", "Delivery charge", order.totals?.deliveryPaise || 0],
+    ["cod", "Cash on delivery charge", order.totals?.codFeePaise || 0],
+  ].filter(([, , paise]) => paise > 0);
+  if (!charges.length || !order.lines.length) return [];
+  const principal = [...order.lines].sort((a, b) => b.gstRate - a.gstRate)[0];
+  return charges.map(([charge, description, paise]) => ({
+    description,
+    skuCode: "",
+    charge,
+    hsn: principal.hsn,
+    qty: 1,
+    unitPaise: paise,
+    ...splitLine({ unitPaise: paise, qty: 1, rate: principal.gstRate, interState }),
+  }));
+}
+
+/**
  * Writes the GST tax invoice for an order (once), or a credit note reversing it: the whole invoice
  * (cancellation, refusal), or with `returnId` and `lines` just the pieces of one return. Numbers come
  * from a counter inside the same transaction, so a rolled-back order leaves no gap in the series.
@@ -50,6 +73,8 @@ export async function issueInvoice({ tenantId, order, settings, kind = "invoice"
     unitPaise: line.unitPaise,
     ...splitLine({ unitPaise: line.unitPaise, qty: line.qty, rate: line.gstRate, interState }),
   }));
+  // The whole order (not one return): its delivery and COD charges are billed with the pieces.
+  if (!someLines) lines.push(...chargeLines(order, interState));
   const sum = (field) => lines.reduce((total, line) => total + line[field], 0);
 
   const [invoice] = await Invoice.create(

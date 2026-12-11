@@ -94,6 +94,7 @@ export async function salesReport({ tenantId, from, to, now = new Date() }) {
     bump(byLocation, locationName.get(String(invoice.locationId)) || "Unknown", { netPaise: sign * total, bills });
 
     for (const line of invoice.lines) {
+      if (line.charge) continue; // delivery / COD charge: in the bill's total, not a piece
       const code = skuOfLine(line);
       const { sku, style } = catalogue.get(code) || {};
       const qty = sign * line.qty;
