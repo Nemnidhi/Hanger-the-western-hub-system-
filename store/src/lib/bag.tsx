@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { BagLine } from "./types";
+import { gaItem, track } from "./analytics";
 
 // The bag lives in the browser until checkout (the API prices it again, with stock, at every step).
 const KEY = "hanger-bag-v1";
@@ -53,6 +54,8 @@ export function BagProvider({ children }: { children: ReactNode }) {
   }, [lines, ready]);
 
   const add = useCallback((line: Omit<BagLine, "qty">, qty = 1, quiet = false) => {
+    const item = gaItem({ ...line, qty });
+    track("add_to_cart", { currency: "INR", value: item.price * item.quantity, items: [item] });
     setLines((current) => {
       const found = current.find((row) => row.skuCode === line.skuCode);
       const next = found ? current.map((row) => (row.skuCode === line.skuCode ? { ...row, ...line, qty: Math.min(20, row.qty + qty) } : row)) : [...current, { ...line, qty }];

@@ -8,12 +8,13 @@ const isProduction = process.env.NODE_ENV === "production";
 
 const contentSecurityPolicy = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isProduction ? "" : " 'unsafe-eval'"}`,
+  // Google Analytics (loaded only after the visitor agrees to cookies): its script, and where it reports.
+  `script-src 'self' 'unsafe-inline' https://*.googletagmanager.com${isProduction ? "" : " 'unsafe-eval'"}`,
   "style-src 'self' 'unsafe-inline'",
   // Photos come through this site's /media; the API's own address is listed only when it is public https.
   `img-src 'self' data: blob: https:${API.startsWith("https://") ? ` ${API}` : ""}`,
   "font-src 'self' data:",
-  "connect-src 'self'",
+  "connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",

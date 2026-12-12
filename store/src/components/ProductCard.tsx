@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { CSSProperties } from "react";
 import type { Style } from "@/lib/types";
+import { gaItem } from "@/lib/analytics";
 import { backdrop, rupees, swatch, photo, isFreeSize } from "@/lib/format";
 
 /**
@@ -24,7 +25,12 @@ export function ProductCard({ style, priority = false }: { style: Style; priorit
   const tagTone = !style.inStock ? "" : style.offPct > 0 ? " wine" : " gold";
   const stock = tag ? "" : stockWords(style);
   return (
-    <Link className={`card${style.inStock ? "" : " out"}`} href={`/p/${style.slug}`} style={{ "--bg": backdrop(style.code) } as CSSProperties}>
+    <Link
+      className={`card${style.inStock ? "" : " out"}`}
+      href={`/p/${style.slug}`}
+      style={{ "--bg": backdrop(style.code) } as CSSProperties}
+      data-ga-item={JSON.stringify(gaItem({ code: style.code, name: style.name, category: style.category, colour: style.colour, pricePaise: style.pricePaise }))}
+    >
       <div className="frame">
         {style.images[0] ? (
           // eslint-disable-next-line @next/next/no-img-element

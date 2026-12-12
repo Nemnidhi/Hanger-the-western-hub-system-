@@ -104,6 +104,10 @@ const schema = z.object({
   META_AD_ACCOUNT_ID: optional(z.string().regex(/^\d+$/, "META_AD_ACCOUNT_ID: the number, without act_")),
   META_ADS_TOKEN: optional(z.string().min(20)),
   META_TEST_EVENT_CODE: optional(z.string().max(40)),
+  // Google Analytics 4: the Measurement Protocol's API secret (GA4 > Admin > Data streams > the web
+  // stream > Measurement Protocol API secrets). With it, confirmed website orders and their refunds go
+  // to GA4 from the server (the measurement id itself is in Settings > Website).
+  GA4_API_SECRET: optional(z.string().max(80)),
 
   // Google Ads, on the brand's own account: the Ads page reads spend and clicks per campaign beside
   // Meta's. A developer token (Google Ads API Center), an OAuth client and a refresh token for a user

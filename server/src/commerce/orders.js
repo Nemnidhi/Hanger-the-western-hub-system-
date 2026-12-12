@@ -310,6 +310,8 @@ export async function confirmOrder({ tenantId, order, by, session, now = new Dat
   await order.save({ session });
   // The sale to Meta's Conversions API (nothing happens there unless a pixel is set on the server).
   await enqueue("meta.purchase", { orderId: String(order._id) }, { session, dedupeKey: `capi:${order._id}`, runAt: new Date(now.getTime() + 60_000) });
+  // And a website sale to Google Analytics (nothing until GA4 is set up: Settings > Website and the server's secret).
+  if (order.channel === "website") await enqueue("ga4.purchase", { orderId: String(order._id) }, { session, dedupeKey: `ga4:${order._id}`, runAt: new Date(now.getTime() + 60_000) });
   // A new online order to pack, on staff phones.
   if (order.channel !== "store") await queuePush("order", order._id, { session });
   return order;

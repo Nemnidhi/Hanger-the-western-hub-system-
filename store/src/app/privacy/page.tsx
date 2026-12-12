@@ -20,6 +20,12 @@ export default async function Privacy() {
         <li>Your sizes and the styles you choose, if you tell us, so we can suggest pieces that fit.</li>
         <li>Messages you send us on WhatsApp or Instagram.</li>
         <li>On your own device, this website keeps your bag, your saved looks and which link brought you here. They stay in your browser.</li>
+        {info?.ga4Id && (
+          <li>
+            Only if you agree in the cookie banner: Google Analytics cookies, which tell us how visitors use the site (the pages seen, the pieces looked at and added to the
+            bag). You can change your mind any time under Cookie choices at the bottom of every page.
+          </li>
+        )}
       </ul>
       <h2>Why we use it</h2>
       <ul>
@@ -33,6 +39,12 @@ export default async function Privacy() {
         <li>Courier partners: your name, phone and address, to deliver.</li>
         <li>Razorpay: to take payments and refunds.</li>
         <li>Meta (WhatsApp and Instagram): to carry our messages. If we advertise on Facebook or Instagram, we may share a coded record of a purchase so Meta can tell us which ads worked.</li>
+        {info?.ga4Id && (
+          <li>
+            Google (Analytics): the visits above if you agreed to cookies, and a record of each website order and return (the order number, the pieces and the amounts: never your
+            name, phone or address), so our sales and our ads can be measured.
+          </li>
+        )}
         <li>Government authorities, when the law requires it.</li>
       </ul>
       <p>We do not sell your data.</p>

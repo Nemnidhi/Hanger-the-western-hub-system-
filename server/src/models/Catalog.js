@@ -66,6 +66,10 @@ const styleSchema = new mongoose.Schema(
     // The same design in other colours: styles with the same design code are one article in several
     // colours (the website shows them as colour choices). "" = no other colours.
     design: { type: String, default: "", trim: true, uppercase: true, maxlength: 24 },
+    // Kept out of Google Shopping (the Merchant feed) and Meta's catalogue for ads (hidden there): a
+    // piece showing another brand's logo, which Google and Meta reject as a trademark problem, and
+    // repeated rejections can suspend the whole account. Still on the website and in Google search.
+    adsOff: { type: Boolean, default: false },
     images: { type: [String], default: [] },
     // From the photo studio (staff can edit): short selling points, the photo's alt text for the
     // website, and the Instagram caption with its hashtags (without the #).

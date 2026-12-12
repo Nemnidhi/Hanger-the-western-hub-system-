@@ -45,6 +45,8 @@ export interface Style {
   sizing?: "true" | "runs_small" | "runs_large";
   pairsWith?: string[];
   design?: string;
+  /** Kept out of Google Shopping and Meta ads (another brand's logo in the photo). */
+  adsOff?: boolean;
   highlights?: string[];
   imageAlt?: string;
   social?: { instagramCaption: string; hashtags: string[] };
@@ -192,7 +194,7 @@ export interface Settings {
   buying?: { coverDays: number; leadDays: number; minMarkupPct: number; trialDays: number; calendar: { name: string; date: string; yearly: boolean; buyWeeksBefore: number; categories: string[]; note: string }[] };
   loyalty?: { enabled: boolean; rupeesPerPoint: number; pointValuePaise: number; maxRedeemPct: number; minRedeemPoints: number; referrerPoints: number; referralDiscountPct: number; tiers: { name: string; minSpendPaise: number; multiplier: number; perk: string }[] };
   tags?: { brandLine: string; qrUrl: string; footer: string; showName: boolean; widthMm: number; heightMm: number };
-  shop?: { whatsappNumber?: string; upiId?: string; instagram?: string; supportEmail?: string; supportPhone?: string; grievanceName?: string; storeHours?: string; heroFirst?: string[]; heroRing?: string[]; railPieces?: string[]; shippingNote?: string; returnsNote?: string; loginTemplate?: { name?: string; language?: string } };
+  shop?: { whatsappNumber?: string; upiId?: string; instagram?: string; supportEmail?: string; supportPhone?: string; grievanceName?: string; storeHours?: string; heroFirst?: string[]; heroRing?: string[]; railPieces?: string[]; ga4Id?: string; searchConsole?: string; shippingNote?: string; returnsNote?: string; loginTemplate?: { name?: string; language?: string } };
 }
 
 export type PickPart = "size" | "pair" | "colour" | "occasion" | "taste" | "push";

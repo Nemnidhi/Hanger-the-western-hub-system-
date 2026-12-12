@@ -7,9 +7,17 @@ import { errorText, shop } from "@/lib/client";
 import { backdrop, priceLabel, rupees, sizeWithWord, photo } from "@/lib/format";
 import type { Account, Quote, Style } from "@/lib/types";
 import { ProductCard } from "@/components/ProductCard";
+import { gaItem, gaValue, track, trackOnce } from "@/lib/analytics";
 
 export default function BagPage() {
   const { lines, ready, setQty, remove } = useBag();
+  // GA4: the bag seen, once a visit to this page.
+  const viewed = useRef(false);
+  useEffect(() => {
+    if (!ready || !lines.length) return;
+    const items = lines.map((line) => gaItem(line));
+    return trackOnce(viewed, () => track("view_cart", { currency: "INR", value: gaValue(items), items }));
+  }, [ready, lines]);
   const [quote, setQuote] = useState<Quote | null>(null);
   const [error, setError] = useState("");
   const [account, setAccount] = useState<Account | null>(null);

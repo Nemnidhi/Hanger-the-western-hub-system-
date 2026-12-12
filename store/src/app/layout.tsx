@@ -6,6 +6,7 @@ import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { AddedToast } from "@/components/AddedToast";
 import { AttributionKeeper } from "@/components/Attribution";
+import { Analytics } from "@/components/Analytics";
 import { getCatalog, getInfo, siteUrl } from "@/lib/server";
 import { brandOf, brandColours } from "@/lib/brand";
 import { deliveryShort, deliveryWords, returnsLine, shippingLine } from "@/lib/policy";
@@ -25,6 +26,7 @@ export async function generateMetadata(): Promise<Metadata> {
     openGraph: { siteName: brand, type: "website", locale: "en_IN" },
     twitter: { card: "summary_large_image" },
     alternates: { canonical: "/" },
+    ...(info?.searchConsole ? { verification: { google: info.searchConsole } } : {}),
   };
 }
 
@@ -58,6 +60,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <main>{children}</main>
           <Footer info={info} sale={Boolean(facets?.sale)} />
           <AddedToast />
+          <Analytics id={info?.ga4Id || ""} />
         </BagProvider>
       </body>
     </html>

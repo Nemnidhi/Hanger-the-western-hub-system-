@@ -1,11 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { getCatalog, getInfo } from "@/lib/server";
+import { getCatalog, getInfo, siteUrl } from "@/lib/server";
 import { brandOf } from "@/lib/brand";
 import { ProductCard } from "@/components/ProductCard";
 import { SortSelect } from "@/components/SortSelect";
 import { occasionWords, titleCase } from "@/lib/format";
 import { deliveryWords } from "@/lib/policy";
+import { gaItem } from "@/lib/analytics";
+import { TrackList } from "@/components/Track";
+import { breadcrumbs, ldJson } from "@/lib/seo";
 
 export const revalidate = 60;
 
@@ -33,6 +36,8 @@ export default async function Shop({ searchParams }: { searchParams: Promise<Par
 
   return (
     <div className="wrap">
+      {params.category && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: ldJson(breadcrumbs(siteUrl(), [{ name: "Shop", path: "/shop" }, { name: heading, path: `/shop?category=${encodeURIComponent(params.category)}` }])) }} />}
+      <TrackList id={params.category || params.occasion || (params.sale ? "sale" : "shop")} name={heading} items={styles.map((style) => gaItem({ code: style.code, name: style.name, category: style.category, colour: style.colour, pricePaise: style.pricePaise }))} />
       <div className="shop-head">
         <div className="eyebrow">{styles.length} pieces</div>
         <h1>{params.sale ? <em>{heading}</em> : heading}</h1>

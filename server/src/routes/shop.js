@@ -262,16 +262,20 @@ export function createShopRouter({ config, services }) {
             ig: z.string().trim().max(60).default(""),
             // The link we sent her in a chat (ChatLink token), Instagram or WhatsApp.
             cl: z.string().trim().max(40).default(""),
+            gaClientId: z.string().trim().regex(/^\d{1,20}\.\d{1,20}$/).or(z.literal("")).default(""),
+            gaSessionId: z.string().trim().regex(/^\d{1,20}$/).or(z.literal("")).default(""),
+            consent: z.enum(["", "granted", "denied"]).default(""),
             landedAt: z.iso.datetime().optional(),
           })
           .optional(),
       }),
       req,
     );
-    const { ig = "", cl = "", ...given } = body.attribution || {};
+    const { ig = "", cl = "", gaClientId = "", gaSessionId = "", consent = "", ...given } = body.attribution || {};
+    const google = { gaClientId: consent === "granted" ? gaClientId : "", gaSessionId: consent === "granted" ? gaSessionId : "", consent };
     const attribution = given.source || given.campaign || given.fbclid || given.gclid
-      ? { ...given, landedAt: given.landedAt ? new Date(given.landedAt) : null, ip: String(req.ip || "").slice(0, 60), userAgent: String(req.get("user-agent") || "").slice(0, 300) }
-      : { ip: String(req.ip || "").slice(0, 60), userAgent: String(req.get("user-agent") || "").slice(0, 300) };
+      ? { ...given, ...google, landedAt: given.landedAt ? new Date(given.landedAt) : null, ip: String(req.ip || "").slice(0, 60), userAgent: String(req.get("user-agent") || "").slice(0, 300) }
+      : { ...google, ip: String(req.ip || "").slice(0, 60), userAgent: String(req.get("user-agent") || "").slice(0, 300) };
     // From a link we sent in an Instagram chat: the chat (when its reference is genuine) and the reel.
     // The very link she used (its token is unguessable), else Instagram's signed chat reference.
     const chatLink = /^[\w-]{16}$/.test(cl) ? await ChatLink.findOne({ tenantId, token: cl }).lean() : null;

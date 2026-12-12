@@ -11,11 +11,13 @@ import { hashPassword } from "../src/security/password.js";
 import { createSession } from "../src/auth/sessions.js";
 import { createStyle } from "../src/commerce/catalog.js";
 import { receiveStock } from "../src/commerce/stock.js";
-import { storeSale } from "../src/commerce/orders.js";
+import { cancelOrder, storeSale } from "../src/commerce/orders.js";
+import { createGa4Handlers } from "../src/ads/ga4.js";
+import { googleFeed } from "../src/commerce/shop.js";
 import { adsSummary, purchaseEvent } from "../src/ads/meta.js";
 import { resetGoogleCache } from "../src/ads/google.js";
 import { matchRule } from "../src/instagram/instagram.js";
-import { Contact, Conversation, InstagramComment, InstagramMessage, InstagramThread, Location, Message, Order, Settings, User } from "../src/models/index.js";
+import { Contact, Conversation, InstagramComment, InstagramMessage, InstagramThread, Location, Message, Order, Settings, Style, User } from "../src/models/index.js";
 import { apiClient, clearCollections, connectTestDb, inboundTextPayload, listen, sign, startFakeMeta, testConfig } from "./helpers.js";
 
 // The later modules: the WhatsApp stylist, purchases to Meta's Conversions API with the ad they came
@@ -188,6 +190,101 @@ test("a confirmed website order goes to the Conversions API once, with hashed de
   await drain(handlers, { now: later });
   assert.equal(meta.requests.filter((request) => request.url.endsWith("/events")).length, 2);
   assert.equal(await Order.countDocuments({ "metaEvent.status": "skipped" }), 1);
+});
+
+test("GA4: a confirmed website order goes from the server once, joined to her visit; a cancellation goes as a refund; store sales never", async () => {
+  await seed();
+  const tenantId = config.TENANT_ID;
+  const sent = [];
+  const google = async (url, init) => {
+    sent.push({ url: String(url), body: JSON.parse(init.body) });
+    return new Response(null, { status: 204 });
+  };
+  const withGa4 = { ...handlers, ...createGa4Handlers({ config: { ...config, GA4_API_SECRET: "test-ga4-secret" }, fetchImpl: google, now: later }) };
+
+  // The owner sets the measurement id and Search Console's tag (pasted whole) in Settings > Website.
+  const bad = await staff("/api/settings", { method: "PATCH", body: { shop: { ga4Id: "UA-1234" } } });
+  assert.equal(bad.status, 400);
+  const saved = await staff("/api/settings", { method: "PATCH", body: { shop: { ga4Id: "g-test12345", searchConsole: '<meta name="google-site-verification" content="abcDEF123_-xyz789" />' } } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  const info = (await apiClient(baseUrl)("/api/shop/info")).data;
+  assert.equal(info.ga4Id, "G-TEST12345");
+  assert.equal(info.searchConsole, "abcDEF123_-xyz789");
+
+  const shop = apiClient(baseUrl);
+  const code = await shop("/api/shop/login/code", { method: "POST", body: { phone: "9800000071" } });
+  await shop("/api/shop/login/verify", { method: "POST", body: { phone: "9800000071", code: code.data.devCode } });
+  const placed = await shop("/api/shop/orders", {
+    method: "POST",
+    body: { items: [{ skuCode: "DRS-001-S", qty: 1 }], address: { name: "Asha Jain", address: "Flat 12, Shanti Apartment, Vijay Nagar, Indore", pincode: "452010" }, method: "cod", attribution: { source: "google", medium: "cpc", campaign: "Brand", gclid: "Cj0abc", gaClientId: "1234567890.1765500000", gaSessionId: "1765500123", consent: "granted" } },
+  });
+  assert.equal(placed.status, 201, JSON.stringify(placed.data));
+  const order = await Order.findById(placed.data.order._id);
+  assert.equal(order.attribution.gaClientId, "1234567890.1765500000");
+  assert.equal(order.attribution.consent, "granted");
+
+  await drain(withGa4, { now: later });
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].url, /^https:\/\/www\.google-analytics\.com\/mp\/collect\?measurement_id=G-TEST12345&api_secret=test-ga4-secret$/);
+  const [purchase] = sent[0].body.events;
+  assert.equal(sent[0].body.client_id, "1234567890.1765500000", "joined to her visit");
+  assert.equal(purchase.name, "purchase");
+  const prefix = (await Settings.findOne({ tenantId }).lean()).orderPrefix;
+  assert.equal(purchase.params.transaction_id, `${prefix}${prefix ? "-" : ""}${order.number}`);
+  assert.equal(purchase.params.currency, "INR");
+  assert.equal(purchase.params.value, order.totals.totalPaise / 100);
+  assert.equal(purchase.params.payment_type, "cod");
+  assert.equal(purchase.params.session_id, "1765500123");
+  assert.deepEqual(purchase.params.items[0], { item_id: "DRS-001", item_name: "Linen midi dress", item_variant: "S", item_category: "dresses", item_category2: "sage green", price: 1999, quantity: 1, index: 0 });
+  assert.ok(!JSON.stringify(sent[0].body).includes("9800000071") && !JSON.stringify(sent[0].body).includes("Asha"), "nothing personal");
+  assert.equal((await Order.findById(order._id)).gaEvent.status, "sent");
+  await drain(withGa4, { now: later });
+  assert.equal(sent.length, 1, "once");
+
+  // Cancelled after it was confirmed (a credit note): the refund, for the whole order.
+  await withTransaction(async (session) => {
+    const fresh = await Order.findById(order._id).session(session);
+    await cancelOrder({ tenantId, order: fresh, by: "test", reason: "changed her mind", session });
+  });
+  await drain(withGa4, { now: () => new Date(Date.now() + 10 * 60_000) });
+  assert.equal(sent.length, 2);
+  const [refund] = sent[1].body.events;
+  assert.equal(refund.name, "refund");
+  assert.equal(refund.params.transaction_id, purchase.params.transaction_id);
+  assert.equal(refund.params.items[0].item_id, "DRS-001");
+  assert.ok(refund.params.value > 0);
+  assert.equal((await Order.findById(order._id)).gaEvent.refunds.length, 1);
+
+  // Without her agreeing to cookies, her browser id is not kept: the sale still counts, on its own.
+  const second = await shop("/api/shop/orders", {
+    method: "POST",
+    body: { items: [{ skuCode: "DRS-001-S", qty: 1 }], address: { name: "Asha Jain", address: "Flat 12, Shanti Apartment, Vijay Nagar, Indore", pincode: "452010" }, method: "cod", attribution: { gaClientId: "1234567890.1765500000", consent: "denied" } },
+  });
+  assert.equal(second.status, 201, JSON.stringify(second.data));
+  assert.equal((await Order.findById(second.data.order._id)).attribution.gaClientId, "");
+  await drain(withGa4, { now: later });
+  assert.equal(sent.length, 3);
+  assert.notEqual(sent[2].body.client_id, "1234567890.1765500000");
+  assert.deepEqual(sent[2].body.consent, { ad_user_data: "DENIED", ad_personalization: "DENIED" });
+
+  // A store sale is not a website visit: nothing to GA4.
+  await withTransaction((session) => storeSale({ tenantId, locationId: store._id, items: [{ skuCode: "DRS-001-M", qty: 1 }], method: "store_upi", by: "test", session }));
+  await drain(withGa4, { now: later });
+  assert.equal(sent.length, 3);
+});
+
+test("a piece kept out of Google Shopping and ads leaves the Merchant feed and is hidden in Meta's catalogue; it stays on the website", async () => {
+  await seed();
+  const id = String((await Style.findOne({ code: "JKT-001" }).lean())._id);
+  const changed = await staff(`/api/styles/${id}`, { method: "PATCH", body: { adsOff: true } });
+  assert.equal(changed.status, 200, JSON.stringify(changed.data));
+  const feed = await googleFeed({ tenantId: config.TENANT_ID, siteUrl: "https://shop.test" });
+  assert.ok(feed.includes("DRS-001-S") && !feed.includes("JKT-001"), "out of the Google feed");
+  await handlers["catalog.syncMeta"]({});
+  const items = meta.requests.filter((request) => request.url.endsWith("/items_batch")).flatMap((request) => request.body.requests.map((row) => row.data));
+  assert.equal(items.find((item) => item.id.startsWith("JKT-001")).visibility, "staging");
+  assert.equal(items.find((item) => item.id.startsWith("DRS-001")).visibility, "published");
+  assert.equal((await apiClient(baseUrl)("/api/shop/styles/JKT-001")).status, 200, "still on the website");
 });
 
 test("the Ads page sets Meta's spend per campaign beside our own sales from it", async () => {

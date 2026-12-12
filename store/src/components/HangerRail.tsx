@@ -7,6 +7,7 @@ import { useBag } from "@/lib/bag";
 import { rupees, sizeWithWord, sizeShort, photo } from "@/lib/format";
 import { colourPaint, inkOn } from "@/lib/colours";
 import "./showcase.css";
+import { gaItem, track, trackOnce } from "@/lib/analytics";
 
 // The rail: the pieces in stock hanging side by side on chrome rails against a studio wall, as in
 // the store: a rail for each category, with its sign (or, with `layout="one"`, all on a single rail). Brushing past them with the mouse (or a finger) sets them swinging; a tap pulls one off
@@ -14,7 +15,9 @@ import "./showcase.css";
 // goes soft behind. Below, a band of the shop's promises runs past.
 
 type Side = "front" | "back";
-const MAX = 36;
+// No cap on how many hang (photos past the first few load as she scrolls); the swing of each piece
+// is kept in these slots, enough for any shop.
+const SLOTS = 2000;
 // The hanger's hook above each piece, in px (the piece hangs this much lower on the rail).
 const HOOK = 34;
 
@@ -50,7 +53,7 @@ export function HangerRail({
   /** The wall only as tall as the pieces (rails one under another), taller while a piece is off. */
   fit?: boolean;
 }) {
-  const sections = useMemo<RailSection[]>(() => (layout === "wall" ? railSections(pieces.slice(0, MAX)) : [{ key: "all", label: "", href: "", pieces: pieces.slice(0, MAX) }]), [pieces, layout]);
+  const sections = useMemo<RailSection[]>(() => (layout === "wall" ? railSections(pieces.slice(0, SLOTS)) : [{ key: "all", label: "", href: "", pieces: pieces.slice(0, SLOTS) }]), [pieces, layout]);
   const list = useMemo(() => sections.flatMap((section) => section.pieces), [sections]);
   const groupOf = useMemo(() => sections.flatMap((section, group) => section.pieces.map(() => group)), [sections]);
   const n = list.length;
@@ -59,7 +62,7 @@ export function HangerRail({
   const swings = useRef<(HTMLSpanElement | null)[]>([]);
   const photos = useRef<(HTMLImageElement | null)[]>([]);
   const focusPhoto = useRef<HTMLImageElement>(null);
-  const motion = useRef({ angle: new Float32Array(MAX), speed: new Float32Array(MAX), x: NaN, t: 0 });
+  const motion = useRef({ angle: new Float32Array(SLOTS), speed: new Float32Array(SLOTS), x: NaN, t: 0 });
   const [hover, setHover] = useState<number | null>(null);
   const [focus, setFocus] = useState<number | null>(null);
   const [leaving, setLeaving] = useState(false);
@@ -160,7 +163,16 @@ export function HangerRail({
   };
 
   // Pull a piece off the rail: it flies from its place on the rail to the middle.
+  // GA4: the rail seen (once), and a piece taken off it.
+  const railItem = (row: RailPiece, index: number) => gaItem({ code: row.code, name: row.name, category: row.category, colour: row.colour, pricePaise: row.pricePaise }, { index, item_list_name: "The rail" });
+  const listed = useRef(false);
+  useEffect(() => {
+    if (!list.length) return;
+    return trackOnce(listed, () => track("view_item_list", { item_list_id: "rail", item_list_name: "The rail", items: list.slice(0, 50).map(railItem) }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [list]);
   const open = (index: number) => {
+    if (list[index]) track("select_item", { item_list_id: "rail", item_list_name: "The rail", items: [railItem(list[index], index)] });
     opened.current = true;
     setSwapped(false);
     setSide("front");

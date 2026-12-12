@@ -87,6 +87,10 @@ export interface ShopInfo {
   storeHours?: string;
   /** Style codes the home page leads with, in order (the owner picks them in Settings > Website). */
   heroFirst?: string[];
+  /** Google Analytics 4's measurement id ("" = not set up: no analytics and no cookie banner). */
+  ga4Id?: string;
+  /** Search Console's site check code, for the home page's head. */
+  searchConsole?: string;
   sizeCharts: SizeChart[];
   loyalty: { enabled: boolean; pointValuePaise: number; tiers: { name: string; minSpendPaise: number; multiplier: number; perk?: string }[] };
 }

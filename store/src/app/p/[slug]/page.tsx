@@ -11,6 +11,9 @@ import { brandOf } from "@/lib/brand";
 import { getShowcase, ringCount, ringOfPiece } from "@/lib/showcase";
 import { ReadMore } from "@/components/ReadMore";
 import { returnsLine, shippingLine } from "@/lib/policy";
+import { breadcrumbs, ldJson, offerTerms } from "@/lib/seo";
+import { gaItem } from "@/lib/analytics";
+import { TrackView } from "@/components/Track";
 
 export const revalidate = 60;
 
@@ -39,7 +42,13 @@ export default async function ProductPage({ params, searchParams }: Props) {
   // The piece's model photos staff chose, standing in a ring that turns: the gallery's first slide.
   const look = (await getShowcase(style.code)).looks.find((row) => row.key === style.code && ringCount(row) > 1);
 
-  // Google's product data: one offer per size, in stock or not.
+  // Google's product data: one offer per size, in stock or not, with the delivery and exchange terms.
+  const terms = offerTerms(info);
+  const crumbs = breadcrumbs(siteUrl(), [
+    { name: "Shop", path: "/shop" },
+    { name: titleCase(style.category), path: `/shop?category=${encodeURIComponent(style.category)}` },
+    { name: style.name, path: `/p/${style.slug}` },
+  ]);
   const jsonLd = {
     "@context": "https://schema.org",
     "@type": "ProductGroup",
@@ -65,6 +74,7 @@ export default async function ProductPage({ params, searchParams }: Props) {
         price: (size.pricePaise / 100).toFixed(2),
         availability: size.inStock ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
         itemCondition: "https://schema.org/NewCondition",
+        ...terms,
       },
     })),
   };
@@ -75,7 +85,9 @@ export default async function ProductPage({ params, searchParams }: Props) {
 
   return (
     <div className="wrap">
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: ldJson(jsonLd) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: ldJson(crumbs) }} />
+      <TrackView item={gaItem({ code: style.code, name: style.name, category: style.category, colour: style.colour, pricePaise: style.pricePaise })} />
       <nav className="small muted crumbs" aria-label="Breadcrumb">
         <Link href="/shop">Shop</Link> / <Link href={`/shop?category=${encodeURIComponent(style.category)}`}>{titleCase(style.category)}</Link> / {style.name}
       </nav>

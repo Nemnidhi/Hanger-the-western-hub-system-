@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useBag } from "@/lib/bag";
 import { errorText, shop } from "@/lib/client";
 import { priceLabel, rupees, sizeName } from "@/lib/format";
 import type { Account, CustomerOrder, Quote, ShopInfo } from "@/lib/types";
 import { AboutYou, SignIn } from "@/components/SignIn";
 import { readAttribution } from "@/components/Attribution";
+import { gaIds, gaItem, gaValue, track, trackOnce } from "@/lib/analytics";
 
 // Checkout in one page: sign in with WhatsApp, the delivery address, a code or points, how to pay.
 export default function Checkout() {
@@ -29,8 +30,14 @@ export default function Checkout() {
   const key = `${lines.map((line) => `${line.skuCode}x${line.qty}`).join(",")}|${appliedCode}|${redeem}|${account?.phone || ""}`;
 
   const [whatsapp, setWhatsapp] = useState("");
+  const [info, setInfo] = useState<ShopInfo | null>(null);
   useEffect(() => {
-    shop<ShopInfo>("/info").then((info) => setWhatsapp((info.whatsapp || "").replace(/\D/g, ""))).catch(() => undefined);
+    shop<ShopInfo>("/info")
+      .then((result) => {
+        setInfo(result);
+        setWhatsapp((result.whatsapp || "").replace(/\D/g, ""));
+      })
+      .catch(() => undefined);
   }, []);
   useEffect(() => {
     shop<{ account: Account | null }>("/me").then((result) => setAccount(result.account)).catch(() => setAccount(null));
@@ -65,11 +72,31 @@ export default function Checkout() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, ready]);
 
+  // GA4: checkout begun, the address given, the way to pay chosen (the purchase itself is sent by the
+  // server once the order is confirmed).
+  const gaItems = () => lines.map((line) => gaItem(line));
+  const begun = useRef(false);
+  useEffect(() => {
+    if (!ready || !lines.length) return;
+    return trackOnce(begun, () => track("begin_checkout", { currency: "INR", value: gaValue(gaItems()), items: gaItems() }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, lines.length]);
+  const shipped = useRef(false);
+  const addressReady = Boolean(account) && address.name.trim().length >= 2 && address.address.trim().length >= 10 && /^[1-9]\d{5}$/.test(address.pincode.trim());
+  useEffect(() => {
+    if (!addressReady || shipped.current) return;
+    shipped.current = true;
+    track("add_shipping_info", { currency: "INR", value: gaValue(gaItems()), items: gaItems() });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addressReady]);
+
   const place = async () => {
     setBusy(true);
     setError("");
+    track("add_payment_info", { currency: "INR", value: gaValue(gaItems()), payment_type: method === "cod" ? "cod" : "online", ...(appliedCode ? { coupon: appliedCode } : {}), items: gaItems() });
     try {
-      const result = await shop<{ order: CustomerOrder }>("/orders", { method: "POST", body: { items, address, method, code: appliedCode, redeem, attribution: readAttribution() || undefined } });
+      const attribution = { ...(readAttribution() || {}), ...gaIds(info?.ga4Id || "") };
+      const result = await shop<{ order: CustomerOrder }>("/orders", { method: "POST", body: { items, address, method, code: appliedCode, redeem, attribution } });
       setPlacedId(result.order._id);
       clear();
       router.push(`/account/orders/${result.order._id}?placed=1`);

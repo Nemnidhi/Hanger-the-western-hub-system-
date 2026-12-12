@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { CSSProperties } from "react";
-import { getCatalog, getInfo } from "@/lib/server";
+import { getCatalog, getInfo, siteUrl } from "@/lib/server";
+import { ldJson, storeData } from "@/lib/seo";
 import { ProductCard } from "@/components/ProductCard";
 import { HeroLight } from "@/components/HeroLight";
 import { backdrop, occasionWords, rupees, photo } from "@/lib/format";
@@ -69,6 +70,7 @@ export default async function Home() {
 
   return (
     <>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: ldJson(storeData(siteUrl(), info, { name: brand, city, about })) }} />
       {showcase.looks.length > 0 ? (
         <HeroRing note={`${inStock.length} ${inStock.length === 1 ? "piece" : "pieces"} on the rail`} text={heroText} figures={ringOfLooks(showcase.hero)} />
       ) : (

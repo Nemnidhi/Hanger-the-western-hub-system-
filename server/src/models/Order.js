@@ -72,6 +72,18 @@ const orderSchema = new mongoose.Schema(
       // From a link we sent in a chat: that link (ChatLink), and for WhatsApp the chat it went to.
       chatLinkId: { type: ObjectId, ref: "ChatLink", default: null },
       waConversationId: { type: ObjectId, ref: "Conversation", default: null },
+      // Google Analytics: her browser's GA4 client and session (from the _ga cookies, only when she
+      // agreed to cookies), so the purchase the server sends joins her visit; and whether she agreed.
+      gaClientId: { type: String, default: "" },
+      gaSessionId: { type: String, default: "" },
+      consent: { type: String, enum: ["", "granted", "denied"], default: "" },
+    },
+    // The purchase and refunds sent to GA4 (status "", sent, skipped, failed; refunds: credit note ids sent).
+    gaEvent: {
+      status: { type: String, default: "" },
+      at: { type: Date, default: null },
+      error: { type: String, default: "" },
+      refunds: { type: [String], default: [] },
     },
     // The Purchase sent to Meta's Conversions API (status "", sent, skipped, failed).
     metaEvent: {

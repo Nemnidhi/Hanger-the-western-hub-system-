@@ -208,6 +208,9 @@ export async function shopInfo({ tenantId, razorpayReady, demo = false }) {
     grievanceName: settings.shop?.grievanceName || "",
     storeHours: settings.shop?.storeHours || "",
     heroFirst: settings.shop?.heroFirst || [],
+    // Google Analytics (loaded only after she agrees to cookies) and Search Console's site check.
+    ga4Id: settings.shop?.ga4Id || "",
+    searchConsole: settings.shop?.searchConsole || "",
     // For the policy pages: how long an unpaid online order holds its pieces, and how long a cash on
     // delivery order waits for her confirmation.
     holdMinutes: settings.paymentHoldMinutes || 10,
@@ -563,7 +566,9 @@ export async function googleFeed({ tenantId, siteUrl }) {
   const { settings, list } = await liveStyles({ tenantId });
   const base = String(siteUrl || "").replace(/\/$/, "");
   const brand = settings.brandName;
-  const items = list.flatMap((style) =>
+  // Pieces kept out of Google Shopping and ads (another brand's logo in the photo) are not in the feed.
+  const off = new Set((await Style.find({ tenantId, adsOff: true }, { code: 1 }).lean()).map((row) => row.code));
+  const items = list.filter((style) => !off.has(style.code)).flatMap((style) =>
     style.sizes.map((size) => {
       const fields = [
         ["g:id", size.code],

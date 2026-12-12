@@ -315,6 +315,7 @@ function StyleDialog({ style, suppliers, locations, canStock, canWriteUp = false
     sizing: style?.sizing || "true",
     pairsWith: (style?.pairsWith || []).join(", "),
     design: style?.design || "",
+    adsOff: Boolean(style?.adsOff),
     supplierId: style?.supplierId || "",
     supplierStyleRef: style?.supplierStyleRef || "",
     hsn: style?.hsn || "",
@@ -366,6 +367,7 @@ function StyleDialog({ style, suppliers, locations, canStock, canWriteUp = false
       sizing: form.sizing,
       pairsWith: form.pairsWith.split(/[\s,]+/).map((code) => code.trim().toUpperCase()).filter(Boolean).slice(0, 12),
       design: form.design.trim().toUpperCase(),
+      adsOff: form.adsOff,
       ...(form.supplierId ? { supplierId: form.supplierId } : {}),
       supplierStyleRef: form.supplierStyleRef.trim(),
       ...(form.hsn.trim() ? { hsn: form.hsn.trim() } : {}),
@@ -523,6 +525,15 @@ function StyleDialog({ style, suppliers, locations, canStock, canWriteUp = false
             <label htmlFor="design">Same design, other colours</label>
             <input id="design" className="input" value={form.design} onChange={set("design")} placeholder="e.g. CRD-9" maxLength={24} />
             <small className="muted">Give every colour of this article the same code; the website shows them as colour tags.</small>
+          </div>
+          <div className="field span-2">
+            <label className="check">
+              <input type="checkbox" checked={form.adsOff} onChange={(event) => setForm({ ...form, adsOff: event.target.checked })} /> Keep out of Google Shopping and ads
+            </label>
+            <small className="muted">
+              For a piece whose photo shows another brand's logo: Google and Meta reject those as trademark problems, and repeated rejections can suspend the whole account. It
+              stays on the website and in Google search; it leaves the Google Shopping feed, and Meta's catalogue hides it from ads.
+            </small>
           </div>
           <div className="field">
             <label htmlFor="supplier">Supplier</label>

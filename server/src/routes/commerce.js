@@ -64,6 +64,7 @@ const styleFields = {
   pairsWith: z.array(z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9-]{2,23}$/, "a style code")).max(12).optional(),
   // The same design in other colours: one code shared by the colours of one article.
   design: z.string().trim().toUpperCase().regex(/^([A-Z0-9][A-Z0-9-]{0,23})?$/, "letters, digits and dashes").optional(),
+  adsOff: z.boolean().optional(),
   // From the photo studio, editable in the catalogue.
   highlights: z.array(z.string().trim().max(80)).max(6).optional(),
   imageAlt: z.string().max(300).optional(),
@@ -593,6 +594,15 @@ export function createCommerceRouter({ config, services }) {
             heroFirst: z.array(z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{2,30}$/, "a style code like DRS-006")).max(20).optional(),
             heroRing: z.array(z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{2,30}$/, "a style code like DRS-006")).max(8, "at most 8 pieces in the ring").optional(),
             railPieces: z.array(z.string().trim().toUpperCase().regex(/^[A-Z0-9-]{2,30}$/, "a style code like DRS-006")).max(500).optional(),
+            ga4Id: z.union([z.literal(""), z.string().trim().toUpperCase().regex(/^G-[A-Z0-9]{4,16}$/, "a GA4 measurement id like G-AB12CD34EF")]).optional(),
+            // The code alone, or the whole <meta name="google-site-verification" content="..."> tag pasted in.
+            searchConsole: z
+              .string()
+              .trim()
+              .max(300)
+              .transform((value) => (/content="([^"]+)"/.exec(value)?.[1] || value).trim())
+              .refine((value) => value === "" || /^[\w-]{10,100}$/.test(value), "the code from Search Console's HTML tag")
+              .optional(),
             shippingNote: z.string().trim().max(300).optional(),
             returnsNote: z.string().trim().max(300).optional(),
             sizeCharts: z.array(z.object({ name: z.string().trim().min(1).max(60), categories: z.array(z.string().trim().toLowerCase().max(40)).max(20), unit: z.string().trim().max(20).default("inches"), columns: z.array(z.string().trim().max(20)).min(2).max(8), rows: z.array(z.array(z.string().trim().max(12)).max(8)).max(20), note: z.string().trim().max(200).default("") })).max(10).optional(),

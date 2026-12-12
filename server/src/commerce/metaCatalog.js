@@ -19,6 +19,8 @@ export function metaItem({ sku, style, available, storeUrl, brand = "Your Shop" 
     availability: style.status === "live" && available > 0 ? "in stock" : "out of stock",
     inventory: style.status === "live" ? Math.max(0, available) : 0,
     condition: "new",
+    // Kept out of ads (another brand's logo): hidden in Meta's catalogue, so no ad or shop shows it.
+    visibility: style.adsOff ? "staging" : "published",
     price: `${(sku.pricePaise / 100).toFixed(2)} INR`,
     brand,
     size: sku.size,

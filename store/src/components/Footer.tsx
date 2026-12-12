@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ShopInfo } from "@/lib/types";
 import { brandOf } from "@/lib/brand";
+import { CookieChoices } from "./Analytics";
 
 const WhatsAppIcon = () => (
   <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
@@ -129,6 +130,12 @@ export function Footer({ info, sale = true }: { info: ShopInfo | null; sale?: bo
       <div className="wrap small muted" style={{ marginTop: 18 }}>
         © {new Date().getFullYear()} {info?.legalName || brand}
         {info?.gstin ? ` · GSTIN ${info.gstin}` : ""} · <Link href="/terms">Terms</Link> · <Link href="/privacy">Privacy</Link>
+        {info?.ga4Id && (
+          <>
+            {" · "}
+            <CookieChoices />
+          </>
+        )}
       </div>
     </footer>
   );

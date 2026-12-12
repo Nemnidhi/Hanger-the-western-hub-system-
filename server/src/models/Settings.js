@@ -142,6 +142,10 @@ const settingsSchema = new mongoose.Schema(
       // The home page's rail (Settings > Website): the pieces that hang, in order, one per design, in the
       // colour that hangs. Empty = every design that can hang, newest first.
       railPieces: { type: [String], default: [] },
+      // Google: the GA4 measurement id ("G-..."): with it the website loads Google Analytics once a
+      // visitor agrees to cookies; and Search Console's HTML-tag code, put in the home page's head.
+      ga4Id: { type: String, default: "", trim: true, uppercase: true, maxlength: 20 },
+      searchConsole: { type: String, default: "", trim: true, maxlength: 100 },
       shippingNote: { type: String, default: "Delivery across India in 3 to 7 days. Cash on delivery on most pincodes." },
       returnsNote: { type: String, default: "Size exchange only, within 2 working days of delivery. Unworn, with tags." },
       sizeCharts: {

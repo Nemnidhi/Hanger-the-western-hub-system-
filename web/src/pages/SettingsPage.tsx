@@ -103,6 +103,14 @@ const SECTIONS: SectionDef[] = [
     body: (c) => <WebsiteForm settings={c.settings} canWrite={c.canWrite} onSaved={c.onSaved} />,
   },
   {
+    id: "google",
+    tab: "website",
+    title: "Google Analytics and Search Console",
+    words: "google analytics ga4 measurement id search console verification seo tag cookies consent banner",
+    summary: ({ settings: s }) => join(s.shop?.ga4Id ? `Analytics ${s.shop.ga4Id}` : "Analytics not set up", s.shop?.searchConsole ? "Search Console tag set" : "no Search Console tag"),
+    body: (c) => <GoogleForm settings={c.settings} canWrite={c.canWrite} onSaved={c.onSaved} />,
+  },
+  {
     id: "rail",
     tab: "website",
     title: "Home page rail",
@@ -992,6 +1000,50 @@ function HeroRingForm({ settings, canWrite, onSaved }: { settings: Settings; can
       {canWrite && (
         <button className="btn primary" disabled={busy}>
           Save home page ring
+        </button>
+      )}
+    </form>
+  );
+}
+
+/** Google Analytics 4's measurement id and Search Console's site check (Settings > Website). */
+function GoogleForm({ settings, canWrite, onSaved }: { settings: Settings; canWrite: boolean; onSaved: () => void }) {
+  const [ga4Id, setGa4Id] = useState(settings.shop?.ga4Id || "");
+  const [searchConsole, setSearchConsole] = useState(settings.shop?.searchConsole || "");
+  const { busy, error, run } = useRun();
+  const [saved, setSaved] = useState("");
+  const save = () =>
+    run(async () => {
+      await api("/api/settings", { method: "PATCH", body: { shop: { ga4Id: ga4Id.trim(), searchConsole: searchConsole.trim() } } });
+      setSaved("Saved. The website picks it up within a few minutes.");
+      onSaved();
+    });
+  return (
+    <form className="card form-card" onSubmit={(event) => (event.preventDefault(), save())}>
+      <h2>Google Analytics and Search Console</h2>
+      <p className="muted small-text">
+        With a measurement id, the website asks visitors about cookies and, if they agree, Google Analytics counts visits and each step to the bag and checkout. Confirmed website
+        orders and their returns are sent to Google Analytics by the server, so cash on delivery sales count too. Leave it empty to keep analytics and the cookie banner off.
+      </p>
+      <fieldset disabled={!canWrite}>
+        <div className="form-grid">
+          <div className="field">
+            <label htmlFor="ga4-id">GA4 measurement id</label>
+            <input id="ga4-id" className="input" maxLength={20} value={ga4Id} onChange={(event) => (setSaved(""), setGa4Id(event.target.value))} placeholder="G-AB12CD34EF" />
+            <span className="muted small-text">Google Analytics › Admin › Data streams › the website's stream.</span>
+          </div>
+          <div className="field">
+            <label htmlFor="search-console">Search Console code</label>
+            <input id="search-console" className="input" maxLength={300} value={searchConsole} onChange={(event) => (setSaved(""), setSearchConsole(event.target.value))} placeholder='Paste the whole <meta name="google-site-verification" …> tag' />
+            <span className="muted small-text">Search Console › Add property › URL prefix › HTML tag. Save here, wait a few minutes, then press Verify there.</span>
+          </div>
+        </div>
+      </fieldset>
+      <Notice>{error}</Notice>
+      <Notice tone="ok">{saved}</Notice>
+      {canWrite && (
+        <button className="btn primary" disabled={busy}>
+          Save Google settings
         </button>
       )}
     </form>

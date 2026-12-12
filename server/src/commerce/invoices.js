@@ -1,4 +1,5 @@
 import { Invoice, Location, nextNumber } from "../models/index.js";
+import { enqueue } from "../jobs/queue.js";
 import { GST_STATES } from "./pincode.js";
 import { financialYear, invoiceNumber, splitLine } from "./gst.js";
 
@@ -100,5 +101,7 @@ export async function issueInvoice({ tenantId, order, settings, kind = "invoice"
     ],
     { session },
   );
+  // A website sale taken back: the refund to Google Analytics (after its purchase; nothing until GA4 is set up).
+  if (kind === "credit_note" && order.channel === "website") await enqueue("ga4.refund", { invoiceId: String(invoice._id) }, { session, dedupeKey: `ga4r:${invoice._id}`, runAt: new Date(at.getTime() + 2 * 60_000) });
   return invoice;
 }
