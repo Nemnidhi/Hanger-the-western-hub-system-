@@ -5,7 +5,8 @@ import { enqueue } from "../jobs/queue.js";
 import { queuePush } from "../push/push.js";
 import { queueOutbound } from "../whatsapp/outbound.js";
 import { queueInstagramMessage, scheduleNudge, SURE_MATCH } from "../instagram/instagram.js";
-import { igRef } from "../instagram/links.js";
+import { igRef, newLinkToken } from "../instagram/links.js";
+import { recordLink } from "../chat/links.js";
 import { decideReply, introFor, logReply } from "./engine.js";
 
 // The reply engine's jobs: "replies.whatsapp" and "replies.instagram", one per new customer message.
@@ -69,11 +70,14 @@ export function createReplyHandlers({ config, now = () => new Date() }) {
       });
       if (quiet) return;
 
+      // Every website link in the answer carries this token, so the chat sees it opened and ordered.
+      const token = newLinkToken();
       const decision = await decideReply({
         tenantId,
         config,
         settings,
         channel: "whatsapp",
+        track: { channel: "whatsapp", link: token },
         text: message.text,
         payload: message.type === "interactive" ? String(message.data?.id || "") : "",
         // She came from a click-to-WhatsApp ad: the pieces tagged in that ad or post.
@@ -101,7 +105,10 @@ export function createReplyHandlers({ config, now = () => new Date() }) {
         const text = `${decision.text}${decision.handoff ? "" : intro}`.trim();
         if (text || decision.cards.length) {
           const content = whatsappContent({ decision, text: text || "Here you go:", catalogId: config.META_CATALOG_ID, brandName: settings.brandName });
-          await queueOutbound({ tenantId, session }, { conversationId: conversation._id, content: { ...content, replyTo: message._id } });
+          const sent = await queueOutbound({ tenantId, session }, { conversationId: conversation._id, content: { ...content, replyTo: message._id } });
+          if (!content.products && decision.cards.some((card) => card.buyUrl)) {
+            await recordLink({ tenantId, token, channel: "whatsapp", kind: "pieces", conversationId: conversation._id, messageId: sent._id, codes: decision.cards.map((card) => card.code), sentBy: "assistant", at, session });
+          }
         }
         const set = {};
         if (intro && !decision.handoff) set.assistantIntroAt = at;
@@ -146,6 +153,7 @@ export function createReplyHandlers({ config, now = () => new Date() }) {
       const ownPhoto = message.matchStatus === "sure" ? message.matches.filter((match) => match.confidence >= SURE_MATCH).map((match) => match.code) : [];
       const photoUnsure = Boolean(photos[0] && photos[0].matchStatus !== "sure" && !(thread.contextAt && new Date(thread.contextAt) > new Date(photos[0].at)));
 
+      const token = newLinkToken();
       const decision = await decideReply({
         tenantId,
         config,
@@ -153,7 +161,7 @@ export function createReplyHandlers({ config, now = () => new Date() }) {
         channel: "instagram",
         photoCodes: ownPhoto,
         photoUnsure,
-        track: { ref: igRef(config, thread._id) },
+        track: { ref: igRef(config, thread._id), link: token },
         text: message.text || message.attachments.map((attachment) => attachment.title).join(" "),
         payload: message.payload,
         mediaIds: [message.replyToMediaId, ...message.attachments.map((attachment) => attachment.mediaId)].filter(Boolean),
@@ -181,7 +189,7 @@ export function createReplyHandlers({ config, now = () => new Date() }) {
         const intro = introFor({ brand: settings.brandName || "The shop", introAt: fresh.assistantIntroAt, now: at });
         const text = `${decision.text}${decision.handoff ? "" : intro}`.trim().slice(0, 1000);
         if (text || decision.cards.length) {
-          await queueInstagramMessage({
+          const sent = await queueInstagramMessage({
             tenantId,
             thread: fresh,
             text,
@@ -192,6 +200,9 @@ export function createReplyHandlers({ config, now = () => new Date() }) {
             sentBy: "assistant",
             session,
           });
+          if (decision.cards.some((card) => card.buyUrl)) {
+            await recordLink({ tenantId, token, channel: "instagram", kind: "pieces", threadId: thread._id, messageId: sent._id, codes: decision.cards.map((card) => card.code), mediaId: decision.mediaId || "", sentBy: "assistant", at, session });
+          }
         }
         const set = {};
         if (intro && !decision.handoff) set.assistantIntroAt = at;

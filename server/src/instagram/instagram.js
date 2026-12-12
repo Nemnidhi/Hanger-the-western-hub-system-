@@ -9,7 +9,8 @@ import { enqueue, RetryableError } from "../jobs/queue.js";
 import { queuePush } from "../push/push.js";
 import { isDuplicateKeyError, withTransaction } from "../db.js";
 import { isValidMetaSignature } from "../whatsapp/signature.js";
-import { igRef } from "./links.js";
+import { igRef, newLinkToken, trackLink } from "./links.js";
+import { recordLink } from "../chat/links.js";
 import { sheetTiles } from "./matcher.js";
 
 // Instagram direct messages and comments on the brand's own professional account (Instagram API with
@@ -434,10 +435,14 @@ export function createInstagramHandlers({ config, fetchImpl = fetch, now = () =>
       const waNumber = waIdFromPhone(settings.shop?.whatsappNumber || "") || "";
       // Her chat with us (made now if this is the first time): the links carry it and the post.
       const thread = await InstagramThread.findOneAndUpdate({ tenantId, igsid: comment.fromId }, { $setOnInsert: { username: comment.username, status: "open" } }, { upsert: true, new: true });
-      const track = { ref: igRef(config, thread._id), mediaId: comment.mediaId };
+      // Every website link in the reply carries one token, so the chat sees it opened and ordered.
+      const token = newLinkToken();
+      const track = { ref: igRef(config, thread._id), mediaId: comment.mediaId, link: token };
       const cards = pieces.map((piece) => cardFor(piece, { storeUrl: config.PUBLIC_STORE_URL, waNumber, track }));
       const lines = cards.map((card) => `• ${card.title}: ${card.subtitle}${card.buyUrl ? `\n  ${card.buyUrl}` : ""}`).join("\n");
-      const link = config.PUBLIC_STORE_URL ? `${config.PUBLIC_STORE_URL}/shop` : settings.shop?.instagram || "";
+      const store = String(config.PUBLIC_STORE_URL || "").replace(/\/$/, "");
+      const shopUrl = store ? trackLink(`${store}/shop`, track) : "";
+      const link = shopUrl || settings.shop?.instagram || "";
       const name = comment.username ? `@${comment.username}` : "";
       let text = rule
         ? rule.reply.replaceAll("{link}", link).replaceAll("{name}", name).replaceAll("{pieces}", lines).trim()
@@ -448,12 +453,14 @@ export function createInstagramHandlers({ config, fetchImpl = fetch, now = () =>
       const buttons = cards.length
         ? []
         : [
-            config.PUBLIC_STORE_URL && { title: "Shop now", url: `${String(config.PUBLIC_STORE_URL).replace(/\/$/, "")}/shop` },
+            shopUrl && { title: "Shop now", url: shopUrl },
             waNumber && { title: "Order on WhatsApp", url: `https://wa.me/${waNumber}?text=${encodeURIComponent("Hi, I saw your post on Instagram")}` },
           ].filter(Boolean);
       await withTransaction(async (session) => {
         if (pieces.length) await InstagramThread.updateOne({ _id: thread._id }, { $set: { contextCodes: pieces.map((piece) => piece.code), contextAt: now(), contextMediaId: comment.mediaId } }, { session });
-        await queueInstagramMessage({ tenantId, thread, text: text.slice(0, 1000), kind: "comment_reply", commentId: comment.commentId, cards, buttons, sentBy: rule ? `comment rule "${rule.keyword}"` : "assistant (comment)", session });
+        const sentBy = rule ? `comment rule "${rule.keyword}"` : "assistant (comment)";
+        const sent = await queueInstagramMessage({ tenantId, thread, text: text.slice(0, 1000), kind: "comment_reply", commentId: comment.commentId, cards, buttons, sentBy, session });
+        if (store) await recordLink({ tenantId, token, channel: "instagram", kind: "pieces", threadId: thread._id, messageId: sent._id, codes: pieces.map((piece) => piece.code), mediaId: comment.mediaId, commentId: comment.commentId, sentBy, at: now(), session });
         await InstagramComment.updateOne({ _id: comment._id }, { $set: { privateReply: { status: "queued", at: now(), error: "" } } }, { session });
         await ReplyLog.create([{ tenantId, channel: "comment", layer: rule ? "flow" : "context", intent: auto ? comment.keyword.slice(5) : "rule", ref: String(comment._id), at: now() }], { session });
       });

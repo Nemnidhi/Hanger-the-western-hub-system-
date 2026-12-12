@@ -6,7 +6,8 @@ import { withTransaction } from "../db.js";
  * Queues a message to a customer. Pass `session` to save it inside the caller's own transaction. The message and its sending job are saved in one transaction, so
  * there is never a message that "should have gone" with no job to send it. Returns the message.
  * `content` is { text }, { text, buttons: [{ id, title }] }, { text, products: { header, footer, catalogId,
- * sections: [{ title, productRetailerIds }] } } or { template: { name, language, components } },
+ * sections: [{ title, productRetailerIds }] } }, { text, link: { url, title, image, footer } } (one link
+ * button, a photo on top) or { template: { name, language, components } },
  * optionally with `purpose`, `orderId`, `offerId` and an SMS `fallback` ({ kind, vars }) for when
  * WhatsApp cannot deliver it.
  */
@@ -21,6 +22,7 @@ export async function queueOutbound({ tenantId, session: outer }, { conversation
     const isTemplate = Boolean(content?.template);
     const isButtons = Boolean(content?.buttons?.length);
     const isProducts = Boolean(content?.products?.sections?.length);
+    const isLink = Boolean(content?.link?.url);
     const text = isTemplate ? "" : String(content?.text || "").trim();
     if (!isTemplate && !text) throw Object.assign(new Error("Message text is required"), { status: 400 });
 
@@ -31,12 +33,13 @@ export async function queueOutbound({ tenantId, session: outer }, { conversation
           conversationId: conversation._id,
           contactId: contact._id,
           direction: "out",
-          type: isTemplate ? "template" : isProducts ? "products" : isButtons ? "interactive" : "text",
+          type: isTemplate ? "template" : isProducts ? "products" : isLink ? "link" : isButtons ? "interactive" : "text",
           text,
           template: isTemplate ? content.template : null,
-          data: isProducts ? { products: content.products } : isButtons ? { buttons: content.buttons } : null,
+          data: isProducts ? { products: content.products } : isLink ? { link: content.link } : isButtons ? { buttons: content.buttons } : null,
           status: "queued",
           purpose: content.purpose || "chat",
+          sentBy: content.sentBy || "",
           orderId: content.orderId || null,
           offerId: content.offerId || null,
           replyTo: content.replyTo || null,

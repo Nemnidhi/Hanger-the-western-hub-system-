@@ -282,6 +282,17 @@ const settingsSchema = new mongoose.Schema(
         default: [{ keyword: "price", reply: "Hi! Thank you for asking. Here are the details and sizes in stock: {link}", publicReply: "Sent you a DM!" }],
       },
     },
+    // Saved replies: staff tap one in a chat (WhatsApp or Instagram) and it is put in the reply box, to
+    // change before sending. {name}: her first name, {link}: the website.
+    savedReplies: {
+      type: [{ _id: false, title: { type: String, maxlength: 40 }, text: { type: String, maxlength: 1000 } }],
+      default: [
+        { title: "Hello", text: "Hi {name}! Thank you for writing to us. Which piece are you looking at? Send me the reel, a screenshot or the code." },
+        { title: "Size?", text: "Which size would you like? I will check it is in stock for you." },
+        { title: "How to order", text: "You can order on our website: {link}. Pay by UPI or card, or choose cash on delivery." },
+        { title: "Thank you", text: "Thank you for shopping with us, {name}! Write to us here any time." },
+      ],
+    },
     // Approved Utility template for order updates outside WhatsApp's 24-hour window
     // (blanks: first name, order number, status words).
     templates: {

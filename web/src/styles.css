@@ -476,7 +476,9 @@ button:focus-visible {
   border-radius: 12px;
   box-shadow: var(--shadow);
   white-space: pre-wrap;
-  word-wrap: break-word;
+  /* Long links (an order link with its tracking) break anywhere, so a bubble never widens the chat. */
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 .bubble.in {
   background: var(--in-bubble);
@@ -655,4 +657,36 @@ button:focus-visible {
   .inbox:not(.has-chat) .chat {
     display: none;
   }
+}
+
+/* Chats: what happened to a link we sent, and the saved replies above the reply box. */
+.bubble .link-status {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--border);
+}
+.bubble .link-status.opened {
+  color: var(--text);
+}
+.bubble .link-status.ordered {
+  color: var(--ok, #1d7a46);
+  font-weight: 600;
+}
+.bubble .link-status a {
+  color: inherit;
+}
+.saved-replies {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: thin;
+}
+.saved-replies .chip {
+  flex: none;
+  min-height: 28px;
+  padding: 3px 10px;
+  font-size: 12px;
 }

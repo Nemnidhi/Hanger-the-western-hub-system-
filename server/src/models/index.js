@@ -21,6 +21,7 @@ export { PurchaseOrder, Markdown } from "./Buying.js";
 export { Transfer } from "./Transfer.js";
 export { LoginCode, CustomerSession, SavedLook } from "./Shop.js";
 export { InstagramThread, InstagramMessage, InstagramComment, InstagramPost, InstagramCartLink } from "./Instagram.js";
+export { ChatLink } from "./ChatLink.js";
 export { MediaTag, ReplyLog } from "./Replies.js";
 export { PurchaseBill } from "./Purchase.js";
 export { PushDevice } from "./Push.js";

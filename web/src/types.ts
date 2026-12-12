@@ -186,6 +186,7 @@ export interface Settings {
   stylist?: { enabled: boolean; dailyLimit: number; pauseMinutes: number; handoffHours: number; notes: string };
   ads?: { sendPurchases: boolean; channels: string[] };
   instagram?: { commentReplies: boolean; humanAgent?: boolean; matchScreenshots?: boolean; nudge?: boolean; publicReply?: string; rules: { keyword: string; reply: string; publicReply: string }[] };
+  savedReplies?: { title: string; text: string }[];
   replies?: { whatsapp: boolean; instagram: boolean; welcome: string; storeHours: string; pauseMinutes: number; handoffHours: number; dailyLimit: number; rules: ReplyRule[] };
   brief?: { enabled: boolean; hour: number; minute: number; phones: string[]; template: { name: string; language: string } };
   buying?: { coverDays: number; leadDays: number; minMarkupPct: number; trialDays: number; calendar: { name: string; date: string; yearly: boolean; buyWeeksBefore: number; categories: string[]; note: string }[] };

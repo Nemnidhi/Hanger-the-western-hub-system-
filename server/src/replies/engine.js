@@ -84,8 +84,8 @@ export async function contextCodesFor({ tenantId, found, mediaIds = [], photoCod
 }
 
 /**
- * A product card: photo, name, price, sizes in stock, and the two ways to buy it. `track` (Instagram):
- * { ref, mediaId } marks the Buy now link, so her order is counted for the chat and the reel.
+ * A product card: photo, name, price, sizes in stock, and the two ways to buy it. `track`: { ref, mediaId,
+ * channel, link } marks the Buy now link (see trackLink), so her order is counted for the chat, the reel and the link.
  */
 export function cardFor(piece, { size = "", storeUrl = "", waNumber = "", track = null, look = "" } = {}) {
   const wanted = size && piece.stock[size] > 0 ? size : "";
@@ -156,7 +156,7 @@ const firstLine = (pieces) => pieces.slice(0, 3).map((piece) => `${piece.name}: 
  * { contactId } when the shop knows her. `mediaIds` are the posts / reels / ads her message comes from;
  * `remembered` / `rememberedAt` what the chat was about before. `photoCodes`: the pieces the AI was sure
  * it saw in her photo; `photoUnsure`: she sent a photo lately that the AI could not place (a person
- * looks at it). `track` (Instagram): { ref } the signed chat, put on every link we send.
+ * looks at it). `track`: { ref (Instagram's signed chat), channel, link (the ChatLink token) }, put on every link we send.
  * Returns { layer, intent, text, cards, images, buttons, handoff, reason, note, codes, link, mediaId }.
  */
 export async function decideReply({ tenantId, config, settings, channel, text, payload = "", mediaIds = [], photoCodes = [], photoUnsure = false, remembered = [], rememberedAt = null, rememberedMediaId = "", customer = null, track = null, now = new Date() }) {
@@ -200,7 +200,7 @@ export async function decideReply({ tenantId, config, settings, channel, text, p
   if (!named.length && found.codes.length && intent === "price" && found.orderNumber && found.codes.every((code) => code.startsWith(`${prefix}-`))) intent = "order_status";
   if (named.length) Object.assign(out, { layer: ["message", "post", "photo"].includes(context.source) ? "context" : "intent", codes: named.map((piece) => piece.code), mediaId: context.mediaId });
   const size = found.size;
-  const tracking = track ? { ref: track.ref || "", mediaId: context.mediaId || "" } : null;
+  const tracking = track ? { ...track, mediaId: context.mediaId || "" } : null;
   // A reel with several pieces (or a photo showing them): each card also offers the whole look at once.
   const namedCodes = new Set(named.map((piece) => piece.code));
   const look = track && named.length >= 2 ? lookUrl(storeUrl, named.map((piece) => piece.code), { size, ...tracking }) : "";

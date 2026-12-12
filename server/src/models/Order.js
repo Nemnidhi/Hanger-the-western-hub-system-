@@ -52,7 +52,7 @@ const orderSchema = new mongoose.Schema(
     contactId: { type: ObjectId, ref: "Contact", default: null },
     conversationId: { type: ObjectId, ref: "Conversation", default: null },
     customer: { name: { type: String, default: "" }, phone: { type: String, default: "" } },
-    // Where the sale came from: the website's utm_* / fbclid on her first visit, or the
+    // Where the sale came from: the website's utm_* / fbclid (Meta) / gclid (Google) on her first visit, or the
     // Click-to-WhatsApp ad she tapped (adId, ctwaClid). ip / userAgent: website orders, for Meta only.
     attribution: {
       source: { type: String, default: "" },
@@ -61,6 +61,7 @@ const orderSchema = new mongoose.Schema(
       content: { type: String, default: "" },
       adId: { type: String, default: "" },
       fbclid: { type: String, default: "" },
+      gclid: { type: String, default: "" },
       ctwaClid: { type: String, default: "" },
       landedAt: { type: Date, default: null },
       ip: { type: String, default: "" },
@@ -68,6 +69,9 @@ const orderSchema = new mongoose.Schema(
       // From an Instagram chat: the thread whose link she used, and the reel or post it was about.
       igThreadId: { type: ObjectId, ref: "InstagramThread", default: null },
       mediaId: { type: String, default: "" },
+      // From a link we sent in a chat: that link (ChatLink), and for WhatsApp the chat it went to.
+      chatLinkId: { type: ObjectId, ref: "ChatLink", default: null },
+      waConversationId: { type: ObjectId, ref: "Conversation", default: null },
     },
     // The Purchase sent to Meta's Conversions API (status "", sent, skipped, failed).
     metaEvent: {

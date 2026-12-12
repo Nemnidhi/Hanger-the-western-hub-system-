@@ -658,6 +658,7 @@ export function createCommerceRouter({ config, services }) {
           })
           .optional(),
         templates: z.object({ orderUpdate: templateRef.optional() }).optional(),
+        savedReplies: z.array(z.object({ title: z.string().trim().min(1, "a short name").max(40), text: z.string().trim().min(2, "the reply").max(1000) })).max(30).optional(),
         stylist: z
           .object({
             enabled: z.boolean().optional(),

@@ -2,8 +2,7 @@ import express from "express";
 import mongoose from "mongoose";
 import { z } from "zod";
 import { sizeLabel } from "../commerce/catalog.js";
-import { randomBytes } from "node:crypto";
-import { Contact, InstagramCartLink, InstagramComment, InstagramMessage, InstagramPost, InstagramThread, MediaTag, Order, Sku, Style, getSettings } from "../models/index.js";
+import { Contact, InstagramComment, InstagramMessage, InstagramPost, InstagramThread, MediaTag, Order, Sku, Style, getSettings } from "../models/index.js";
 import { enqueue } from "../jobs/queue.js";
 import { requireAuth, requirePermission } from "../auth/middleware.js";
 import { withTransaction } from "../db.js";
@@ -13,7 +12,8 @@ import { createInstagramClient, igReplyWindowOpen, queueInstagramMessage, schedu
 import { replyStats } from "../replies/handlers.js";
 import { cardFor, loadPieces } from "../replies/engine.js";
 import { detectIntent } from "../replies/intents.js";
-import { igRef, lookUrl, trackLink } from "../instagram/links.js";
+import { igRef, lookUrl, newLinkToken, trackLink } from "../instagram/links.js";
+import { chatLinks, loadBag, orderLinkText, recordLink } from "../chat/links.js";
 import { waIdFromPhone } from "../commerce/picks.js";
 
 // The Instagram inbox in the staff app: threads, messages, replies inside Instagram's 24 hours, linking
@@ -81,6 +81,8 @@ export function createInstagramRouter({ config, fetchImpl = fetch, matcher = nul
       thread: view(thread),
       messages: messages.reverse().map((message) => ({ id: String(message._id), direction: message.direction, kind: message.kind, text: message.text, attachments: message.attachments, cards: message.cards || [], buttons: message.buttons || [], status: message.status, error: message.error, sentBy: message.sentBy, tag: message.tag || "", matchStatus: message.matchStatus || "", matches: message.matches || [], matchError: message.matchError || "", at: message.at })),
       orders: orders.map((order) => ({ id: String(order._id), number: order.number, status: order.status, totalPaise: order.totals.totalPaise, at: order.createdAt, channel: order.channel })),
+      // The links sent here: opened, ordered (shown under the message that carried each).
+      links: await chatLinks({ tenantId, threadId: thread._id }),
     });
   }));
 
@@ -117,7 +119,8 @@ export function createInstagramRouter({ config, fetchImpl = fetch, matcher = nul
     if (pieces.length !== codes.length) throw httpError(400, `Not live in the shop: ${codes.filter((code) => !pieces.some((piece) => piece.code === code)).join(", ")}`, "NOT_LIVE");
     const ordered = codes.map((code) => pieces.find((piece) => piece.code === code));
     const mediaId = body.mediaId || thread.contextMediaId || "";
-    const track = { ref: igRef(config, thread._id), mediaId };
+    const token = newLinkToken();
+    const track = { ref: igRef(config, thread._id), mediaId, link: token };
     const look = lookUrl(storeUrl, codes, { size: body.size, ...track });
     const waNumber = waIdFromPhone(settings.shop?.whatsappNumber || "") || "";
     const cards = ordered.map((piece) => {
@@ -127,6 +130,7 @@ export function createInstagramRouter({ config, fetchImpl = fetch, matcher = nul
     const at = new Date();
     const message = await withTransaction(async (session) => {
       const sent = await queueInstagramMessage({ tenantId, thread, text: body.text, cards, tag, sentBy: req.user.name || "staff", session });
+      await recordLink({ tenantId, token, channel: "instagram", kind: "pieces", threadId: thread._id, messageId: sent._id, codes, mediaId, sentBy: req.user.name || "staff", at, session });
       await InstagramThread.updateOne({ _id: thread._id }, { $set: { contextCodes: codes, contextAt: at, contextMediaId: mediaId, cardsSentAt: at } }, { session });
       await scheduleNudge({ thread, at, session });
       return sent;
@@ -153,21 +157,15 @@ export function createInstagramRouter({ config, fetchImpl = fetch, matcher = nul
     if (!storeUrl) throw httpError(409, "The website address is not set on the server (PUBLIC_STORE_URL).", "NO_STORE");
     const tag = await replyTag(thread);
     const settings = await getSettings(tenantId);
-    const pieces = await loadPieces({ tenantId, settings, codes: [...new Set(body.items.map((item) => item.code))] });
-    for (const item of body.items) {
-      const piece = pieces.find((entry) => entry.code === item.code);
-      if (!piece) throw httpError(400, `${item.code} is not live in the shop.`, "NOT_LIVE");
-      if (!((piece.stock[item.size] || 0) >= item.qty)) throw httpError(409, `${item.code} in ${item.size} is not in stock online${piece.inStock.length ? ` (in stock: ${piece.inStock.join(", ")})` : ""}.`, "NO_STOCK");
-    }
-    const token = randomBytes(12).toString("base64url");
+    const { names } = await loadBag({ tenantId, settings, items: body.items });
+    const token = newLinkToken();
     const mediaId = body.mediaId || thread.contextMediaId || "";
-    const url = trackLink(`${storeUrl}/c/${token}`, { ref: igRef(config, thread._id), mediaId });
-    const names = body.items.map((item) => `${pieces.find((piece) => piece.code === item.code).name} (${item.size}${item.qty > 1 ? ` x${item.qty}` : ""})`).join(", ");
-    const text = body.text || `Your bag is ready: ${names}. Tap below to check out: add your address, then pay by UPI or card, or choose cash on delivery.`;
+    const url = trackLink(`${storeUrl}/c/${token}`, { ref: igRef(config, thread._id), mediaId, link: token });
+    const text = body.text || orderLinkText(names);
     const at = new Date();
     const message = await withTransaction(async (session) => {
-      await InstagramCartLink.create([{ tenantId, token, threadId: thread._id, mediaId, items: body.items, createdBy: req.user.name || "staff", expiresAt: new Date(at.getTime() + 7 * DAY_MS) }], { session });
       const sent = await queueInstagramMessage({ tenantId, thread, text, buttons: [{ title: "Check out", url }], tag, sentBy: req.user.name || "staff", session });
+      await recordLink({ tenantId, token, channel: "instagram", kind: "order", threadId: thread._id, messageId: sent._id, items: body.items, mediaId, sentBy: req.user.name || "staff", at, session });
       await InstagramThread.updateOne({ _id: thread._id }, { $set: { contextCodes: [...new Set(body.items.map((item) => item.code))], contextAt: at, contextMediaId: mediaId, cardsSentAt: at } }, { session });
       await scheduleNudge({ thread, at, session });
       return sent;

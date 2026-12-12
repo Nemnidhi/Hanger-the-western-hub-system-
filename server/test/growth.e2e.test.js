@@ -12,7 +12,8 @@ import { createSession } from "../src/auth/sessions.js";
 import { createStyle } from "../src/commerce/catalog.js";
 import { receiveStock } from "../src/commerce/stock.js";
 import { storeSale } from "../src/commerce/orders.js";
-import { purchaseEvent } from "../src/ads/meta.js";
+import { adsSummary, purchaseEvent } from "../src/ads/meta.js";
+import { resetGoogleCache } from "../src/ads/google.js";
 import { matchRule } from "../src/instagram/instagram.js";
 import { Contact, Conversation, InstagramComment, InstagramMessage, InstagramThread, Location, Message, Order, Settings, User } from "../src/models/index.js";
 import { apiClient, clearCollections, connectTestDb, inboundTextPayload, listen, sign, startFakeMeta, testConfig } from "./helpers.js";
@@ -216,11 +217,70 @@ test("the Ads page sets Meta's spend per campaign beside our own sales from it",
   assert.equal(diwali.spendPaise, 50000);
   assert.equal(diwali.orders, 1, "matched by name, any case");
   assert.equal(diwali.roas, 4);
-  assert.equal(diwali.metaPurchases, 2);
+  assert.equal(diwali.metaPurchases, undefined);
+  assert.equal(diwali.platformPurchases, 2);
+  assert.equal(diwali.platform, "meta");
+  assert.equal(summary.data.platforms.google.connected, false, "no Google keys");
   assert.equal(ctwa.orders, 1, "the WhatsApp ad, matched by ad id");
   assert.deepEqual(summary.data.others.map((row) => row.source).sort(), ["direct", "google"]);
   assert.equal(summary.data.totals.salesPaise, 199900 + 249900 + 89900 + 99900);
   assert.equal((await staff("/api/ads/summary?days=3")).status, 400);
+});
+
+test("the Ads page sets Google's campaigns beside Meta's, and counts gclid / utm sales for the Google campaign", async () => {
+  await seed();
+  resetGoogleCache();
+  const calls = [];
+  const fetchImpl = async (url, init = {}) => {
+    calls.push({ url: String(url), init });
+    const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    if (String(url).startsWith("https://oauth.test/token")) return json({ access_token: "google-access-1", expires_in: 3600 });
+    if (String(url).includes("googleAds:searchStream"))
+      return json([{ results: [
+        { campaign: { id: "2001", name: "Search - brand", advertisingChannelType: "SEARCH" }, metrics: { costMicros: "400000000", impressions: "900", clicks: "80", conversions: 2, conversionsValue: 4200 } },
+        { campaign: { id: "2002", name: "PMax dresses", advertisingChannelType: "PERFORMANCE_MAX" }, metrics: { costMicros: "150000000", impressions: "5000", clicks: "40", conversions: 0, conversionsValue: 0 } },
+      ] }]);
+    if (String(url).includes("/insights")) return json({ data: [{ campaign_id: "c1", campaign_name: "Diwali Edit", ad_id: "a1", spend: "100.00", impressions: "1000", clicks: "10" }] });
+    return json({ error: { message: "unexpected" } }, 404);
+  };
+  const google = { ...config, GOOGLE_ADS_CUSTOMER_ID: "123-456-7890", GOOGLE_ADS_LOGIN_CUSTOMER_ID: "1112223333", GOOGLE_ADS_DEVELOPER_TOKEN: "dev-token-0123456789", GOOGLE_ADS_CLIENT_ID: "client-id-0123456789", GOOGLE_ADS_CLIENT_SECRET: "client-secret-0123", GOOGLE_ADS_REFRESH_TOKEN: "refresh-token-0123456789", GOOGLE_ADS_API_BASE: "https://ads.test", GOOGLE_ADS_API_VERSION: "v26", GOOGLE_OAUTH_TOKEN_URL: "https://oauth.test/token", META_AD_ACCOUNT_ID: "445566" };
+  const tenantId = config.TENANT_ID;
+  const make = (number, totalPaise, attribution) =>
+    Order.create({ tenantId, number, channel: "website", customer: { phone: "919800000071" }, locationId: store._id, lines: [{ skuId: new mongoose.Types.ObjectId(), skuCode: "DRS-001-S", styleCode: "DRS-001", name: "Linen midi dress", size: "S", qty: 1, unitPaise: totalPaise, hsn: "6204", gstRate: 5 }], totals: { itemsPaise: totalPaise, totalPaise }, status: "confirmed", confirmedAt: new Date(), attribution });
+  await make(911, 200000, { source: "google", medium: "cpc", campaign: "search - BRAND", gclid: "Cj0abc" });
+  await make(912, 100000, { source: "google", medium: "cpc", campaign: "2002", gclid: "Cj0def" });
+  await make(913, 50000, { gclid: "Cj0ghi" });
+  await make(914, 70000, { source: "instagram", medium: "paid", campaign: "diwali edit" });
+
+  const summary = await adsSummary({ tenantId, config: google, fetchImpl, days: 7 });
+  const search = summary.campaigns.find((row) => row.id === "2001");
+  const pmax = summary.campaigns.find((row) => row.id === "2002");
+  assert.equal(search.platform, "google");
+  assert.equal(search.kind, "SEARCH");
+  assert.equal(search.spendPaise, 40000, "cost micros to paise");
+  assert.equal(search.orders, 1, "matched by name, any case");
+  assert.equal(search.roas, 5);
+  assert.equal(search.platformPurchases, 2);
+  assert.equal(pmax.orders, 1, "matched by the campaign id in utm_campaign");
+  assert.equal(summary.platforms.google.spendPaise, 55000);
+  assert.equal(summary.platforms.google.salesPaise, 300000);
+  assert.equal(summary.platforms.meta.salesPaise, 70000, "an Instagram sale stays with Meta");
+  assert.deepEqual(summary.others.map((row) => `${row.source}|${row.medium}`), ["google|paid"], "a bare gclid with no campaign is still Google");
+  assert.equal(summary.totals.spendPaise, 65000);
+  const report = calls.find((call) => call.url.includes("searchStream"));
+  assert.equal(report.url, "https://ads.test/v26/customers/1234567890/googleAds:searchStream");
+  assert.equal(report.init.headers.Authorization, "Bearer google-access-1");
+  assert.equal(report.init.headers["developer-token"], "dev-token-0123456789");
+  assert.equal(report.init.headers["login-customer-id"], "1112223333");
+  assert.match(JSON.parse(report.init.body).query, /FROM campaign WHERE segments.date BETWEEN '\d{4}-\d{2}-\d{2}' AND/);
+
+  // Google refusing does not take Meta down with it.
+  resetGoogleCache();
+  const refusing = async (url, init) => (String(url).includes("searchStream") ? new Response(JSON.stringify([{ error: { message: "PERMISSION_DENIED" } }]), { status: 403 }) : fetchImpl(url, init));
+  const partial = await adsSummary({ tenantId, config: google, fetchImpl: refusing, days: 14 });
+  assert.match(partial.platforms.google.error, /PERMISSION_DENIED/);
+  assert.equal(partial.platforms.meta.error, "");
+  assert.equal(partial.platforms.meta.spendPaise, 10000);
 });
 
 test("Instagram: a DM opens a thread, staff reply inside 24 hours, a comment with a keyword gets a private and a public reply", async () => {
@@ -267,7 +327,8 @@ test("Instagram: a DM opens a thread, staff reply inside 24 hours, a comment wit
   const buttonReply = privateReply.body.message.attachment?.payload;
   assert.equal(buttonReply?.template_type, "button", JSON.stringify(privateReply.body));
   assert.equal(buttonReply.buttons[0].title, "Shop now");
-  assert.equal(buttonReply.buttons[0].url, "https://store.hanger.test/shop");
+  // The shop link carries the chat's marks and the link's own token (the link log).
+  assert.match(buttonReply.buttons[0].url, /^https:\/\/store\.hanger\.test\/shop\?utm_source=instagram&utm_medium=dm&.*&cl=[\w-]{16}$/);
   assert.doesNotMatch(buttonReply.text, /https?:\/\//, "the link is the button, not in the text");
   assert.ok(meta.requests.find((request) => request.url === "/v24.0/c-1/replies"), "public reply under the comment");
   assert.equal(meta.requests.filter((request) => request.body?.recipient?.comment_id).length, 1, "only the keyword comment");

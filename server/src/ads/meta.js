@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import mongoose from "mongoose";
 import { Contact, Order, getSettings } from "../models/index.js";
 import { RetryableError } from "../jobs/queue.js";
+import { demoGoogleInsights, googleConnected, googleInsights } from "./google.js";
 
 // Meta ads, on the brand's own Business Manager.
 // 1. Every confirmed order goes to Meta's Conversions API as a Purchase (server to server: no pixel on
@@ -183,14 +184,21 @@ function demoInsights(days) {
 export function sourceOf(order) {
   const attribution = order.attribution || {};
   if (attribution.adId || attribution.ctwaClid) return { source: "meta", medium: "whatsapp ad", campaign: attribution.campaign || "", adId: attribution.adId || "" };
-  if (attribution.source || attribution.fbclid) return { source: clean(attribution.source) || "meta", medium: clean(attribution.medium) || (attribution.fbclid ? "paid" : ""), campaign: String(attribution.campaign || "").trim(), adId: "" };
+  if (attribution.source || attribution.fbclid || attribution.gclid) {
+    const source = clean(attribution.source) || (attribution.gclid ? "google" : "meta");
+    return { source, medium: clean(attribution.medium) || (attribution.fbclid || attribution.gclid ? "paid" : ""), campaign: String(attribution.campaign || "").trim(), adId: "" };
+  }
   if (order.discount?.creatorId) return { source: "creator", medium: "code", campaign: order.discount.code || "", adId: "" };
   return { source: order.channel === "store" ? "store" : "direct", medium: order.channel, campaign: "", adId: "" };
 }
 
+const GOOGLE_SOURCES = new Set(["google", "youtube", "google ads", "adwords"]);
+const roasOf = (sales, spend) => (spend ? Math.round((sales / spend) * 100) / 100 : null);
+
 /**
- * The Ads page: per Meta campaign, what Meta says (spend, clicks, its purchases) beside our own sales
- * from that campaign; then every other source of sales. ROAS = our sales / spend.
+ * The Ads page: every Meta and Google campaign on one page. Per campaign what the platform says (spend,
+ * clicks, its own purchase count) beside our own sales from that campaign; a total per platform; then
+ * every other source of sales. ROAS = our sales / spend.
  */
 export async function adsSummary({ tenantId, config, fetchImpl = fetch, days = 7, now = new Date() }) {
   const until = new Date(now);
@@ -198,48 +206,71 @@ export async function adsSummary({ tenantId, config, fetchImpl = fetch, days = 7
   since.setUTCHours(0, 0, 0, 0);
   const orders = await Order.find({ tenantId, status: mongoose.trusted({ $in: SALE_STATUSES }), confirmedAt: mongoose.trusted({ $gte: since, $lte: until }) }).lean();
 
-  let meta = { connected: Boolean(config.META_AD_ACCOUNT_ID && config.META_ADS_TOKEN), error: "", rows: [] };
-  // A sales demo has no ad account: sample spend for the demo's three campaigns, so the page can be shown.
-  const demo = !meta.connected && Boolean(config.DEMO_MODE);
-  if (demo) meta = { connected: true, error: "", rows: demoInsights(days) };
-  else if (meta.connected) {
-    try {
-      meta.rows = await metaInsights({ config, fetchImpl, since, until });
-    } catch (error) {
-      meta.error = error.message;
-    }
+  // A sales demo has no ad accounts: sample spend for the demo's campaigns, so the page can be shown.
+  const metaReal = Boolean(config.META_AD_ACCOUNT_ID && config.META_ADS_TOKEN);
+  const googleReal = googleConnected(config);
+  const demo = Boolean(config.DEMO_MODE) && !metaReal && !googleReal;
+  const platforms = {
+    meta: { connected: metaReal || demo, error: "", rows: [] },
+    google: { connected: googleReal || demo, error: "", rows: [] },
+  };
+  if (demo) {
+    platforms.meta.rows = demoInsights(days).map((row) => ({ ...row, platformPurchases: row.metaPurchases, platformValuePaise: row.metaValuePaise }));
+    platforms.google.rows = demoGoogleInsights(days);
+  } else {
+    await Promise.all([
+      metaReal &&
+        metaInsights({ config, fetchImpl, since, until })
+          .then((rows) => (platforms.meta.rows = rows.map((row) => ({ ...row, platformPurchases: row.metaPurchases, platformValuePaise: row.metaValuePaise }))))
+          .catch((error) => (platforms.meta.error = error.message)),
+      googleReal && googleInsights({ config, fetchImpl, since, until }).then((rows) => (platforms.google.rows = rows)).catch((error) => (platforms.google.error = error.message)),
+    ]);
   }
 
   const campaigns = new Map();
   const adToCampaign = new Map();
-  for (const row of meta.rows) {
-    if (!campaigns.has(row.campaignId)) campaigns.set(row.campaignId, { id: row.campaignId, name: row.campaignName, spendPaise: 0, impressions: 0, clicks: 0, metaPurchases: 0, metaValuePaise: 0, orders: 0, salesPaise: 0 });
-    const campaign = campaigns.get(row.campaignId);
-    for (const field of ["spendPaise", "impressions", "clicks", "metaPurchases", "metaValuePaise"]) campaign[field] += row[field];
-    adToCampaign.set(row.adId, row.campaignId);
+  const byName = { meta: new Map(), google: new Map() };
+  for (const platform of ["meta", "google"]) {
+    for (const row of platforms[platform].rows) {
+      const key = `${platform}:${row.campaignId}`;
+      if (!campaigns.has(key)) campaigns.set(key, { id: row.campaignId, platform, kind: row.kind || "", name: row.campaignName, spendPaise: 0, impressions: 0, clicks: 0, platformPurchases: 0, platformValuePaise: 0, orders: 0, salesPaise: 0 });
+      const campaign = campaigns.get(key);
+      for (const field of ["spendPaise", "impressions", "clicks", "platformPurchases", "platformValuePaise"]) campaign[field] += row[field] || 0;
+      if (row.adId) adToCampaign.set(row.adId, key);
+      byName[platform].set(clean(row.campaignName), key);
+    }
   }
-  const byName = new Map([...campaigns.values()].map((campaign) => [clean(campaign.name), campaign.id]));
 
   const others = new Map();
   for (const order of orders) {
     const from = sourceOf(order);
-    const campaignId = (from.adId && adToCampaign.get(from.adId)) || (from.campaign && (campaigns.has(from.campaign) ? from.campaign : byName.get(clean(from.campaign))));
-    if (campaignId) {
-      const campaign = campaigns.get(campaignId);
+    const platform = GOOGLE_SOURCES.has(from.source) ? "google" : "meta";
+    const byId = from.campaign && campaigns.has(`${platform}:${from.campaign}`) ? `${platform}:${from.campaign}` : "";
+    const key = (from.adId && adToCampaign.get(from.adId)) || byId || (from.campaign && byName[platform].get(clean(from.campaign)));
+    if (key) {
+      const campaign = campaigns.get(key);
       campaign.orders += 1;
       campaign.salesPaise += order.totals.totalPaise;
       continue;
     }
-    const key = `${from.source}|${from.medium}|${from.campaign}`;
-    if (!others.has(key)) others.set(key, { source: from.source, medium: from.medium, campaign: from.campaign, orders: 0, salesPaise: 0 });
-    const row = others.get(key);
+    const otherKey = `${from.source}|${from.medium}|${from.campaign}`;
+    if (!others.has(otherKey)) others.set(otherKey, { source: from.source, medium: from.medium, campaign: from.campaign, orders: 0, salesPaise: 0 });
+    const row = others.get(otherKey);
     row.orders += 1;
     row.salesPaise += order.totals.totalPaise;
   }
 
   const campaignRows = [...campaigns.values()]
-    .map((campaign) => ({ ...campaign, roas: campaign.spendPaise ? Math.round((campaign.salesPaise / campaign.spendPaise) * 100) / 100 : null, costPerOrderPaise: campaign.orders ? Math.round(campaign.spendPaise / campaign.orders) : null }))
+    .map((campaign) => ({ ...campaign, roas: roasOf(campaign.salesPaise, campaign.spendPaise), costPerOrderPaise: campaign.orders ? Math.round(campaign.spendPaise / campaign.orders) : null }))
     .sort((a, b) => b.spendPaise - a.spendPaise);
+  const platformTotals = (platform) => {
+    const rows = campaignRows.filter((row) => row.platform === platform);
+    const sum = (field) => rows.reduce((total, row) => total + row[field], 0);
+    const spendPaise = sum("spendPaise");
+    const salesPaise = sum("salesPaise");
+    const orderCount = sum("orders");
+    return { connected: platforms[platform].connected, error: platforms[platform].error, campaigns: rows.length, spendPaise, impressions: sum("impressions"), clicks: sum("clicks"), orders: orderCount, salesPaise, roas: roasOf(salesPaise, spendPaise), costPerOrderPaise: orderCount ? Math.round(spendPaise / orderCount) : null };
+  };
   const spendPaise = campaignRows.reduce((sum, row) => sum + row.spendPaise, 0);
   const adSalesPaise = campaignRows.reduce((sum, row) => sum + row.salesPaise, 0);
   const salesPaise = orders.reduce((sum, order) => sum + order.totals.totalPaise, 0);
@@ -247,13 +278,15 @@ export async function adsSummary({ tenantId, config, fetchImpl = fetch, days = 7
   const failed = await Order.find({ tenantId, "metaEvent.status": "failed", confirmedAt: mongoose.trusted({ $gte: since, $lte: until }) }).select("number metaEvent").limit(5).lean();
   return {
     period: { days, since, until },
-    connected: meta.connected,
-    error: meta.error,
+    // Meta's connection and error, as before; platforms has both.
+    connected: platforms.meta.connected,
+    error: platforms.meta.error,
     demo,
+    platforms: { meta: platformTotals("meta"), google: platformTotals("google") },
     pixel: demo
       ? { connected: true, test: false, sent: orders.length, failed: [] }
       : { connected: Boolean(config.META_PIXEL_ID && config.META_ADS_TOKEN), test: Boolean(config.META_TEST_EVENT_CODE), sent, failed: failed.map((order) => ({ number: order.number, error: order.metaEvent.error })) },
-    totals: { orders: orders.length, salesPaise, spendPaise, adSalesPaise, roas: spendPaise ? Math.round((adSalesPaise / spendPaise) * 100) / 100 : null },
+    totals: { orders: orders.length, salesPaise, spendPaise, adSalesPaise, roas: roasOf(adSalesPaise, spendPaise) },
     campaigns: campaignRows,
     others: [...others.values()].sort((a, b) => b.salesPaise - a.salesPaise),
   };

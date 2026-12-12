@@ -1,7 +1,8 @@
 import express from "express";
 import mongoose from "mongoose";
 import { z } from "zod";
-import { InstagramCartLink, InstagramPost, InstagramThread, Order, Style, getSettings } from "../models/index.js";
+import { ChatLink, Conversation, InstagramCartLink, InstagramPost, InstagramThread, Order, Style, getSettings } from "../models/index.js";
+import { creditOrder, markOpened } from "../chat/links.js";
 import { loadPieces } from "../replies/engine.js";
 import { sizeLabel } from "../commerce/catalog.js";
 import { readIgRef } from "../instagram/links.js";
@@ -90,11 +91,20 @@ export function createShopRouter({ config, services }) {
   router.get("/api/shop/cart-links/:token", route(async (req, res) => {
     const token = String(req.params.token || "");
     if (!/^[\w-]{12,40}$/.test(token)) throw httpError(404, "This link is not valid.", "NOT_FOUND");
-    const link = await InstagramCartLink.findOne({ tenantId, token }).lean();
+    // Order links live in the link log; the few made before it in the old Instagram one.
+    const link = (await ChatLink.findOne({ tenantId, token, kind: "order" }).lean()) || (await InstagramCartLink.findOne({ tenantId, token }).lean());
     if (!link) throw httpError(404, "This link is not valid.", "NOT_FOUND");
-    if (link.expiresAt < new Date()) throw httpError(410, "This link has expired. Message us on Instagram and we'll send a fresh one.", "EXPIRED");
-    if (!link.openedAt) await InstagramCartLink.updateOne({ _id: link._id }, { $set: { openedAt: new Date() } });
+    if (link.expiresAt < new Date()) throw httpError(410, `This link has expired. Message us${link.channel === "whatsapp" ? " on WhatsApp" : link.channel === "instagram" || !link.channel ? " on Instagram" : ""} and we'll send a fresh one.`, "EXPIRED");
+    // Opens are counted by the page itself (POST /api/shop/links/:token/open); the old links here.
+    if (!link.channel && !link.openedAt) await InstagramCartLink.updateOne({ _id: link._id }, { $set: { openedAt: new Date() } });
     res.json({ pieces: await quickBag(link.items), mediaId: link.mediaId });
+  }));
+
+  // The website opened from a link we sent in a chat (its "cl" token): staff see "opened" in the chat.
+  // Sent by the page's script, so link previews (WhatsApp, Instagram fetching the page) do not count.
+  router.post("/api/shop/links/:token/open", route(async (req, res) => {
+    await markOpened({ tenantId, token: String(req.params.token || "") });
+    res.status(204).end();
   }));
 
   router.get("/api/shop/look", route(async (req, res) => {
@@ -239,7 +249,7 @@ export function createShopRouter({ config, services }) {
         method: z.enum(["prepaid", "cod"]),
         code: z.string().trim().max(20).default(""),
         redeem: z.number().int().min(0).max(1_000_000).default(0),
-        // Kept by the site from her first visit (utm_* and Meta's fbclid), for the Ads page and Meta.
+        // Kept by the site from her first visit (utm_*, Meta's fbclid, Google's gclid), for the Ads page and Meta.
         attribution: z
           .object({
             source: z.string().trim().toLowerCase().max(60).default(""),
@@ -247,27 +257,40 @@ export function createShopRouter({ config, services }) {
             campaign: z.string().trim().max(120).default(""),
             content: z.string().trim().max(120).default(""),
             fbclid: z.string().trim().regex(/^[\w-]{0,500}$/).default(""),
+            gclid: z.string().trim().regex(/^[\w-]{0,500}$/).default(""),
             // An Instagram chat's signed reference, from a link we sent her there.
             ig: z.string().trim().max(60).default(""),
+            // The link we sent her in a chat (ChatLink token), Instagram or WhatsApp.
+            cl: z.string().trim().max(40).default(""),
             landedAt: z.iso.datetime().optional(),
           })
           .optional(),
       }),
       req,
     );
-    const { ig = "", ...given } = body.attribution || {};
-    const attribution = given.source || given.campaign || given.fbclid
+    const { ig = "", cl = "", ...given } = body.attribution || {};
+    const attribution = given.source || given.campaign || given.fbclid || given.gclid
       ? { ...given, landedAt: given.landedAt ? new Date(given.landedAt) : null, ip: String(req.ip || "").slice(0, 60), userAgent: String(req.get("user-agent") || "").slice(0, 300) }
       : { ip: String(req.ip || "").slice(0, 60), userAgent: String(req.get("user-agent") || "").slice(0, 300) };
     // From a link we sent in an Instagram chat: the chat (when its reference is genuine) and the reel.
-    const threadId = given.source === "instagram" ? readIgRef(config, ig) : "";
+    // The very link she used (its token is unguessable), else Instagram's signed chat reference.
+    const chatLink = /^[\w-]{16}$/.test(cl) ? await ChatLink.findOne({ tenantId, token: cl }).lean() : null;
+    if (chatLink) {
+      attribution.chatLinkId = chatLink._id;
+      if (!attribution.source) Object.assign(attribution, { source: chatLink.channel, medium: chatLink.channel === "whatsapp" ? "chat" : "dm" });
+      if (chatLink.mediaId) attribution.mediaId = chatLink.mediaId;
+    }
+    const threadId = chatLink?.threadId ? String(chatLink.threadId) : given.source === "instagram" ? readIgRef(config, ig) : "";
     if (given.source === "instagram" && /^\d{5,30}$/.test(given.content || "")) attribution.mediaId = given.content;
     const thread = threadId ? await InstagramThread.findOne({ _id: threadId, tenantId }).lean() : null;
     if (thread) attribution.igThreadId = thread._id;
+    const waChat = chatLink?.conversationId ? await Conversation.findOne({ _id: chatLink.conversationId, tenantId }, { _id: 1 }).lean() : null;
+    if (waChat) attribution.waConversationId = waChat._id;
     const order = await withTransaction(async (session) => {
       const placed = await placeWebsiteOrder({ tenantId, contact, items: body.items, address: body.address, method: body.method, code: body.code, redeem: body.redeem, attribution, razorpayReady, review: Boolean(reviewWaId) && contact.waId === reviewWaId, session });
       // The chat now knows her: her orders show there, and staff are not nudged about it.
       if (thread) await InstagramThread.updateOne({ _id: thread._id }, { $set: { orderedAt: new Date(), ...(thread.contactId ? {} : { contactId: contact._id, phone: contact.waId || "" }) } }, { session });
+      if (chatLink) await creditOrder({ link: chatLink, order: placed, session });
       return placed;
     });
     res.status(201).json({ order: customerOrder(order, await getSettings(tenantId)) });

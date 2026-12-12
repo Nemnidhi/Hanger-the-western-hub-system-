@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { createPortal } from "react-dom";
 import { api, ApiError, can, type Me } from "../api";
 import { clockTime, phone, rupees, shortTime, timeLeft, when } from "../format";
-import { Dialog, EmptyState, Notice, Skeleton, useLoad, useRun } from "../ui";
+import { EmptyState, Notice, Skeleton, useLoad, useRun } from "../ui";
+import { LinkStatus, linksByMessage, PiecePicker, SavedReplies, type ChatLinkView } from "./ChatTools";
 
 // Instagram direct messages and comments. Instagram allows replies within 24 hours of her last
 // message; after that, reply from the Instagram app. A thread can be linked to a customer by her
@@ -44,8 +44,7 @@ interface IgMessage {
   matchError?: string;
   at: string;
 }
-interface Piece { code: string; name: string; category: string; colour: string; pricePaise: number; image: string; sizes: string[]; inStock: string[] }
-interface ThreadView { connected: boolean; humanAgent: boolean; thread: Thread; messages: IgMessage[]; orders: { id: string; number: number; status: string; totalPaise: number; at: string; channel: string }[] }
+interface ThreadView { connected: boolean; humanAgent: boolean; thread: Thread; messages: IgMessage[]; orders: { id: string; number: number; status: string; totalPaise: number; at: string; channel: string }[]; links?: ChatLinkView[] }
 interface Post { mediaId: string; mediaType: string; permalink: string; caption: string; thumbnail: string; postedAt: string | null; codes: string[]; suggested?: string[]; suggestedBy?: string; suggestedAt?: string | null }
 interface Stats { days: number; total: number; automatic: number; handedOver: number; notUnderstood: number; byChannel: Record<string, number>; byIntent: Record<string, number> }
 interface Comment { id: string; username: string; text: string; at: string; keyword: string; privateReply: { status: string; error: string }; publicReply: { status: string; error: string } }
@@ -210,6 +209,7 @@ function ThreadPane({ id, me, onChanged }: { id: string; me: Me; onChanged: () =
   const humanAgentOpen = view.humanAgent && Boolean(thread.humanAgentEndsAt && new Date(thread.humanAgentEndsAt) > new Date());
   const canReply = thread.windowOpen || humanAgentOpen;
   const canSend = writable && canReply && view.connected;
+  const links = linksByMessage(view.links);
   return (
     <>
       <header className="chat-head">
@@ -293,6 +293,9 @@ function ThreadPane({ id, me, onChanged }: { id: string; me: Me; onChanged: () =
                 ))}
               </ul>
             )}
+            {(links.get(message.id) || []).map((link) => (
+              <LinkStatus key={link.id} link={link} />
+            ))}
             {message.status === "failed" && <div className="failed">Not sent: {message.error}</div>}
             <span className="meta">
               {clockTime(message.at)}
@@ -305,8 +308,9 @@ function ThreadPane({ id, me, onChanged }: { id: string; me: Me; onChanged: () =
       {picker && (
         <PiecePicker
           mode={picker.mode}
-          threadId={id}
-          mediaId={reelId}
+          channel="instagram"
+          chatPath={`/api/instagram/threads/${id}`}
+          extra={{ mediaId: reelId }}
           initial={picker.codes}
           onClose={() => setPicker(null)}
           onSent={() => {
@@ -331,6 +335,7 @@ function ThreadPane({ id, me, onChanged }: { id: string; me: Me; onChanged: () =
               </button>
             </div>
           )}
+          {canReply && view.connected && <SavedReplies name={thread.name || thread.username} onPick={(saved) => setText((current) => (current.trim() ? `${current.trimEnd()} ${saved}` : saved))} />}
           <div className="composer-row">
             <textarea className="input" rows={2} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={onKeyDown} disabled={!canReply || !view.connected} placeholder={canReply ? "Write a reply… (Enter to send)" : "Replies are closed here"} aria-label="Reply" />
             <button className="btn primary" onClick={send} disabled={!canReply || !view.connected || sending || !text.trim()}>
@@ -365,116 +370,6 @@ function PhotoGuess({ message, canSend, busy, onSend, onOrder }: { message: IgMe
         )}
       </span>
     </div>
-  );
-}
-
-/**
- * Staff pick pieces from the live catalogue. "send": up to 5 as cards (with her size, if she said it).
- * "order": pieces and sizes made into one Check out link that opens her bag on the website.
- */
-function PiecePicker({ mode, threadId, mediaId, initial, onClose, onSent }: { mode: "send" | "order"; threadId: string; mediaId: string; initial: string[]; onClose: () => void; onSent: () => void }) {
-  const loaded = useLoad<{ pieces: Piece[] }>("/api/instagram/pieces");
-  const [query, setQuery] = useState("");
-  const [picked, setPicked] = useState<string[]>(initial.slice(0, mode === "send" ? 5 : 8));
-  const [sizes, setSizes] = useState<Record<string, string>>({});
-  const [size, setSize] = useState("");
-  const [text, setText] = useState("");
-  const { busy, error, run } = useRun();
-  const pieces = loaded.data?.pieces || [];
-  const words = query.trim().toLowerCase();
-  const shown = pieces.filter((piece) => !words || `${piece.code} ${piece.name} ${piece.colour} ${piece.category}`.toLowerCase().includes(words)).slice(0, 60);
-  const limit = mode === "send" ? 5 : 8;
-  const toggle = (piece: Piece) => setPicked((current) => (current.includes(piece.code) ? current.filter((code) => code !== piece.code) : current.length < limit ? [...current, piece.code] : current));
-  const chosen = picked.map((code) => pieces.find((piece) => piece.code === code)).filter((piece): piece is Piece => Boolean(piece));
-  const allSizes = [...new Set(chosen.flatMap((piece) => piece.sizes))];
-  const ready = chosen.length > 0 && (mode === "send" || chosen.every((piece) => sizes[piece.code]));
-  const send = () =>
-    run(async () => {
-      if (mode === "send") await api(`/api/instagram/threads/${threadId}/pieces`, { method: "POST", body: { codes: picked, size, text: text.trim(), mediaId } });
-      else await api(`/api/instagram/threads/${threadId}/order-link`, { method: "POST", body: { items: chosen.map((piece) => ({ code: piece.code, size: sizes[piece.code], qty: 1 })), text: text.trim(), mediaId } });
-      onSent();
-    });
-  // On the page itself: inside the inbox's panes a dialog would sit under them.
-  return createPortal(
-    <Dialog title={mode === "send" ? "Send pieces" : "Send an order link"} onClose={onClose} wide>
-      <p className="muted small-text" style={{ marginTop: 0 }}>
-        {mode === "send"
-          ? "She gets a card for each piece: photo, price, sizes in stock, Buy now (with her size) and Order on WhatsApp; with two or more, also Buy the whole look."
-          : "She gets one Check out button: the website opens with these pieces in her bag, she adds her address and pays by UPI or card, or chooses cash on delivery. Stock is held once she places the order."}
-      </p>
-      <input className="input" placeholder="Search code, name or colour" value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search pieces" />
-      <Notice>{loaded.error}</Notice>
-      {!loaded.data && !loaded.error && <p className="muted">Loading pieces…</p>}
-      <div style={{ display: "grid", gap: 8, gridTemplateColumns: "repeat(auto-fill, minmax(120px, 1fr))", maxHeight: 320, overflow: "auto", margin: "10px 0" }}>
-        {shown.map((piece) => {
-          const on = picked.includes(piece.code);
-          const soldOut = !piece.inStock.length;
-          return (
-            <button
-              key={piece.code}
-              type="button"
-              className="card"
-              onClick={() => toggle(piece)}
-              disabled={mode === "order" && soldOut}
-              aria-pressed={on}
-              style={{ margin: 0, padding: 6, textAlign: "left", outline: on ? "2px solid var(--accent, #7a1f3d)" : "none", opacity: soldOut ? 0.5 : 1, display: "grid", gap: 4, alignContent: "start" }}
-            >
-              {piece.image ? <img src={piece.image} alt="" loading="lazy" style={{ width: "100%", aspectRatio: "4 / 5", objectFit: "cover", borderRadius: 6 }} /> : null}
-              <strong className="small-text">{piece.code}</strong>
-              <span className="small-text" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{piece.name}</span>
-              <span className="muted small-text">
-                {rupees(piece.pricePaise)} · {soldOut ? "sold out" : piece.inStock.join(" ")}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      {chosen.length > 0 && (
-        <div style={{ display: "grid", gap: 6 }}>
-          <strong className="small-text">Chosen ({chosen.length} of up to {limit})</strong>
-          {mode === "order" ? (
-            chosen.map((piece) => (
-              <label key={piece.code} className="composer-row" style={{ gap: 8, alignItems: "center" }}>
-                <span className="small-text" style={{ flex: 1 }}>
-                  {piece.code} · {piece.name}
-                </span>
-                <select className="input" style={{ width: 120 }} value={sizes[piece.code] || ""} onChange={(event) => setSizes({ ...sizes, [piece.code]: event.target.value })} aria-label={`Size for ${piece.code}`}>
-                  <option value="">Size…</option>
-                  {piece.inStock.map((entry) => (
-                    <option key={entry} value={entry}>
-                      {entry}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ))
-          ) : (
-            <label className="composer-row" style={{ gap: 8, alignItems: "center" }}>
-              <span className="small-text" style={{ flex: 1 }}>{chosen.map((piece) => piece.code).join(", ")}</span>
-              <select className="input" style={{ width: 160 }} value={size} onChange={(event) => setSize(event.target.value)} aria-label="Her size">
-                <option value="">Her size: not said</option>
-                {allSizes.map((entry) => (
-                  <option key={entry} value={entry}>
-                    {entry}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
-      )}
-      <textarea className="input" rows={2} maxLength={mode === "send" ? 1000 : 600} placeholder={mode === "send" ? "A line with the cards (optional)" : "Your message (optional: a standard one is written for you)"} value={text} onChange={(event) => setText(event.target.value)} aria-label="Message" style={{ marginTop: 8 }} />
-      {error && <div className="notice error" role="alert">{error}</div>}
-      <div className="composer-row" style={{ justifyContent: "flex-end", gap: 8, marginTop: 8 }}>
-        <button type="button" className="btn" onClick={onClose}>
-          Cancel
-        </button>
-        <button type="button" className="btn primary" disabled={!ready || busy} onClick={send}>
-          {busy ? "Sending…" : mode === "send" ? `Send ${chosen.length || ""} card${chosen.length === 1 ? "" : "s"}` : "Send the link"}
-        </button>
-      </div>
-    </Dialog>,
-    document.body,
   );
 }
 

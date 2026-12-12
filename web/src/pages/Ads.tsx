@@ -2,17 +2,21 @@ import { useState } from "react";
 import { rupees, when } from "../format";
 import { Notice, useLoad } from "../ui";
 
-// Meta ads: spend, clicks and Meta's own purchase count per campaign, beside our own sales from that
-// campaign (the website link's utm_campaign, or the Click-to-WhatsApp ad she tapped). ROAS is our sales
-// divided by spend. Every other source of sales sits below, so the page also works with no ads running.
+// Meta and Google ads on one page: spend, clicks and each platform's own purchase count per campaign,
+// beside our own sales from that campaign (the website link's utm_campaign / gclid, or the
+// Click-to-WhatsApp ad she tapped). ROAS is our sales divided by spend. Every other source of sales sits
+// below, so the page also works with no ads running.
 
-interface Campaign { id: string; name: string; spendPaise: number; impressions: number; clicks: number; metaPurchases: number; metaValuePaise: number; orders: number; salesPaise: number; roas: number | null; costPerOrderPaise: number | null }
+type Platform = "meta" | "google";
+interface Campaign { id: string; platform: Platform; kind: string; name: string; spendPaise: number; impressions: number; clicks: number; platformPurchases: number; platformValuePaise: number; orders: number; salesPaise: number; roas: number | null; costPerOrderPaise: number | null }
+interface PlatformTotals { connected: boolean; error: string; campaigns: number; spendPaise: number; impressions: number; clicks: number; orders: number; salesPaise: number; roas: number | null; costPerOrderPaise: number | null }
 interface Other { source: string; medium: string; campaign: string; orders: number; salesPaise: number }
 interface Summary {
   period: { days: number; since: string; until: string };
   connected: boolean;
   demo?: boolean;
   error: string;
+  platforms: Record<Platform, PlatformTotals>;
   pixel: { connected: boolean; test: boolean; sent: number; failed: { number: number; error: string }[] };
   totals: { orders: number; salesPaise: number; spendPaise: number; adSalesPaise: number; roas: number | null };
   campaigns: Campaign[];
@@ -22,6 +26,11 @@ interface Summary {
 const SOURCE: Record<string, string> = { direct: "Direct", store: "In the store", creator: "Creator code", meta: "Meta", instagram: "Instagram", facebook: "Facebook", google: "Google", whatsapp: "WhatsApp" };
 const roasText = (value: number | null) => (value === null ? "–" : `${value.toFixed(2)}×`);
 const number = (value: number) => value.toLocaleString("en-IN");
+const PLATFORM: Record<Platform, { name: string; where: string; setup: string }> = {
+  meta: { name: "Meta", where: "Facebook · Instagram · WhatsApp", setup: "META_AD_ACCOUNT_ID and META_ADS_TOKEN" },
+  google: { name: "Google", where: "Search · Shopping · YouTube", setup: "the GOOGLE_ADS_* keys" },
+};
+const KIND: Record<string, string> = { SEARCH: "Search", PERFORMANCE_MAX: "Performance Max", SHOPPING: "Shopping", VIDEO: "YouTube", DISPLAY: "Display", DEMAND_GEN: "Demand Gen" };
 
 export function Ads() {
   const [days, setDays] = useState(7);
@@ -42,17 +51,59 @@ export function Ads() {
       <Notice>{loaded.error}</Notice>
       {data && (
         <>
-          {data.demo && <Notice>Sample ad figures for this demo shop: no Meta ad account is connected. Sales and sources below are the demo's own orders.</Notice>}
-          {!data.connected && <Notice tone="warn">Meta's ad account is not connected on the server yet (META_AD_ACCOUNT_ID and META_ADS_TOKEN), so spend is not shown. Your own sales by source are below.</Notice>}
-          {data.error && <Notice tone="warn">Meta's numbers could not be read just now: {data.error}</Notice>}
+          {data.demo && <Notice>Sample ad figures for this demo shop: no ad account is connected. Sales and sources are the demo's own orders.</Notice>}
+          {(["meta", "google"] as Platform[]).map((platform) =>
+            data.platforms[platform].error ? (
+              <Notice key={platform} tone="warn">
+                {PLATFORM[platform].name}'s numbers could not be read just now: {data.platforms[platform].error}
+              </Notice>
+            ) : null,
+          )}
           <div className="stats">
             <Stat label="Sales" value={rupees(data.totals.salesPaise)} hint={`${data.totals.orders} orders, every source`} />
-            <Stat label="Ad spend" value={data.connected ? rupees(data.totals.spendPaise) : "–"} hint="Meta, this period" />
-            <Stat label="Sales from ads" value={rupees(data.totals.adSalesPaise)} hint="Orders we can trace to a Meta campaign" />
+            <Stat label="Ad spend" value={rupees(data.totals.spendPaise)} hint="Meta + Google, this period" />
+            <Stat label="Sales from ads" value={rupees(data.totals.adSalesPaise)} hint="Orders we can trace to a campaign" />
             <Stat label="Return on ad spend" value={roasText(data.totals.roas)} hint="Sales from ads / spend" />
           </div>
 
-          <h2 className="section-title">Meta campaigns</h2>
+          <div className="ad-platforms">
+            {(["meta", "google"] as Platform[]).map((platform) => {
+              const row = data.platforms[platform];
+              const share = data.totals.spendPaise ? Math.round((row.spendPaise / data.totals.spendPaise) * 100) : 0;
+              return (
+                <section key={platform} className={`ad-platform ${platform}`}>
+                  <header>
+                    <span className={`ad-dot ${platform}`} aria-hidden="true" />
+                    <div>
+                      <strong>{PLATFORM[platform].name}</strong>
+                      <div className="muted small-text">{PLATFORM[platform].where}</div>
+                    </div>
+                    {row.connected ? <span className="badge accent">{row.campaigns} campaigns</span> : <span className="badge">Not connected</span>}
+                  </header>
+                  {row.connected ? (
+                    <>
+                      <div className="ad-figures">
+                        <div><span className="muted">Spend</span><b>{rupees(row.spendPaise)}</b></div>
+                        <div><span className="muted">Our sales</span><b>{rupees(row.salesPaise)}</b></div>
+                        <div><span className="muted">ROAS</span><b className={row.roas !== null && row.roas < 1 ? "bad" : ""}>{roasText(row.roas)}</b></div>
+                        <div><span className="muted">Orders</span><b>{row.orders}</b></div>
+                        <div><span className="muted">Clicks</span><b>{number(row.clicks)}</b></div>
+                        <div><span className="muted">Per order</span><b>{row.costPerOrderPaise === null ? "–" : rupees(row.costPerOrderPaise)}</b></div>
+                      </div>
+                      <div className="ad-share" title={`${share}% of all ad spend`}>
+                        <span style={{ width: `${share}%` }} />
+                      </div>
+                      <div className="muted small-text">{share}% of this period's ad spend</div>
+                    </>
+                  ) : (
+                    <p className="muted small-text">Set {PLATFORM[platform].setup} on the server to read spend and clicks here. Sales from it still show under Other sources.</p>
+                  )}
+                </section>
+              );
+            })}
+          </div>
+
+          <h2 className="section-title">Campaigns</h2>
           {data.campaigns.length ? (
             <div className="table-scroll">
               <table className="table">
@@ -61,7 +112,7 @@ export function Ads() {
                     <th>Campaign</th>
                     <th className="num">Spend</th>
                     <th className="num">Clicks</th>
-                    <th className="num">Meta says</th>
+                    <th className="num">Platform says</th>
                     <th className="num">Our orders</th>
                     <th className="num">Our sales</th>
                     <th className="num">ROAS</th>
@@ -70,14 +121,17 @@ export function Ads() {
                 </thead>
                 <tbody>
                   {data.campaigns.map((row) => (
-                    <tr key={row.id}>
+                    <tr key={`${row.platform}:${row.id}`}>
                       <td>
-                        <strong>{row.name || row.id}</strong>
-                        <div className="muted small-text">{number(row.impressions)} seen</div>
+                        <span className={`ad-dot ${row.platform}`} aria-hidden="true" /> <strong>{row.name || row.id}</strong>
+                        <div className="muted small-text">
+                          {PLATFORM[row.platform].name}
+                          {row.kind ? ` · ${KIND[row.kind] || row.kind.toLowerCase()}` : ""} · {number(row.impressions)} seen
+                        </div>
                       </td>
                       <td className="num">{rupees(row.spendPaise)}</td>
                       <td className="num">{number(row.clicks)}</td>
-                      <td className="num">{row.metaPurchases ? `${row.metaPurchases} · ${rupees(row.metaValuePaise)}` : "–"}</td>
+                      <td className="num">{row.platformPurchases ? `${row.platformPurchases} · ${rupees(row.platformValuePaise)}` : "–"}</td>
                       <td className="num">{row.orders || "–"}</td>
                       <td className="num">{row.salesPaise ? rupees(row.salesPaise) : "–"}</td>
                       <td className={`num${row.roas !== null && row.roas < 1 ? " bad" : ""}`}>{roasText(row.roas)}</td>
@@ -88,11 +142,12 @@ export function Ads() {
               </table>
             </div>
           ) : (
-            <p className="muted">{data.connected ? "No campaign spent anything in this period." : "Connect the ad account to see campaigns here."}</p>
+            <p className="muted">{data.platforms.meta.connected || data.platforms.google.connected ? "No campaign spent anything in this period." : "Connect an ad account to see campaigns here."}</p>
           )}
           <p className="muted small-text">
-            "Meta says" is Meta's own count (from the purchases we send it, matched to people who saw or clicked an ad). "Our orders" are the ones that came through a campaign's own link
-            or Click-to-WhatsApp ad. Put <code>utm_campaign</code> = the campaign's name (or {"{{campaign.id}}"}) on every ad's website link.
+            "Platform says" is Meta's or Google's own count of purchases. "Our orders" are the ones that came through a campaign's own link or Click-to-WhatsApp ad. Put{" "}
+            <code>utm_campaign</code> = the campaign's name on every Meta ad's website link; in Google Ads keep auto-tagging on and set the tracking template's utm_campaign to{" "}
+            {"{campaignid}"} or the campaign's name.
           </p>
 
           <h2 className="section-title">Other sources</h2>

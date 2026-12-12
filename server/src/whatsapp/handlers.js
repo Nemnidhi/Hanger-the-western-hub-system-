@@ -138,6 +138,8 @@ export function createWhatsAppHandlers({ config, client, now = () => new Date(),
             ? await client.sendTemplate(contact.waId, message.template)
             : message.type === "products"
               ? await client.sendProducts(contact.waId, { body: message.text, ...message.data.products })
+              : message.type === "link"
+              ? await client.sendLink(contact.waId, { body: message.text, ...message.data.link })
               : message.type === "interactive"
               ? await client.sendButtons(contact.waId, { body: message.text, buttons: message.data?.buttons || [] })
               : await client.sendText(contact.waId, message.text);

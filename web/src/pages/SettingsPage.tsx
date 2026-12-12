@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { LoyaltyForm } from "./Customers";
 import { BuyingForm } from "./Buying";
 import { BriefForm } from "./Brief";
+import { forgetSavedReplies } from "./ChatTools";
 import { DEFAULT_LOOK, TAG_SIZES, type TagLook } from "../tags";
 import { TagPreview } from "./Tags";
 import { api, can, type Me } from "../api";
@@ -127,6 +128,14 @@ const SECTIONS: SectionDef[] = [
     words: "auto reply bot assistant welcome hi store hours quiet pause handover rules keywords answers whatsapp instagram",
     summary: ({ settings: s }) => join(`WhatsApp ${onOff(s.replies?.whatsapp)}`, `Instagram ${onOff(s.replies?.instagram)}`, `${s.replies?.rules?.length || 0} word rules`),
     body: (c) => <RepliesForm settings={c.settings} canWrite={c.canWrite} onSaved={c.onSaved} />,
+  },
+  {
+    id: "saved-replies",
+    tab: "chats",
+    title: "Saved replies",
+    words: "saved replies quick answers canned templates staff chat one tap whatsapp instagram",
+    summary: ({ settings: s }) => `${s.savedReplies?.length || 0} replies staff can tap in a chat`,
+    body: (c) => <SavedRepliesForm settings={c.settings} canWrite={c.canWrite} onSaved={c.onSaved} />,
   },
   {
     id: "stylist",
@@ -1818,5 +1827,70 @@ function Suppliers({ canWrite }: { canWrite: boolean }) {
       )}
       <Notice>{error || list.error}</Notice>
     </section>
+  );
+}
+
+/** Saved replies: one tap in a chat (WhatsApp or Instagram) puts the reply in the box, to change before sending. */
+function SavedRepliesForm({ settings, canWrite, onSaved }: { settings: Settings; canWrite: boolean; onSaved: () => void }) {
+  const [rows, setRows] = useState(settings.savedReplies?.length ? settings.savedReplies : [{ title: "", text: "" }]);
+  const { busy, error, run } = useRun();
+  const [saved, setSaved] = useState("");
+  const change = (index: number, key: "title" | "text", value: string) => (setSaved(""), setRows(rows.map((row, i) => (i === index ? { ...row, [key]: value } : row))));
+  const move = (index: number, by: number) => {
+    const next = [...rows];
+    const [row] = next.splice(index, 1);
+    next.splice(Math.max(0, Math.min(next.length, index + by)), 0, row);
+    setRows(next);
+  };
+  const save = () =>
+    run(async () => {
+      await api("/api/settings", { method: "PATCH", body: { savedReplies: rows.map((row) => ({ title: row.title.trim(), text: row.text.trim() })).filter((row) => row.title && row.text) } });
+      forgetSavedReplies();
+      setSaved("Saved. Staff see them in the chats now.");
+      onSaved();
+    });
+  return (
+    <form className="card form-card" onSubmit={(event) => (event.preventDefault(), save())}>
+      <h2>Saved replies</h2>
+      <p className="muted small-text">
+        The answers staff give again and again. In a WhatsApp or Instagram chat they show as buttons above the reply box: one tap puts the reply in the box, to change before sending.
+        {" {name}"} becomes her first name, {"{link}"} the website's shop page. Up to 30, in this order.
+      </p>
+      <fieldset disabled={!canWrite}>
+        {rows.map((row, index) => (
+          <div key={index} className="form-grid">
+            <div className="field">
+              <label htmlFor={`sr-t-${index}`}>Button</label>
+              <input id={`sr-t-${index}`} className="input" maxLength={40} placeholder="Delivery time" value={row.title} onChange={(event) => change(index, "title", event.target.value)} />
+            </div>
+            <div className="field" style={{ gridColumn: "span 2" }}>
+              <label htmlFor={`sr-x-${index}`}>Reply</label>
+              <textarea id={`sr-x-${index}`} className="input" rows={2} maxLength={1000} value={row.text} onChange={(event) => change(index, "text", event.target.value)} />
+            </div>
+            <div className="field end" style={{ display: "flex", gap: 6 }}>
+              <button type="button" className="btn small" onClick={() => move(index, -1)} disabled={index === 0} aria-label="Move up">
+                ↑
+              </button>
+              <button type="button" className="btn small" onClick={() => move(index, 1)} disabled={index === rows.length - 1} aria-label="Move down">
+                ↓
+              </button>
+              <button type="button" className="btn small" onClick={() => setRows(rows.filter((_, i) => i !== index))}>
+                Remove
+              </button>
+            </div>
+          </div>
+        ))}
+        <div className="row-actions">
+          <button type="button" className="btn small" onClick={() => setRows([...rows, { title: "", text: "" }])} disabled={rows.length >= 30}>
+            Add a reply
+          </button>
+          <button className="btn" disabled={busy}>
+            Save
+          </button>
+        </div>
+      </fieldset>
+      <Notice>{error}</Notice>
+      <Notice tone="ok">{saved}</Notice>
+    </form>
   );
 }

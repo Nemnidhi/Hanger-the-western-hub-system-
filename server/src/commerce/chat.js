@@ -12,6 +12,8 @@ import { handleConsentReply, maybeAskOffers } from "./consent.js";
 // it; the chat then asks for the address and the payment choice. Anything that is not part of an open
 // order (questions, photos, "do you have this in red?") is left for staff in the inbox.
 
+export const ORDER_STEPS = "order steps";
+
 const PAY_WORDS = { prepaid: /\b(pay|upi|online|card|gpay|phonepe|paytm)\b/i, cod: /\b(cod|cash)\b/i };
 
 /** The job run for every new inbound message ("order.intake"). Safe to run twice. */
@@ -20,7 +22,8 @@ export function createChatHandlers({ config, razorpay, now = () => new Date() })
   const razorpayReady = Boolean(razorpay);
 
   async function reply(conversationId, content, session) {
-    return queueOutbound({ tenantId, session }, { conversationId, content: { ...content, purpose: "order" } });
+    // Marked as the ordering steps' own answer to her (Reports > Chats), unlike order updates.
+    return queueOutbound({ tenantId, session }, { conversationId, content: { ...content, purpose: "order", sentBy: ORDER_STEPS } });
   }
 
   async function handleCart(message, contact, session) {

@@ -77,6 +77,8 @@ export interface Conversation {
   // The WhatsApp stylist is quiet in this chat until then (handed over, or turned off), and why.
   stylistOffUntil?: string | null;
   stylistNote?: string;
+  // The pieces the chat is about lately (the piece picker starts with them).
+  contextCodes?: string[];
 }
 
 export interface Message {
@@ -89,6 +91,9 @@ export interface Message {
   location: { latitude: number; longitude: number; name: string; address: string } | null;
   status: string;
   purpose?: string;
+  // A photo card or order link (a button that opens the website).
+  link?: { url: string; title: string; image: string } | null;
+  sentBy?: string;
   error: { code: number; text: string; action: string } | null;
   at: string;
   sentAt: string | null;

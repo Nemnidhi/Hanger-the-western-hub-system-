@@ -295,7 +295,7 @@ test("Instagram: tagged reel, comment guard rails, cards with Buy now and Order 
   assert.equal(replyCard.elements[0].subtitle, "₹1,999 · Sizes S M");
   assert.deepEqual(replyCard.elements[0].buttons.map((button) => button.title), ["Buy now", "Order on WhatsApp"]);
   // Buy now carries Instagram's marks (the post, and the signed chat), so her order counts for them.
-  assert.match(replyCard.elements[0].buttons[0].url, new RegExp(String.raw`^https://store\.hanger\.test/p/drs-001\?utm_source=instagram&utm_medium=dm&utm_campaign=reel&utm_content=${POST}&ig=[a-f0-9]{24}\.[\w-]{12}$`));
+  assert.match(replyCard.elements[0].buttons[0].url, new RegExp(String.raw`^https://store\.hanger\.test/p/drs-001\?utm_source=instagram&utm_medium=dm&utm_campaign=reel&utm_content=${POST}&ig=[a-f0-9]{24}\.[\w-]{12}&cl=[\w-]{16}$`));
   assert.ok(meta.requests.find((request) => request.url === "/v24.0/c-10/replies" && request.body.message === "Sent you the details in DM!"));
   // Guard rails: the same person again on the same post within 24 hours, a reply inside a thread, a comment that asks nothing.
   await instagramIn(comment("c-11", "price?", { id: "igsid-901", username: "riya.k" }));
@@ -329,7 +329,7 @@ test("Instagram: tagged reel, comment guard rails, cards with Buy now and Order 
   assert.equal(element.title, "Linen midi dress");
   assert.equal(element.image_url, "https://img.test/DRS-001-1.jpg");
   assert.deepEqual(element.buttons.map((button) => button.title), ["Buy now", "Order on WhatsApp"]);
-  assert.match(element.buttons[0].url, /^https:\/\/store\.hanger\.test\/p\/drs-001\?size=M&utm_source=instagram&utm_medium=dm&utm_campaign=reel&utm_content=17900000000000001&ig=[a-f0-9]{24}\.[\w-]{12}$/);
+  assert.match(element.buttons[0].url, /^https:\/\/store\.hanger\.test\/p\/drs-001\?size=M&utm_source=instagram&utm_medium=dm&utm_campaign=reel&utm_content=17900000000000001&ig=[a-f0-9]{24}\.[\w-]{12}&cl=[\w-]{16}$/);
   assert.match(element.buttons[1].url, /^https:\/\/wa\.me\/918269232312\?text=Hi%2C%20I%20want%20DRS-001%20in%20M/);
   const ours = await InstagramMessage.findOne({ sentBy: "assistant" });
   assert.equal(ours.status, "sent");

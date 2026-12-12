@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 // The links we send in an Instagram chat (Buy now, Buy the whole look, an order link) carry where she
 // came from, so the order she places on the website is marked "Instagram" with the reel it was about,
@@ -22,27 +22,34 @@ export function readIgRef(config, ref) {
   return expected.length === given.length && timingSafeEqual(expected, given) ? match[1] : "";
 }
 
+/** A fresh token for one link we send (ChatLink): 16 letters, in the link as "cl" (and /c/<token>). */
+export const newLinkToken = () => randomBytes(12).toString("base64url");
+
 /**
- * A website link with Instagram's marks: utm_source=instagram, utm_medium=dm, the campaign ("reel" when
- * she came from a reel or post, else "chat"), the reel's id as utm_content, and `ig` the signed thread.
+ * A website link with the chat's marks. Instagram: utm_source=instagram, utm_medium=dm, the campaign
+ * ("reel" when she came from a reel or post, else "chat"), the reel's id as utm_content, and `ig` the
+ * signed thread. WhatsApp: utm_source=whatsapp, utm_medium=chat. `link`: the ChatLink token ("cl"), so
+ * the website can say the link was opened and the order names the very link it came from.
  */
-export function trackLink(url, { ref = "", mediaId = "" } = {}) {
+export function trackLink(url, { ref = "", mediaId = "", channel = "instagram", link: token = "" } = {}) {
   if (!url) return "";
   const link = new URL(url);
-  link.searchParams.set("utm_source", "instagram");
-  link.searchParams.set("utm_medium", "dm");
+  const whatsapp = channel === "whatsapp";
+  link.searchParams.set("utm_source", whatsapp ? "whatsapp" : "instagram");
+  link.searchParams.set("utm_medium", whatsapp ? "chat" : "dm");
   link.searchParams.set("utm_campaign", mediaId ? "reel" : "chat");
   if (mediaId) link.searchParams.set("utm_content", String(mediaId).slice(0, 60));
-  if (ref) link.searchParams.set("ig", ref);
+  if (ref && !whatsapp) link.searchParams.set("ig", ref);
+  if (token) link.searchParams.set("cl", token);
   return link.toString();
 }
 
 /** "Buy the whole look": every piece of the reel in her bag at once, her size picked where she said it. */
-export function lookUrl(storeUrl, codes, { size = "", ref = "", mediaId = "" } = {}) {
+export function lookUrl(storeUrl, codes, { size = "", ...track } = {}) {
   const store = String(storeUrl || "").replace(/\/$/, "");
   if (!store || codes.length < 2) return "";
   const link = new URL(`${store}/look`);
   link.searchParams.set("codes", codes.slice(0, 5).join(","));
   if (size) link.searchParams.set("size", size);
-  return trackLink(link.toString(), { ref, mediaId });
+  return trackLink(link.toString(), track);
 }

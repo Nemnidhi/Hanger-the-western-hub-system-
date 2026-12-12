@@ -41,6 +41,8 @@ const messageSchema = new mongoose.Schema(
     at: { type: Date, default: () => new Date() },
     // Outbound: what this message is for. Order messages carry an SMS fallback ({ kind, vars }) used
     // when WhatsApp cannot deliver; offers never do.
+    // Outbound: the staff member who sent it (empty for automatic messages).
+    sentBy: { type: String, default: "" },
     purpose: { type: String, enum: ["chat", "order", "refill", "offer", "consent", "picks", "brief", "login", "stylist", "assistant"], default: "chat" },
     orderId: { type: mongoose.Schema.Types.ObjectId, ref: "Order", default: null },
     offerId: { type: mongoose.Schema.Types.ObjectId, ref: "Broadcast", default: null },

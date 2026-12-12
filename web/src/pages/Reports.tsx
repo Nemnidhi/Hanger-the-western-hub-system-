@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { rupees } from "../format";
+import { rupees, timeLeft, when } from "../format";
 import { Notice, useLoad } from "../ui";
 
 // The owner's and manager's reports: sales over a period, stock value and the slow pieces, and the
 // month's GST summary for the CA. Every table can be saved as a CSV file for a spreadsheet.
 
-type Tab = "sales" | "stock" | "gst";
+type Tab = "sales" | "chats" | "stock" | "gst";
 
 interface SalesRow { netPaise: number; bills: number }
 interface StyleRow { styleCode: string; name: string; category: string; pieces: number; returned: number; netPaise: number; taxablePaise: number; costPaise: number; marginPaise: number | null; marginPct: number | null }
@@ -102,6 +102,7 @@ export function Reports() {
         {(
           [
             ["sales", "Sales"],
+            ["chats", "Chats"],
             ["stock", "Stock and slow pieces"],
             ["gst", "GST for the CA"],
           ] as [Tab, string][]
@@ -112,6 +113,7 @@ export function Reports() {
         ))}
       </div>
       {tab === "sales" && <Sales />}
+      {tab === "chats" && <Chats />}
       {tab === "stock" && <Stock />}
       {tab === "gst" && <Gst />}
     </div>
@@ -261,6 +263,158 @@ function ReturnsSection({ returns }: { returns: SalesReport["returns"] }) {
           <p className="muted small-text">A style that keeps coming back too small can be marked "runs small" in the catalogue, so the trial room and website suggest a size up.</p>
         </section>
       </div>
+    </>
+  );
+}
+
+interface ChatChannel {
+  key: string;
+  name: string;
+  automatic: boolean;
+  chatsIn: number;
+  messagesIn: number;
+  turns: number;
+  assistant: number;
+  staff: number;
+  notAnswered: number;
+  medianMinutes: number | null;
+  staffMedianMinutes: number | null;
+  withinHour: number | null;
+  links: { sent: number; byAssistant: number; opened: number; ordered: number };
+  orders: number;
+  salesPaise: number;
+}
+interface Waiting { channel: "instagram" | "whatsapp"; id: string; who: string; text: string; since: string; closesAt: string; handedOver: boolean }
+interface ChatReport { fromDay: string; toDay: string; channels: ChatChannel[]; waiting: Waiting[] }
+
+/** "12 min", "2 h 5 min", "1 d 3 h". */
+function duration(minutes: number | null) {
+  if (minutes === null) return "–";
+  const whole = Math.round(minutes);
+  if (whole < 60) return `${whole} min`;
+  if (whole < 1440) return `${Math.floor(whole / 60)} h${whole % 60 ? ` ${whole % 60} min` : ""}`;
+  return `${Math.floor(whole / 1440)} d${Math.floor((whole % 1440) / 60) ? ` ${Math.floor((whole % 1440) / 60)} h` : ""}`;
+}
+
+/** Chats: who answered and how fast, the links sent and what she did with them, sales; and who is waiting. */
+function Chats() {
+  const options = presets();
+  const [range, setRange] = useState({ id: "30", from: options[2].from, to: options[2].to });
+  const { data, error } = useLoad<ChatReport>(`/api/reports/chats?from=${range.from}&to=${range.to}`);
+  const of = (part: number, whole: number) => (whole ? ` (${pct(part / whole)})` : "");
+  const rows: [string, (channel: ChatChannel) => string][] = [
+    ["Automatic replies", (c) => (c.automatic ? "On" : "Off")],
+    ["Chats in", (c) => String(c.chatsIn)],
+    ["Messages in", (c) => (c.key === "comments" ? "–" : String(c.messagesIn))],
+    ["Answered by the assistant", (c) => `${c.assistant}${of(c.assistant, c.turns)}`],
+    ["Answered by staff", (c) => (c.key === "comments" ? "–" : `${c.staff}${of(c.staff, c.turns)}`)],
+    ["Not answered", (c) => `${c.notAnswered}${of(c.notAnswered, c.turns)}`],
+    ["First reply (middle value)", (c) => duration(c.medianMinutes)],
+    ["Staff's first reply", (c) => (c.key === "comments" ? "–" : duration(c.staffMedianMinutes))],
+    ["Answered within an hour", (c) => pct(c.withinHour)],
+    ["Links sent", (c) => (c.links.sent ? `${c.links.sent} (${c.links.byAssistant} automatic)` : "0")],
+    ["Links opened", (c) => `${c.links.opened}${of(c.links.opened, c.links.sent)}`],
+    ["Links ordered from", (c) => `${c.links.ordered}${of(c.links.ordered, c.links.sent)}`],
+    ["Sales from the chats", (c) => (c.orders ? `${rupees(c.salesPaise)} · ${c.orders} order${c.orders === 1 ? "" : "s"}` : "–")],
+  ];
+  return (
+    <>
+      <div className="report-bar">
+        <div className="chips">
+          {options.map((option) => (
+            <button key={option.id} className={`chip${range.id === option.id ? " on" : ""}`} onClick={() => setRange({ id: option.id, from: option.from, to: option.to })}>
+              {option.label}
+            </button>
+          ))}
+        </div>
+        <div className="report-dates">
+          <input className="input" type="date" value={range.from} max={range.to} onChange={(event) => event.target.value && setRange({ id: "", from: event.target.value, to: range.to })} aria-label="From" />
+          <span className="muted">to</span>
+          <input className="input" type="date" value={range.to} min={range.from} onChange={(event) => event.target.value && setRange({ id: "", from: range.from, to: event.target.value })} aria-label="To" />
+        </div>
+      </div>
+      <Notice>{error}</Notice>
+      {data && (
+        <>
+          <div className="stats">
+            <Stat label="Chats in" value={String(data.channels.reduce((sum, c) => sum + c.chatsIn, 0))} hint="Instagram messages, comments and WhatsApp" />
+            <Stat label="Waiting for a reply now" value={String(data.waiting.length)} hint="She wrote last, nobody answered (last 7 days)" />
+            <Stat label="Links opened" value={String(data.channels.reduce((sum, c) => sum + c.links.opened, 0))} hint={`of ${data.channels.reduce((sum, c) => sum + c.links.sent, 0)} sent`} />
+            <Stat label="Sales from the chats" value={rupees(data.channels.reduce((sum, c) => sum + c.salesPaise, 0))} hint={`${data.channels.reduce((sum, c) => sum + c.orders, 0)} orders, confirmed or further`} />
+          </div>
+          <div className="report-head">
+            <h2 className="section-title">By channel</h2>
+            <CsvButton onClick={() => saveCsv(`chats-${data.fromDay}-to-${data.toDay}`, ["", ...data.channels.map((c) => c.name)], rows.map(([label, cell]) => [label, ...data.channels.map(cell)]))} />
+          </div>
+          <div className="table-scroll">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th />
+                  {data.channels.map((c) => (
+                    <th key={c.key} className="num">
+                      {c.name}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map(([label, cell]) => (
+                  <tr key={label}>
+                    <td>{label}</td>
+                    {data.channels.map((c) => (
+                      <td key={c.key} className="num">
+                        {cell(c)}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="muted small-text">
+            A chat is "answered" by the first reply after her message. Comments are answered by the automatic private reply. Links: Buy now, the whole look and order links sent in the chats;
+            "opened" means she opened the website from it. Sales: orders from those links (and WhatsApp orders placed in the chat) that are confirmed, packed, shipped or delivered.
+          </p>
+
+          <h2 className="section-title">Waiting for a reply</h2>
+          {data.waiting.length ? (
+            <div className="table-scroll">
+              <table className="table plain">
+                <thead>
+                  <tr>
+                    <th>Chat</th>
+                    <th>Her last message</th>
+                    <th>Waiting since</th>
+                    <th>Reply window</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.waiting.map((row) => {
+                    const open = new Date(row.closesAt) > new Date();
+                    return (
+                      <tr key={`${row.channel}-${row.id}`}>
+                        <td>
+                          <a href={row.channel === "whatsapp" ? `#inbox/${row.id}` : `#instagram/${row.id}`}>{row.who}</a>
+                          <div className="muted small-text">
+                            {row.channel === "whatsapp" ? "WhatsApp" : "Instagram"}
+                            {row.handedOver ? " · handed over to staff" : ""}
+                          </div>
+                        </td>
+                        <td>{row.text || <span className="muted">–</span>}</td>
+                        <td className="muted">{when(row.since)}</td>
+                        <td>{open ? timeLeft(row.closesAt) : <span className="muted">{row.channel === "whatsapp" ? "closed: template only" : "closed: reply from the Instagram app"}</span>}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="muted">Nobody is waiting. Every chat has an answer.</p>
+          )}
+        </>
+      )}
     </>
   );
 }

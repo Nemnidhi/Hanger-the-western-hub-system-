@@ -14,7 +14,7 @@ import { createStyle } from "../src/commerce/catalog.js";
 import { receiveStock } from "../src/commerce/stock.js";
 import { igRef, lookUrl, readIgRef, trackLink } from "../src/instagram/links.js";
 import { buildSheet, codesFromTiles } from "../src/instagram/matcher.js";
-import { InstagramCartLink, InstagramMessage, InstagramThread, Job, Location, MediaTag, Order, Settings, User } from "../src/models/index.js";
+import { ChatLink, InstagramCartLink, InstagramMessage, InstagramThread, Job, Location, MediaTag, Order, Settings, User } from "../src/models/index.js";
 import { apiClient, clearCollections, connectTestDb, listen, sign, startFakeMeta, testConfig } from "./helpers.js";
 
 // Instagram chats into orders: reels tagged with their pieces (suggested by the AI or the caption), a
@@ -267,7 +267,9 @@ test("staff send pieces and an order link; her order is marked with the chat and
   assert.match(link.pathname, /^\/c\/[\w-]{16}$/);
   assert.equal(link.searchParams.get("utm_content"), REEL);
   const token = link.pathname.slice(3);
-  assert.equal((await InstagramCartLink.findOne({ token })).items.length, 2);
+  const logged = await ChatLink.findOne({ token });
+  assert.deepEqual([logged.channel, logged.kind, logged.items.length, String(logged.threadId), logged.mediaId], ["instagram", "order", 2, String(thread._id), REEL]);
+  assert.equal(link.searchParams.get("cl"), token);
 
   // She opens it: her bag, sizes picked.
   const shop = apiClient(baseUrl);
@@ -295,6 +297,8 @@ test("staff send pieces and an order link; her order is marked with the chat and
   assert.equal(linked.phone, "919800000077", "and who she is");
   const view = await staff(`/api/instagram/threads/${thread._id}`);
   assert.equal(view.data.orders.length, 1, "her order shows in the chat");
+  // Sent with the chat's reference but not the link's own mark (an older link): the chat still counts.
+  assert.equal(order.attribution.chatLinkId, null);
 
   // A changed reference names no chat: the order is still Instagram's, not linked to anyone's chat.
   const forged = { ...attribution, ig: `${String(thread._id).slice(0, 23)}0.${"x".repeat(12)}` };

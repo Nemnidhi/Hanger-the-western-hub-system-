@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { api, ApiError, can, type Conversation, type Me, type Message, type TeamMember } from "../api";
 import { clockTime, phone, shortTime, timeLeft } from "../format";
 import { TemplatePicker } from "./TemplatePicker";
+import { LinkStatus, linksByMessage, PiecePicker, SavedReplies, type ChatLinkView } from "./ChatTools";
 import { EmptyState, Skeleton } from "../ui";
 
 type Filter = "all" | "unread" | "mine" | "open" | "waiting" | "closed";
@@ -174,17 +175,21 @@ function ChatView({
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [picking, setPicking] = useState(false);
+  const [picker, setPicker] = useState<"send" | "order" | null>(null);
+  const [links, setLinks] = useState<ChatLinkView[]>([]);
   const bottom = useRef<HTMLDivElement>(null);
   const writable = can(me, "inbox:write");
 
   const load = useCallback(async () => {
     try {
-      const [detail, thread] = await Promise.all([
+      const [detail, thread, sentLinks] = await Promise.all([
         api<{ data: Conversation }>(`/api/conversations/${conversationId}`),
         api<{ data: Message[] }>(`/api/conversations/${conversationId}/messages?limit=100`),
+        api<{ links: ChatLinkView[] }>(`/api/conversations/${conversationId}/links`).catch(() => ({ links: [] })),
       ]);
       setChat(detail.data);
       setMessages(thread.data);
+      setLinks(sentLinks.links);
       setError("");
       if (detail.data.unread > 0) {
         await api(`/api/conversations/${conversationId}/read`, { method: "POST", body: {} });
@@ -203,6 +208,15 @@ function ChatView({
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: "end" });
   }, [messages.length]);
+
+  // She opened a link or ordered: shown without a reload (links are looked at again every 30 seconds).
+  useEffect(() => {
+    if (!links.length) return;
+    const timer = window.setInterval(() => {
+      api<{ links: ChatLinkView[] }>(`/api/conversations/${conversationId}/links`).then((result) => setLinks(result.links)).catch(() => undefined);
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [conversationId, links.length]);
 
   async function send() {
     const body = text.trim();
@@ -241,6 +255,7 @@ function ChatView({
   const windowOpen = Boolean(chat?.window.open);
   const stylistHere = messages.some((message) => message.purpose === "stylist") || Boolean(chat?.stylistOffUntil);
   const name = chat?.contact?.name || phone(chat?.contact?.waId);
+  const byMessage = linksByMessage(links);
 
   return (
     <>
@@ -285,7 +300,7 @@ function ChatView({
       )}
       <div className="messages" aria-live="polite">
         {messages.map((message) => (
-          <MessageBubble key={message.id} message={message} />
+          <MessageBubble key={message.id} message={message} links={byMessage.get(message.id) || []} />
         ))}
         <div ref={bottom} />
       </div>
@@ -298,6 +313,17 @@ function ChatView({
               No message from this customer in the last 24 hours, so WhatsApp only allows an approved template until they write again.
             </div>
           )}
+          {windowOpen && (
+            <div className="composer-row" style={{ gap: 8 }}>
+              <button type="button" className="btn small" onClick={() => setPicker("send")} title="A photo card for each piece: price, sizes in stock, Buy now">
+                Send piece
+              </button>
+              <button type="button" className="btn small" onClick={() => setPicker("order")} title="Her bag, ready at checkout: one link">
+                Order link
+              </button>
+            </div>
+          )}
+          {windowOpen && <SavedReplies name={chat?.contact?.name || ""} onPick={(saved) => setText((current) => (current.trim() ? `${current.trimEnd()} ${saved}` : saved))} />}
           <div className="composer-row">
             <textarea
               className="input"
@@ -318,6 +344,19 @@ function ChatView({
           </div>
         </div>
       )}
+      {picker && (
+        <PiecePicker
+          mode={picker}
+          channel="whatsapp"
+          chatPath={`/api/conversations/${conversationId}`}
+          initial={chat?.contextCodes || []}
+          onClose={() => setPicker(null)}
+          onSent={() => {
+            setPicker(null);
+            load();
+          }}
+        />
+      )}
       {picking && chat && (
         <TemplatePicker
           customerName={chat.contact?.name || ""}
@@ -333,9 +372,14 @@ function ChatView({
   );
 }
 
+/** WhatsApp's *bold* shown as bold, as she sees it. */
+function boldText(text: string) {
+  return text.split(/(\*[^*\n]+\*)/g).map((part, index) => (/^\*[^*\n]+\*$/.test(part) ? <strong key={index}>{part.slice(1, -1)}</strong> : part));
+}
+
 const STATUS_LABEL: Record<string, string> = { queued: "Sending…", sending: "Sending…", sent: "✓", delivered: "✓✓", read: "✓✓ Read" };
 
-function MessageBubble({ message }: { message: Message }) {
+function MessageBubble({ message, links }: { message: Message; links: ChatLinkView[] }) {
   const mediaUrl = `/api/messages/${message.id}/media`;
   const body = useMemo(() => {
     switch (message.type) {
@@ -376,6 +420,8 @@ function MessageBubble({ message }: { message: Message }) {
         return <span className="muted">Template: {message.template?.name}</span>;
       case "products":
         return <span className="muted">Product list from the catalogue</span>;
+      case "link":
+        return message.link?.image ? <img src={message.link.image} alt="" loading="lazy" /> : null;
       case "unsupported":
         return <span className="muted">This kind of message can't be shown here yet.</span>;
       default:
@@ -388,7 +434,17 @@ function MessageBubble({ message }: { message: Message }) {
     <div className={`bubble ${message.direction}`}>
       {message.purpose === "stylist" && <div className="muted small-text">Stylist (AI)</div>}
       {body}
-      {showText && <div>{message.text}</div>}
+      {showText && <div>{boldText(message.text)}</div>}
+      {message.link && (
+        <div className="small-text">
+          <a href={message.link.url} target="_blank" rel="noreferrer">
+            [{message.link.title}]
+          </a>
+        </div>
+      )}
+      {links.map((link) => (
+        <LinkStatus key={link.id} link={link} />
+      ))}
       {message.status === "failed" && message.error && (
         <div className="failed" role="status">
           Not delivered: {message.error.text.replace(/[.\s]*$/, ".")}
@@ -398,6 +454,7 @@ function MessageBubble({ message }: { message: Message }) {
       <span className="meta">
         {clockTime(message.at)}
         {message.direction === "out" && message.status !== "failed" ? ` · ${STATUS_LABEL[message.status] || message.status}` : ""}
+        {message.direction === "out" && message.sentBy ? ` · ${message.sentBy}` : message.purpose === "assistant" ? " · assistant" : ""}
       </span>
     </div>
   );

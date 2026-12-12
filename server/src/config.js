@@ -105,6 +105,19 @@ const schema = z.object({
   META_ADS_TOKEN: optional(z.string().min(20)),
   META_TEST_EVENT_CODE: optional(z.string().max(40)),
 
+  // Google Ads, on the brand's own account: the Ads page reads spend and clicks per campaign beside
+  // Meta's. A developer token (Google Ads API Center), an OAuth client and a refresh token for a user
+  // with access (scope adwords), the account's customer id, and the manager's id when signing in through one.
+  GOOGLE_ADS_CUSTOMER_ID: optional(z.string().trim().regex(/^\d{3}-?\d{3}-?\d{4}$/, "GOOGLE_ADS_CUSTOMER_ID: the 10-digit account id")),
+  GOOGLE_ADS_LOGIN_CUSTOMER_ID: optional(z.string().trim().regex(/^\d{3}-?\d{3}-?\d{4}$/, "GOOGLE_ADS_LOGIN_CUSTOMER_ID: the manager's 10-digit id")),
+  GOOGLE_ADS_DEVELOPER_TOKEN: optional(z.string().min(10)),
+  GOOGLE_ADS_CLIENT_ID: optional(z.string().min(10)),
+  GOOGLE_ADS_CLIENT_SECRET: optional(z.string().min(10)),
+  GOOGLE_ADS_REFRESH_TOKEN: optional(z.string().min(10)),
+  GOOGLE_ADS_API_BASE: z.url().default("https://googleads.googleapis.com"),
+  GOOGLE_ADS_API_VERSION: z.string().regex(/^v\d+$/).default("v26"),
+  GOOGLE_OAUTH_TOKEN_URL: z.url().default("https://oauth2.googleapis.com/token"),
+
   // Instagram messages and comments, on the brand's professional account (Instagram API with Instagram
   // Login). The webhook is signed with the app secret (the WhatsApp app's when not set).
   INSTAGRAM_ACCOUNT_ID: optional(z.string().regex(/^\d+$/, "INSTAGRAM_ACCOUNT_ID is Meta's numeric id")),
@@ -142,6 +155,8 @@ const schema = z.object({
   if (value.DEMO_MODE && !/\/[^/?]*demo[^/?]*(\?|$)/i.test(value.MONGODB_URI)) ctx.addIssue({ code: "custom", path: ["DEMO_MODE"], message: "DEMO_MODE needs a database with demo in its name" });
   if (value.STUDIO_STAND_IN && live) ctx.addIssue({ code: "custom", path: ["STUDIO_STAND_IN"], message: "STUDIO_STAND_IN is for development only" });
   if (value.STYLIST_STAND_IN && live) ctx.addIssue({ code: "custom", path: ["STYLIST_STAND_IN"], message: "STYLIST_STAND_IN is for development only" });
+  const googleKeys = ["GOOGLE_ADS_CUSTOMER_ID", "GOOGLE_ADS_DEVELOPER_TOKEN", "GOOGLE_ADS_CLIENT_ID", "GOOGLE_ADS_CLIENT_SECRET", "GOOGLE_ADS_REFRESH_TOKEN"];
+  if (googleKeys.some((key) => value[key]) && !googleKeys.every((key) => value[key])) ctx.addIssue({ code: "custom", path: ["GOOGLE_ADS_CUSTOMER_ID"], message: `Google Ads needs all of ${googleKeys.join(", ")}` });
   if ((value.META_PIXEL_ID || value.META_AD_ACCOUNT_ID) && !value.META_ADS_TOKEN) ctx.addIssue({ code: "custom", path: ["META_ADS_TOKEN"], message: "META_ADS_TOKEN is needed for META_PIXEL_ID / META_AD_ACCOUNT_ID" });
   if (Boolean(value.INSTAGRAM_ACCOUNT_ID) !== Boolean(value.INSTAGRAM_ACCESS_TOKEN)) ctx.addIssue({ code: "custom", path: ["INSTAGRAM_ACCOUNT_ID"], message: "Set INSTAGRAM_ACCOUNT_ID and INSTAGRAM_ACCESS_TOKEN together" });
   if (Boolean(value.WEB_PUSH_PUBLIC_KEY) !== Boolean(value.WEB_PUSH_PRIVATE_KEY)) ctx.addIssue({ code: "custom", path: ["WEB_PUSH_PUBLIC_KEY"], message: "Set WEB_PUSH_PUBLIC_KEY and WEB_PUSH_PRIVATE_KEY together" });

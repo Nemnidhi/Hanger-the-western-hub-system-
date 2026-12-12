@@ -100,10 +100,12 @@ export async function addDemoExtras({ tenantId, store, online, surat, jaipur, ci
     }
   }
 
-  // --- Website orders: from the Festive edit and New arrivals ads, Instagram bio link and direct.
+  // --- Website orders: from the Meta and Google ads, Instagram bio link and direct.
   const SOURCES = [
     { source: "facebook", medium: "paid", campaign: "Festive edit", fbclid: "demo-fb" },
     { source: "instagram", medium: "paid", campaign: "New arrivals", fbclid: "demo-ig" },
+    { source: "google", medium: "cpc", campaign: "Search - brand", gclid: "demo-g1" },
+    { source: "google", medium: "cpc", campaign: "Performance Max - dresses", gclid: "demo-g2" },
     { source: "instagram", medium: "bio", campaign: "" },
     null,
   ];

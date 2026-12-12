@@ -123,6 +123,19 @@ export function createWhatsAppClient({ accessToken, phoneNumberId, graphBase = "
           },
         },
       }),
+    /** A message with one link button (Meta's "cta_url"): a photo on top when given, the text, the button. */
+    sendLink: (to, { body, url, title, image = "", footer = "" }) =>
+      send({
+        to,
+        type: "interactive",
+        interactive: {
+          type: "cta_url",
+          ...(/^https:\/\//.test(image) ? { header: { type: "image", image: { link: image } } } : {}),
+          body: { text: String(body || "").slice(0, 1024) },
+          ...(footer ? { footer: { text: String(footer).slice(0, 60) } } : {}),
+          action: { name: "cta_url", parameters: { display_text: String(title || "Open").slice(0, 20), url } },
+        },
+      }),
     sendTemplate: (to, { name, language, components = [] }) => send({ to, type: "template", template: { name, language: { code: language }, components } }),
     markRead: (waMessageId) => send({ status: "read", message_id: waMessageId }).catch(() => undefined),
   };
