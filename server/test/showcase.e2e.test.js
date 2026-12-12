@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import path from "node:path";
-import { access, mkdir, rm, utimes } from "node:fs/promises";
+import { access, mkdir, rm, stat, utimes } from "node:fs/promises";
 import sharp from "sharp";
 import mongoose from "mongoose";
 import { createApp } from "../src/app.js";
@@ -297,13 +297,113 @@ test("see-through copies: a patch of backdrop that could not be cleared tells th
   const made = path.join(dir, "frame-v1-test-patch.png");
   await sharp(pixels, { raw: { width, height, channels: 3 } }).png().toFile(photo);
   try {
-    await clearImage(config, `${mediaBase(config)}/media/test-patch.png`, { frame: true });
+    assert.equal(await clearImage(config, `${mediaBase(config)}/media/test-patch.png`, { frame: true }), "", "no copy with a blotch: the website shows the photo plain");
+    await assert.rejects(access(made), "no copy made");
     const alert = await Alert.findOne({ key: "photo-patch:frame-v1-test-patch.png" }).lean();
     assert.ok(alert, "the owner is told");
     assert.equal(alert.kind, "system");
-    assert.match(alert.detail, /frame-v1-test-patch\.png/);
+    assert.match(alert.detail, /media\/test-patch\.png/);
+  } finally {
+    for (const file of [photo, made, `${made}.none`]) await rm(file, { force: true });
+  }
+});
+
+// A white backdrop with a smooth pink-grey shade towards the bottom left (as a colour change leaves it,
+// COR-029) and a dark piece in the middle with a gap between its legs, shaded the same.
+function tintedPhoto(width = 600, height = 800) {
+  const pixels = Buffer.alloc(width * height * 3, 255);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 3;
+      const legs = y >= 450 && y < 750 && ((x >= 230 && x < 290) || (x >= 310 && x < 370));
+      const body = x >= 230 && x < 370 && y >= 100 && y < 450;
+      if (legs || body) {
+        pixels.fill(70, i, i + 3);
+        continue;
+      }
+      // the shade: deeper towards the bottom left, and in the gap between the legs
+      const corner = Math.max(0, 1 - Math.hypot(x / width, (height - y) / height) / 0.6);
+      const gap = x >= 290 && x < 310 && y >= 450 && y < 750 ? 0.8 : 0;
+      const k = Math.max(corner, gap);
+      pixels[i] = Math.round(250 - 14 * k);
+      pixels[i + 1] = Math.round(250 - 22 * k);
+      pixels[i + 2] = Math.round(250 - 12 * k);
+    }
+  }
+  return sharp(pixels, { raw: { width, height, channels: 3 } }).png();
+}
+
+test("see-through copies: a tinted shade in a corner and between the legs is cleared on a second try, no alert", async () => {
+  const dir = path.resolve(config.UPLOAD_DIR);
+  await mkdir(dir, { recursive: true });
+  const photo = path.join(dir, "test-tint.png");
+  const made = path.join(dir, "frame-v1-test-tint.png");
+  await tintedPhoto().toFile(photo);
+  try {
+    assert.ok(await clearImage(config, `${mediaBase(config)}/media/test-tint.png`, { frame: true }), "a copy is made");
+    const { measureCopy, PATCH } = await import("../src/commerce/clear.js");
+    assert.ok((await measureCopy(made)).patch < PATCH, "no patch left");
+    const { data, info } = await sharp(made).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const alphaAt = (fx, fy) => data[(Math.round(fy * (info.height - 1)) * info.width + Math.round(fx * (info.width - 1))) * 4 + 3];
+    assert.equal(alphaAt(0.05, 0.9), 0, "the shaded corner is cleared");
+    assert.equal(alphaAt(0.5, 0.75), 0, "the shaded gap between the legs is cleared");
+    assert.equal(alphaAt(0.5, 0.3), 255, "the piece stays");
+    assert.equal(await Alert.countDocuments({ key: "photo-patch:frame-v1-test-tint.png" }), 0);
   } finally {
     for (const file of [photo, made]) await rm(file, { force: true });
+  }
+});
+
+test("the recheck: a copy made before with a patch is made again; one that cannot be put right is taken away, the owner told", async () => {
+  const { recheckCopies } = await import("../src/commerce/showcase.js");
+  const { measureCopy, PATCH } = await import("../src/commerce/clear.js");
+  const dir = path.resolve(config.UPLOAD_DIR);
+  await mkdir(dir, { recursive: true });
+  const width = 600;
+  const height = 800;
+  // An old copy as the first clearing left it: the piece and a solid white patch at the bottom left.
+  const oldCopy = () => {
+    const rgba = Buffer.alloc(width * height * 4, 0);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * 4;
+        if (x >= 230 && x < 370 && y >= 100 && y < 750) rgba.set([70, 70, 70, 255], i);
+        else if (x < 150 && y >= 600) rgba.set([240, 236, 241, 255], i);
+      }
+    }
+    return sharp(rgba, { raw: { width, height, channels: 4 } }).png();
+  };
+  const tint = { photo: path.join(dir, "test-old.png"), copy: path.join(dir, "frame-v1-test-old.png") };
+  const grain = { photo: path.join(dir, "test-grain.png"), copy: path.join(dir, "frame-v1-test-grain.png") };
+  const clean = { photo: path.join(dir, "test-fine.png"), copy: path.join(dir, "clear-v2-test-fine.png") };
+  await tintedPhoto().toFile(tint.photo);
+  await oldCopy().toFile(tint.copy);
+  // A photo whose patch is grainy: no second try clears it.
+  const pixels = Buffer.alloc(width * height * 3, 255);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (x >= 230 && x < 370 && y >= 100 && y < 750) pixels.fill(70, (y * width + x) * 3, (y * width + x) * 3 + 3);
+      else if (x < 150 && y >= 600) pixels.fill(228 + ((x * 7 + y * 13) % 5) * 5, (y * width + x) * 3, (y * width + x) * 3 + 3);
+    }
+  }
+  await sharp(pixels, { raw: { width, height, channels: 3 } }).png().toFile(grain.photo);
+  await oldCopy().toFile(grain.copy);
+  // A copy with no patch: only measured, never made again.
+  await sharp(pixels, { raw: { width, height, channels: 3 } }).png().toFile(clean.photo);
+  await sharp({ create: { width: 100, height: 200, channels: 4, background: { r: 70, g: 70, b: 70, alpha: 1 } } }).png().toFile(clean.copy);
+  const cleanBefore = (await stat(clean.copy)).mtimeMs;
+  await Alert.create({ tenantId: config.TENANT_ID, key: "photo-patch:frame-v1-test-old.png", kind: "system", title: "patch", detail: "" });
+  try {
+    const done = await recheckCopies({ config });
+    assert.deepEqual(done, { checked: 3, remade: 1, removed: 1 });
+    assert.ok((await measureCopy(tint.copy)).patch < PATCH, "made again, without the patch");
+    assert.ok((await Alert.findOne({ key: "photo-patch:frame-v1-test-old.png" }).lean()).resolvedAt, "its alert is closed");
+    await assert.rejects(access(grain.copy), "the copy that kept its patch is taken away");
+    assert.match((await Alert.findOne({ key: "photo-patch:frame-v1-test-grain.png" }).lean()).title, /could not be cut out cleanly/);
+    assert.equal((await stat(clean.copy)).mtimeMs, cleanBefore, "a clean copy is left as it is");
+    assert.deepEqual(await recheckCopies({ config }), { checked: 0, remade: 0, removed: 0 }, "each copy is checked once");
+  } finally {
+    for (const row of [tint, grain, clean]) for (const file of [row.photo, row.copy, `${row.copy}.none`, `${row.copy}.checked`]) await rm(file, { force: true });
   }
 });
 
@@ -342,23 +442,51 @@ test("a piece just put live stays off the rail until its see-through copy is rea
   }
 });
 
-test("the rail hangs up to 12 of each category, so a new batch of one kind never pushes another off", async () => {
+test("the rail: one hanger per design, no limit; staff picks are the whole rail, in order and colour, a sold-out colour gives way to the next", async () => {
   const tenantId = config.TENANT_ID;
   await Settings.create({ tenantId, brandName: "The Hanger", onlineLocationCode: "ONL" });
   const [online] = await Location.create([{ tenantId, code: "ONL", name: "Online", kind: "warehouse", address: "Indore", pincode: "452001", invoicePrefix: "IN1" }]);
+  // 40 single co-ords (more than the old limit of 12 a category, 36 in all), a dress, and one knit set
+  // in three colours (KNT-1 the oldest, KNT-3 the newest); KNT-2 is sold out.
+  const rows = [["DRS-001", "dresses", ""], ...Array.from({ length: 40 }, (_, n) => [`CRD-${String(n + 1).padStart(3, "0")}`, "co-ords", ""]), ["KNT-1", "co-ords", "KNT"], ["KNT-2", "co-ords", "KNT"], ["KNT-3", "co-ords", "KNT"]];
+  const made = {};
   await withTransaction(async (session) => {
-    // The dress is the oldest: newest first, a single rail of 18 would have left it off.
-    const rows = [["DRS-001", "dresses"], ...Array.from({ length: 20 }, (_, n) => [`CRD-${String(n + 1).padStart(3, "0")}`, "co-ords"])];
-    for (const [code, category] of rows) {
+    for (const [index, [code, category, design]] of rows.entries()) {
       const result = await createStyle({ tenantId, data: { code, name: code, category, pricePaise: 199900, images: [`https://img.test/${code}.jpg`] }, sizes: ["FREE"], session });
-      Object.assign(result.style, { status: "live", liveAt: new Date() });
+      Object.assign(result.style, { status: "live", liveAt: new Date(Date.now() - (rows.length - index) * 60000), design });
       await result.style.save({ session });
-      await receiveStock({ tenantId, locationId: online._id, items: [{ sku: result.skus[0], qty: 1 }], by: "test", session });
+      made[code] = result;
+      if (code !== "KNT-2") await receiveStock({ tenantId, locationId: online._id, items: [{ sku: result.skus[0], qty: 1 }], by: "test", session });
     }
   });
-  const { rail } = await showcase({ tenantId, config });
-  assert.equal(rail.filter((piece) => piece.category === "co-ords").length, 12);
-  assert.ok(rail.some((piece) => piece.code === "DRS-001"), "the dress keeps its place");
+  let { rail } = await showcase({ tenantId, config });
+  assert.equal(rail.length, 42, "every design, none left off: 40 co-ords, the dress, the knit set once");
+  const knit = rail.filter((piece) => piece.code.startsWith("KNT"));
+  assert.deepEqual(knit.map((piece) => piece.code), ["KNT-3"], "the knit set hangs once, in its newest colour in stock");
+  assert.deepEqual(knit[0].colours.map((row) => row.code).sort(), ["KNT-1", "KNT-3"], "its other colour in stock is a tap away");
+
+  // Staff pick three: only those hang, in their order, the knit set in the colour they chose.
+  await Settings.updateOne({ tenantId }, { $set: { "shop.railPieces": ["DRS-001", "KNT-1", "CRD-007", "KNT-3"] } });
+  ({ rail } = await showcase({ tenantId, config }));
+  assert.deepEqual(rail.map((piece) => piece.code), ["DRS-001", "KNT-1", "CRD-007"], "only the picks, one per design");
+
+  // The chosen colour sells out (KNT-2 was never in stock): the next colour of that design hangs.
+  await Settings.updateOne({ tenantId }, { $set: { "shop.railPieces": ["KNT-2", "CRD-001"] } });
+  ({ rail } = await showcase({ tenantId, config }));
+  assert.deepEqual(rail.map((piece) => piece.code), ["KNT-3", "CRD-001"]);
+
+  // The picker's list: every design that can hang, once, with its colours; staff only.
+  assert.equal((await apiClient(baseUrl)("/api/showcase/rail-options")).status, 401);
+  const { railOptions } = await import("../src/commerce/showcase.js");
+  const options = await railOptions({ tenantId, config });
+  assert.equal(options.length, 42);
+  const set = options.find((option) => option.design === "KNT");
+  assert.deepEqual(set.colours.map((row) => row.code), ["KNT-3", "KNT-1"], "newest first, the sold-out colour not offered");
+  assert.equal(set.colours[0].photo, "https://img.test/KNT-3.jpg");
+
+  // Clearing the picks hangs every design again.
+  await Settings.updateOne({ tenantId }, { $set: { "shop.railPieces": [] } });
+  assert.equal((await showcase({ tenantId, config })).rail.length, 42);
 });
 
 test("a model photo on a warm grey backdrop with a textured floor of its own is cut too, the model kept whole", async () => {

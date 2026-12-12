@@ -44,7 +44,7 @@ async function stockedStyles(tenantId, codes) {
   return made;
 }
 
-test("the home page leads with the pieces the owner picked, in her order; the rest stay newest first", async () => {
+test("the rail hangs the owner's rail picks in her order (the typed lead pieces no longer order it); with none, newest first", async () => {
   const tenantId = config.TENANT_ID;
   await Settings.create({ tenantId, brandName: "The Hanger", onlineLocationCode: "ONL", shop: { heroFirst: ["DRS-001", "DRS-002"], storeHours: "Mon to Sat, 11 am to 9 pm" } });
   await stockedStyles(tenantId, ["DRS-001", "DRS-002", "COR-001", "COR-002"]);
@@ -52,7 +52,9 @@ test("the home page leads with the pieces the owner picked, in her order; the re
 
   const { status, data } = await api("/api/shop/showcase");
   assert.equal(status, 200);
-  assert.deepEqual(data.rail.map((piece) => piece.code), ["DRS-001", "DRS-002", "COR-002", "COR-001"]);
+  assert.deepEqual(data.rail.map((piece) => piece.code), ["COR-002", "COR-001", "DRS-002", "DRS-001"], "no rail picks: newest first");
+  await Settings.updateOne({ tenantId }, { $set: { "shop.railPieces": ["DRS-001", "COR-001"] } });
+  assert.deepEqual((await api("/api/shop/showcase")).data.rail.map((piece) => piece.code), ["DRS-001", "COR-001"], "only her picks, in her order");
 
   const info = await api("/api/shop/info");
   assert.equal(info.data.storeHours, "Mon to Sat, 11 am to 9 pm");

@@ -1,13 +1,14 @@
 import path from "node:path";
 import { Worker } from "node:worker_threads";
-import { stat, rename, writeFile } from "node:fs/promises";
+import { readdir, rm, stat, rename, writeFile } from "node:fs/promises";
 import mongoose from "mongoose";
 import sharp from "sharp";
 import { Style, getSettings } from "../models/index.js";
 import { StudioJob } from "../models/Studio.js";
 import { shopCatalog } from "./shop.js";
 import { mediaBase, mediaFile } from "../studio/studio.js";
-import { raiseAlert } from "../alerts/alerts.js";
+import { raiseAlert, resolveAlert } from "../alerts/alerts.js";
+import { PATCH } from "./clear.js";
 
 // The website's home page showcase: "the rail" (the pieces in stock hanging side by side on one rail,
 // from the photo studio's cut-outs, which keep the hanger) and "Try the Look" (the AI model photos
@@ -15,9 +16,8 @@ import { raiseAlert } from "../alerts/alerts.js";
 // Only photos staff ticked "Use" on are shown: an AI photo is on the website only after a person
 // checked it matches the real piece.
 
-// The website hangs a rail per category: up to RAIL_PER_CATEGORY of each, RAIL_MAX in all.
-const RAIL_PER_CATEGORY = 12;
-const RAIL_MAX = 36;
+// The website hangs a rail per category, one hanger per design, with no limit (photos past the first
+// few load as she scrolls).
 const LOOKS_MAX = 12;
 // The home page's ring of models: at most this many, so they stand apart instead of crowding.
 export const HERO_MAX = 8;
@@ -119,10 +119,10 @@ export async function whenCopiesMade() {
 }
 
 /** makeClear (clear.js) on a thread of its own; settles when the thread ends, with what it reported ({} if nothing). */
-function makeClearOffThread(file, out, none, frame) {
+function makeClearOffThread(file, out, none, frame, check = "") {
   return new Promise((resolve) => {
     let made = {};
-    const worker = new Worker(new URL("./clear-worker.js", import.meta.url), { workerData: { file, out, none, frame } });
+    const worker = new Worker(new URL("./clear-worker.js", import.meta.url), { workerData: { file, out, none, frame, check } });
     worker.on("message", (message) => (made = message || {}));
     worker.on("error", () => {});
     worker.on("exit", () => resolve(made));
@@ -130,11 +130,12 @@ function makeClearOffThread(file, out, none, frame) {
 }
 
 /**
- * A see-through copy that kept a patch of its backdrop (a white blotch beside the model on the website):
- * the owner is told which piece, to look at it. The check runs on every copy as it is made.
+ * A photo whose backdrop could not be cleared without leaving a patch (it would show as a white blotch
+ * beside the model on the website): it gets no see-through copy, so the website shows it plain, and the
+ * owner is told which piece, to look at it.
  */
 async function reportPatch(config, source, name, patch) {
-  if (!(patch >= 0.003) || !config.TENANT_ID) return;
+  if (!(patch >= PATCH) || !config.TENANT_ID) return;
   const tenantId = config.TENANT_ID;
   const style = await Style.findOne({ tenantId, images: mongoose.trusted({ $regex: source.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") }) }, { code: 1, name: 1 }).lean();
   const which = style ? `${style.code} (${style.name})` : "a piece";
@@ -142,9 +143,61 @@ async function reportPatch(config, source, name, patch) {
     tenantId,
     key: `photo-patch:${name}`,
     kind: "system",
-    title: `A website photo of ${which} may show a white patch`,
-    detail: `Its see-through copy for the rail and the 360° view kept a patch of the white backdrop (${(patch * 100).toFixed(1)}% of the photo): it shows as a white blotch beside the model. Look at it on the website: ${mediaBase(config)}/media/${name}. If it shows, replace or remake that photo in Catalogue.`,
+    title: `A website photo of ${which} could not be cut out cleanly`,
+    detail: `Its backdrop could not be cleared without leaving a white patch (${(patch * 100).toFixed(1)}% of the photo), so the website shows that photo plain, without a see-through copy: no white blotch, but it does not stand on the wall like the others. The photo: ${mediaBase(config)}/media/${source}. To fix it, remake or replace that photo in Catalogue.`,
   });
+}
+
+/**
+ * The recheck: every see-through copy already made is measured for a patch of backdrop left behind
+ * (once per copy: a .checked marker beside it, newer than the copy). One with a patch is made again,
+ * with the clearing's second try at tinted corners and gaps; if a patch still shows, the copy is taken
+ * away (the website shows the photo plain) and the owner told. A copy put right clears its alert.
+ * The worker runs it every hour: new copies are checked as they are made, this catches the rest.
+ * Returns what it did, for the log and the tests.
+ */
+export async function recheckCopies({ config }) {
+  const dir = path.resolve(config.UPLOAD_DIR);
+  const files = await readdir(dir).catch(() => []);
+  const names = new Set(files);
+  const done = { checked: 0, remade: 0, removed: 0 };
+  for (const name of files) {
+    const match = /^(clear-v2|frame-v1)-(.+)\.png$/.exec(name);
+    if (!match) continue;
+    const out = path.join(dir, name);
+    const marker = `${out}.checked`;
+    const made = await stat(out).catch(() => null);
+    const checked = await stat(marker).catch(() => null);
+    if (!made || (checked && checked.mtimeMs >= made.mtimeMs)) continue;
+    done.checked++;
+    const { patch } = await makeClearOffThread("", "", "", false, out);
+    if (patch >= PATCH) {
+      const source = [".jpg", ".jpeg", ".png", ".webp"].map((ext) => `${match[2]}${ext}`).find((file) => names.has(file));
+      if (!source) continue;
+      const none = `${out}.none`;
+      const again = await makeClearOffThread(path.join(dir, source), out, none, match[1] === "frame-v1");
+      if (await exists(none)) {
+        await rm(out, { force: true });
+        await reportPatch(config, source, name, again?.patch || patch);
+        done.removed++;
+        continue;
+      }
+      done.remade++;
+    }
+    if (config.TENANT_ID) await resolveAlert({ tenantId: config.TENANT_ID, key: `photo-patch:${name}`, by: "recheck" });
+    await writeFile(marker, "");
+  }
+  return done;
+}
+
+/** The worker's job for the hourly recheck. */
+export function createShowcaseHandlers({ config, logger }) {
+  return {
+    async "showcase.recheckCopies"() {
+      const done = await recheckCopies({ config });
+      if (done.remade || done.removed) logger?.info?.(done, "see-through copies rechecked");
+    },
+  };
 }
 
 /**
@@ -332,24 +385,38 @@ export async function showcase({ tenantId, config, only = "" }) {
     return { ...withPhotos(style, photos.get(style.code)), colours: colours.length > 1 ? colours.map((row) => withPhotos(row, photos.get(row.code))) : [] };
   };
 
-  // The rail: pieces with a hanger cut-out first (they hang best), newest first within each. Never a
-  // model photo: a piece made in the studio hangs only with a photo of the piece alone (a cut-out, ghost,
-  // clean white or the piece-alone shot); one with only model photos stays off until it has one. A piece
-  // with photos from elsewhere (no studio job) hangs its first photo.
-  const railCount = new Map();
-  const rail = only ? [] : [...onSale]
+  // The rail: one hanger per design (the colours of one article share a design code; the other colours
+  // are a tap away in its colour tags). Never a model photo: a piece made in the studio hangs only with a
+  // photo of the piece alone (a cut-out, ghost, clean white or the piece-alone shot); one with only model
+  // photos stays off until it has one. A piece with photos from elsewhere (no studio job) hangs its first
+  // photo. Staff's picks (Settings > Website > Home page rail) are the whole rail, in their order, each in
+  // the colour they chose, or the next colour of that design that can hang when it sold out. With no
+  // picks: every design that can hang, those with a hanger cut-out first, newest first.
+  const designOf = (style) => style.design || style.code;
+  const hangable = [...onSale]
     .filter((style) => {
       const found = photos.get(style.code);
       return !found || Boolean(found.hang || found.flat);
     })
-    .sort((a, b) => Number(Boolean(photos.get(b.code)?.hang)) - Number(Boolean(photos.get(a.code)?.hang)))
-    .filter((style) => {
-      const hung = railCount.get(style.category) || 0;
-      railCount.set(style.category, hung + 1);
-      return hung < RAIL_PER_CATEGORY;
-    })
-    .slice(0, RAIL_MAX)
-    .map(piece);
+    .sort((a, b) => Number(Boolean(photos.get(b.code)?.hang)) - Number(Boolean(photos.get(a.code)?.hang)) || (newest.get(a.code) ?? 0) - (newest.get(b.code) ?? 0));
+  const firstOfDesign = new Map();
+  for (const style of hangable) if (!firstOfDesign.has(designOf(style))) firstOfDesign.set(designOf(style), style);
+  const railPicks = [...new Set((shop.railPieces || []).map((code) => String(code).toUpperCase()))];
+  const allByCode = new Map(styles.map((style) => [style.code, style]));
+  let railStyles = [...firstOfDesign.values()];
+  if (railPicks.length) {
+    const seen = new Set();
+    railStyles = [];
+    for (const code of railPicks) {
+      const key = allByCode.has(code) ? designOf(allByCode.get(code)) : code;
+      if (seen.has(key)) continue;
+      const chosen = hangable.find((style) => style.code === code) || firstOfDesign.get(key);
+      if (!chosen) continue;
+      seen.add(key);
+      railStyles.push(chosen);
+    }
+  }
+  const rail = only ? [] : railStyles.map(piece);
 
   // The looks: a piece in stock with a model photo staff chose, and what it pairs with (in stock).
   const allLooks = [];
@@ -408,6 +475,25 @@ export async function formPhotos({ tenantId, config, styles }) {
     if (clear) out[style.code] = clear;
   }
   return out;
+}
+
+/**
+ * What staff can pick for the home page's rail: every design with a colour that can hang (in stock,
+ * with a photo of the piece alone), newest first, each with its colours that can hang.
+ */
+export async function railOptions({ tenantId, config }) {
+  const { styles } = await shopCatalog({ tenantId, sort: "new" });
+  const onSale = styles.filter((style) => (style.inStock || style.preorder) && style.images.length);
+  const photos = await studioPhotos({ tenantId, config, styles: onSale });
+  const groups = new Map();
+  for (const style of onSale) {
+    const found = photos.get(style.code);
+    if (found && !found.hang && !found.flat) continue;
+    const key = style.design || style.code;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push({ code: style.code, name: style.name, colour: style.colour, category: style.category, pricePaise: style.pricePaise, photo: found?.hang || found?.flat || style.images[0], cutout: Boolean(found?.hang) });
+  }
+  return [...groups.entries()].map(([design, colours]) => ({ design, name: colours[0].name, category: colours[0].category, colours }));
 }
 
 /**

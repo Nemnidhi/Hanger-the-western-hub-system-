@@ -139,6 +139,9 @@ const settingsSchema = new mongoose.Schema(
       // The pieces whose models stand in the home page's turning ring, in this order (at most 8);
       // empty: the newest.
       heroRing: { type: [String], default: [] },
+      // The home page's rail (Settings > Website): the pieces that hang, in order, one per design, in the
+      // colour that hangs. Empty = every design that can hang, newest first.
+      railPieces: { type: [String], default: [] },
       shippingNote: { type: String, default: "Delivery across India in 3 to 7 days. Cash on delivery on most pincodes." },
       returnsNote: { type: String, default: "Size exchange only, within 2 working days of delivery. Unworn, with tags." },
       sizeCharts: {

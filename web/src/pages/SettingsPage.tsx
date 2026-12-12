@@ -103,6 +103,14 @@ const SECTIONS: SectionDef[] = [
     body: (c) => <WebsiteForm settings={c.settings} canWrite={c.canWrite} onSaved={c.onSaved} />,
   },
   {
+    id: "rail",
+    tab: "website",
+    title: "Home page rail",
+    words: "home page rail hangers pieces hang colours one per design order pick",
+    summary: ({ settings: s }) => (s.shop?.railPieces?.length ? `${s.shop.railPieces.length} pieces picked, only these hang` : "None picked: every design that can hang, newest first"),
+    body: (c) => <RailPicksForm settings={c.settings} canWrite={c.canWrite} onSaved={c.onSaved} />,
+  },
+  {
     id: "ring",
     tab: "website",
     title: "Home page ring",
@@ -847,9 +855,9 @@ function WebsiteForm({ settings, canWrite, onSaved }: { settings: Settings; canW
             <input id="store-hours" className="input" maxLength={120} value={form.storeHours} onChange={set("storeHours")} placeholder="Mon-Sat 11 am - 9 pm, Sun 12 - 8 pm" />
           </div>
           <div className="field span-2">
-            <label htmlFor="hero-first">Rail and mood cards lead with (style codes, in order)</label>
+            <label htmlFor="hero-first">Mood cards and Try the look lead with (style codes, in order)</label>
             <input id="hero-first" className="input" maxLength={300} value={form.heroFirst} onChange={set("heroFirst")} placeholder="DRS-006, JKT-001, COR-001" />
-            <span className="muted small-text">These pieces come first on the rail, in the mood cards and in Try the look; the rest follow, newest first. The turning models at the top have their own picker below.</span>
+            <span className="muted small-text">These pieces come first in the mood cards and in Try the look; the rest follow, newest first. The rail and the turning models at the top have their own pickers below.</span>
           </div>
           <div className="field span-2">
             <label htmlFor="shipping-note">Delivery promise</label>
@@ -984,6 +992,153 @@ function HeroRingForm({ settings, canWrite, onSaved }: { settings: Settings; can
       {canWrite && (
         <button className="btn primary" disabled={busy}>
           Save home page ring
+        </button>
+      )}
+    </form>
+  );
+}
+
+interface RailColour { code: string; name: string; colour: string; category: string; pricePaise: number; photo: string; cutout: boolean }
+interface RailDesign { design: string; name: string; category: string; colours: RailColour[] }
+
+/**
+ * The home page's rail: the designs that hang, in order, one hanger each, in the colour chosen (her
+ * other colours are a tap away on the rail). No limit. With none picked, every design that can hang.
+ */
+function RailPicksForm({ settings, canWrite, onSaved }: { settings: Settings; canWrite: boolean; onSaved: () => void }) {
+  const loaded = useLoad<{ options: RailDesign[] }>("/api/showcase/rail-options");
+  const [picks, setPicks] = useState<string[]>(settings.shop?.railPieces || []);
+  const [category, setCategory] = useState("");
+  const { busy, error, run } = useRun();
+  const [saved, setSaved] = useState("");
+  const options = loaded.data?.options || [];
+  const designOf = new Map(options.flatMap((option) => option.colours.map((colour) => [colour.code, option] as const)));
+  const colourOf = new Map(options.flatMap((option) => option.colours.map((colour) => [colour.code, colour] as const)));
+  const pickedDesign = new Map(picks.map((code, index) => [designOf.get(code)?.design || code, index]));
+  const categories = [...new Set(options.map((option) => option.category))];
+  const change = (next: string[]) => (setSaved(""), setPicks(next));
+  // From the latest picks, so quick taps one after another each count.
+  const toggle = (option: RailDesign) => {
+    setSaved("");
+    setPicks((current) => {
+      const codes = new Set(option.colours.map((colour) => colour.code));
+      return current.some((code) => codes.has(code)) ? current.filter((code) => !codes.has(code)) : [...current, option.colours[0].code];
+    });
+  };
+  const move = (index: number, by: number) => {
+    const next = [...picks];
+    const [row] = next.splice(index, 1);
+    next.splice(index + by, 0, row);
+    change(next);
+  };
+  const save = () =>
+    run(async () => {
+      await api("/api/settings", { method: "PATCH", body: { shop: { railPieces: picks } } });
+      setSaved(picks.length ? "Saved. Only these hang on the home page rail, within a few minutes." : "Saved. Every design that can hang is on the rail again.");
+      onSaved();
+    });
+  const shown = options.filter((option) => !category || option.category === category);
+  return (
+    <form className="card form-card" onSubmit={(event) => (event.preventDefault(), save())}>
+      <h2>Home page rail</h2>
+      <p className="muted small-text">
+        The pieces hanging on the home page. Each design hangs once, in the colour you choose; on the rail she taps it to see its other colours. Pick as many as you like and put them in
+        order: only your picks hang. With none picked, every design that can hang is there, newest first. A piece can hang when it is in stock and has a photo of the piece alone; when the
+        colour you chose sells out, the next colour of that design takes its place.
+      </p>
+      <Notice>{loaded.error}</Notice>
+      <div className="hero-picks">
+        <div className="hero-picks-head">
+          <b>{picks.length ? `${picks.length} picked: only these hang` : "None picked: every design hangs"}</b>
+          {canWrite && (
+            <span style={{ display: "flex", gap: 6 }}>
+              {options.length > 0 && picks.length < options.length && (
+                <button type="button" className="btn small link" onClick={() => change([...picks, ...options.filter((option) => !pickedDesign.has(option.design)).map((option) => option.colours[0].code)])}>
+                  Add all the rest
+                </button>
+              )}
+              {picks.length > 0 && (
+                <button type="button" className="btn small link" onClick={() => change([])}>
+                  Clear all
+                </button>
+              )}
+            </span>
+          )}
+        </div>
+        {picks.length > 0 && (
+          <ol className="hero-order" data-watch>
+            {picks.map((code, index) => {
+              const option = designOf.get(code);
+              const colour = colourOf.get(code);
+              return (
+                <li key={`${code}-${index}`} className={option ? "" : "gone"}>
+                  <span className="hero-order-n">{index + 1}</span>
+                  {colour ? <img src={colour.photo} alt="" /> : <span className="hero-order-none" />}
+                  <span className="hero-order-name">
+                    <b>{option?.name || code}</b>
+                    {option && option.colours.length > 1 ? (
+                      <select className="input" style={{ width: "auto", marginTop: 4 }} value={code} disabled={!canWrite} onChange={(event) => change(picks.map((row, i) => (i === index ? event.target.value : row)))} aria-label={`Colour that hangs for ${option.name}`}>
+                        {option.colours.map((row) => (
+                          <option key={row.code} value={row.code}>
+                            {row.colour || row.code} ({row.code})
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <small>{option ? `${code}${colour?.colour ? ` · ${colour.colour}` : ""}` : `${code} · sold out or no photo of the piece alone: not hanging`}</small>
+                    )}
+                  </span>
+                  {canWrite && (
+                    <span className="hero-order-tools">
+                      <button type="button" className="btn small" aria-label={`Move ${code} earlier`} disabled={index === 0} onClick={() => move(index, -1)}>
+                        ↑
+                      </button>
+                      <button type="button" className="btn small" aria-label={`Move ${code} later`} disabled={index === picks.length - 1} onClick={() => move(index, 1)}>
+                        ↓
+                      </button>
+                      <button type="button" className="btn small" aria-label={`Take ${code} off the rail`} onClick={() => change(picks.filter((_, i) => i !== index))}>
+                        ✕
+                      </button>
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </div>
+      {categories.length > 1 && (
+        <div className="chips" style={{ marginBottom: 10 }}>
+          <button type="button" className={`chip${category ? "" : " on"}`} onClick={() => setCategory("")}>
+            All ({options.length})
+          </button>
+          {categories.map((row) => (
+            <button key={row} type="button" className={`chip${category === row ? " on" : ""}`} onClick={() => setCategory(row)}>
+              {row} ({options.filter((option) => option.category === row).length})
+            </button>
+          ))}
+        </div>
+      )}
+      {loaded.data && options.length === 0 && <p className="muted small-text">No piece in stock has a photo of the piece alone yet.</p>}
+      <div className="hero-grid">
+        {shown.map((option) => {
+          const at = pickedDesign.get(option.design);
+          const photo = (at !== undefined && colourOf.get(picks[at])?.photo) || option.colours[0].photo;
+          return (
+            <button key={option.design} type="button" className={`hero-option${at !== undefined ? " on" : ""}`} aria-pressed={at !== undefined} disabled={!canWrite} onClick={() => toggle(option)}>
+              <img src={photo} alt="" loading="lazy" style={{ objectFit: "contain" }} />
+              {at !== undefined && <span className="hero-option-n">{at + 1}</span>}
+              <span className="hero-option-name">{option.name}</span>
+              <small>{option.colours.length > 1 ? `${option.colours.length} colours` : option.colours[0].code}</small>
+            </button>
+          );
+        })}
+      </div>
+      <Notice>{error}</Notice>
+      <Notice tone="ok">{saved}</Notice>
+      {canWrite && (
+        <button className="btn primary" disabled={busy}>
+          Save home page rail
         </button>
       )}
     </form>

@@ -1,6 +1,6 @@
 import express from "express";
 import { route } from "./validate.js";
-import { HERO_MAX, heroOptions, showcase } from "../commerce/showcase.js";
+import { HERO_MAX, heroOptions, railOptions, showcase } from "../commerce/showcase.js";
 import { requireAuth, requirePermission } from "../auth/middleware.js";
 
 // The website home page's rail of pieces and its "Try the Look" lookbook. Public, read only.
@@ -22,6 +22,15 @@ export function createShowcaseRouter({ config }) {
     requirePermission("settings:read"),
     route(async (req, res) => {
       res.json({ max: HERO_MAX, options: await heroOptions({ tenantId, config }) });
+    }),
+  );
+  // For the staff app's rail picker: every design that can hang, with its colours.
+  router.get(
+    "/api/showcase/rail-options",
+    requireAuth(),
+    requirePermission("settings:read"),
+    route(async (req, res) => {
+      res.json({ options: await railOptions({ tenantId, config }) });
     }),
   );
   return router;

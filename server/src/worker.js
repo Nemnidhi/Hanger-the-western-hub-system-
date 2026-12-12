@@ -32,6 +32,12 @@ function scheduleTrackingPoll() {
   const slot = Math.floor(Date.now() / POLL_MS);
   enqueue("shipping.poll", {}, { dedupeKey: `shippoll:${slot}` }).catch((error) => logger.warn({ err: { message: error?.message } }, "could not schedule tracking check"));
 }
+// The website's see-through photos are rechecked for a white patch every hour (the first run after a
+// deploy goes through every copy made before; after that only new ones).
+function scheduleCopyRecheck() {
+  const slot = Math.floor(Date.now() / POLL_MS);
+  enqueue("showcase.recheckCopies", {}, { dedupeKey: `copyrecheck:${slot}` }).catch((error) => logger.warn({ err: { message: error?.message } }, "could not schedule the photo recheck"));
+}
 // The owner's morning brief: once a day from the hour set in Settings (the day's key keeps it to one).
 async function scheduleBrief() {
   try {
@@ -45,6 +51,7 @@ function scheduleAll() {
   scheduleCatalogSync();
   scheduleTrackingPoll();
   scheduleBrief();
+  scheduleCopyRecheck();
 }
 scheduleAll();
 const timer = setInterval(scheduleAll, 60 * 1000);

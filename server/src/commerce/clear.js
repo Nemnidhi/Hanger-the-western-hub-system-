@@ -32,6 +32,51 @@ export async function makeClear(file, out, none, { frame = false } = {}) {
     await writeFile(none, "");
     return;
   }
+  let made = await finish(found, data, w, h);
+  // A patch of backdrop left behind (a white blotch beside the model on the website): a shadow or a
+  // corner the colour change left faintly tinted (COR-029: pink-grey, deeper towards the bottom left)
+  // that the steps above take for the piece. Once more with those corners taken too; and if a patch
+  // still shows, no copy at all: the website keeps the blend for that photo, which shows no blotch.
+  let rescued = 0;
+  if (made.patch >= PATCH) {
+    rescued = tintedCorners(found, w, h);
+    if (rescued) made = await finish(found, data, w, h);
+  }
+  if (made.patch >= PATCH) {
+    await writeFile(none, "");
+    return { patch: made.patch, rescued, gaveUp: true };
+  }
+  const { colour, edge } = made;
+  const tmp = `${out}.${process.pid}.tmp`;
+  await sharp(colour, { raw: { width: w, height: h, channels: 3 } })
+    .joinChannel(edge, { raw: { width: w, height: h, channels: 1 } })
+    .png()
+    .toBuffer()
+    .then((png) => (frame ? sharp(png) : sharp(png).trim({ threshold: 1 })).resize({ height: 1100, withoutEnlargement: true }).png({ compressionLevel: 9 }).toFile(tmp))
+    .then(() => rename(tmp, out));
+  return { patch: made.patch, rescued };
+}
+
+/** The patch a see-through copy already made kept (leftoverPatch on the copy itself). */
+export async function measureCopy(file) {
+  const { data, info } = await sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { width: w, height: h } = info;
+  const colour = Buffer.alloc(w * h * 3);
+  const alpha = Buffer.alloc(w * h);
+  for (let i = 0; i < w * h; i++) {
+    colour[i * 3] = data[i * 4];
+    colour[i * 3 + 1] = data[i * 4 + 1];
+    colour[i * 3 + 2] = data[i * 4 + 2];
+    alpha[i] = data[i * 4 + 3];
+  }
+  return { patch: leftoverPatch(colour, alpha, w, h) };
+}
+
+/** Over this share of the photo, a patch of backdrop left behind shows as a white blotch on the website. */
+export const PATCH = 0.003;
+
+/** Steps 2 to 4 on what findBackdrop found: the copy's colours and its see-through edge, and the patch left. */
+async function finish(found, data, w, h) {
   const { clear, queue, grey, close, neighbours, at, lo, chroma } = found;
   let { cleared } = found;
   // 2. Enclosed gaps (between a sleeve and the body, between the legs): backdrop grey that no step above
@@ -122,15 +167,84 @@ export async function makeClear(file, out, none, { frame = false } = {}) {
   // Softened inwards only: spread outwards, it would show the cleared white pixels as a faint rim.
   const edge = await sharp(alpha, { raw: { width: w, height: h, channels: 1 } }).blur(0.6).extractChannel(0).raw().toBuffer();
   for (let i = 0; i < w * h; i++) edge[i] = Math.min(edge[i], alpha[i]);
-  const patch = leftoverPatch(colour, edge, w, h);
-  const tmp = `${out}.${process.pid}.tmp`;
-  await sharp(colour, { raw: { width: w, height: h, channels: 3 } })
-    .joinChannel(edge, { raw: { width: w, height: h, channels: 1 } })
-    .png()
-    .toBuffer()
-    .then((png) => (frame ? sharp(png) : sharp(png).trim({ threshold: 1 })).resize({ height: 1100, withoutEnlargement: true }).png({ compressionLevel: 9 }).toFile(tmp))
-    .then(() => rename(tmp, out));
-  return { patch };
+  return { colour, edge, patch: leftoverPatch(colour, edge, w, h) };
+}
+
+/**
+ * Tinted corners of the backdrop: light, smooth stretches with little colour (up to 14, where the
+ * steps above stop at 6) that run out to the photo's edge and are edged mostly by backdrop already
+ * cleared or by the edge itself, not by the piece; and tinted gaps the piece encloses, as light as
+ * the backdrop. Fabric has texture, so a pale piece breaks up into
+ * small bits edged by more of itself and stays; a piece never runs out to the frame of a full-length
+ * or product photo. Adds them to `found`'s backdrop; returns how many pixels.
+ */
+export function tintedCorners(found, w, h) {
+  const { clear, at, lo, chroma, neighbours } = found;
+  const smooth = (i) => {
+    const x = i % w;
+    const y = (i - x) / w;
+    let min = 255;
+    let max = 0;
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const xx = x + dx;
+        const yy = y + dy;
+        if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+        const v = lo(yy * w + xx);
+        if (v < min) min = v;
+        if (v > max) max = v;
+      }
+    }
+    return max - min <= 5;
+  };
+  // The backdrop's lightness: the middle of what is cleared already.
+  const sample = [];
+  for (let i = 0; i < w * h; i += 97) if (clear[i]) sample.push(lo(i));
+  sample.sort((a, b) => a - b);
+  const backdrop = sample[sample.length >> 1] ?? 250;
+  const candidate = new Uint8Array(w * h);
+  let kept = 0;
+  for (let i = 0; i < w * h; i++) {
+    if (clear[i]) continue;
+    kept++;
+    if (lo(i) >= 200 && chroma(i) <= 14 && smooth(i)) candidate[i] = 1;
+  }
+  const seen = new Uint8Array(w * h);
+  const patch = new Int32Array(w * h);
+  const take = [];
+  let added = 0;
+  for (let start = 0; start < w * h; start++) {
+    if (!candidate[start] || seen[start]) continue;
+    let n = 0;
+    let open = 0;
+    let solid = 0;
+    let frame = 0;
+    seen[start] = 1;
+    patch[n++] = start;
+    for (let head = 0; head < n; head++) {
+      for (const next of neighbours(patch[head])) {
+        if (next < 0) (open++, frame++);
+        else if (candidate[next]) {
+          if (!seen[next]) (seen[next] = 1), (patch[n++] = next);
+        } else if (clear[next]) open++;
+        else solid++;
+      }
+    }
+    // A corner: out to the frame, edged mostly by backdrop. Or a gap the piece encloses (between the
+    // legs, under a sleeve), as step 2 takes them but tinted: gap-sized, and as light as the backdrop.
+    const corner = frame && open > solid * 1.5 && n >= w * h * 0.001;
+    let light = 0;
+    for (let k = 0; k < n; k++) if (lo(patch[k]) >= backdrop - 18) light++;
+    const gap = !frame && n >= w * h * 0.0015 && n <= w * h * 0.06 && light * 4 >= n * 3;
+    if (!corner && !gap) continue;
+    take.push([patch.slice(0, n), n]);
+    added += n;
+  }
+  // (taking a large part of what is left would be taking the piece: leave it all as it was)
+  if (!added || added > kept * 0.35) return 0;
+  for (const [pixels] of take) for (const i of pixels) clear[i] = 1;
+  found.cleared += added;
+  return added;
 }
 
 /**
