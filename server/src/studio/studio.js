@@ -187,7 +187,7 @@ export function studioPlan({ sources = 1, extras = {} }) {
 }
 
 /** Starts a studio job: the photos staff uploaded, their notes, and which extra AI shots they want. */
-export async function startStudioJob({ tenantId, config, services, sources, notes = "", extras = {}, styleId = null, preorder = false, draft = null, pieceType = "", colours = [], by = "", now = new Date() }) {
+export async function startStudioJob({ tenantId, config, services, sources, notes = "", extras = {}, styleId = null, preorder = false, draft = null, pieceType = "", styling = "", colours = [], by = "", now = new Date() }) {
   for (const url of [...sources, ...colours.map((row) => row.image)]) {
     const media = mediaFile(config, url);
     if (!media || !(await stat(media.file).catch(() => null))) throw fail(400, "Upload the photos here first (they must be the shop's own uploads).", "BAD_SOURCE");
@@ -215,7 +215,7 @@ export async function startStudioJob({ tenantId, config, services, sources, note
   return withTransaction(async (session) => {
     const [job] = await StudioJob.create(
       [{
-        tenantId, sources, notes, styleId, preorder, createdBy: by, pieceType, colours: colours.map((row) => ({ colour: row.colour.trim().toLowerCase(), image: row.image })),
+        tenantId, sources, notes, styleId, preorder, createdBy: by, pieceType, styling, colours: colours.map((row) => ({ colour: row.colour.trim().toLowerCase(), image: row.image })),
         ...(draft ? { draft: { sizes: draft.sizes, colour: draft.colour || "", design: draft.design || "", state: "waiting" } } : {}),
         outputs: plan.map((shot) => {
           const ready = Boolean(routeFor(shot, services));
@@ -502,7 +502,7 @@ export function createStudioHandlers({ config, services }) {
           if (job.sources[1]) images.push(await readSource(config, job.sources[1]));
           made = output.kind === "product"
             ? await studioGemini.product({ images, part: output.part || "top", notes: job.notes, colour: job.draft?.colour || "" })
-            : await studioGemini.model({ images, pose: output.pose || "standing", notes: job.notes, look: settings.studio?.modelLook || "", colour: job.draft?.colour || "", piece: job.pieceType || "" });
+            : await studioGemini.model({ images, pose: output.pose || "standing", notes: job.notes, look: settings.studio?.modelLook || "", colour: job.draft?.colour || "", piece: job.pieceType || "", styling: job.styling || "", guide: settings.studio?.styleGuide || "" });
         } else {
           made = await studioImages.render({ image: source, kind: output.kind, backdrop: settings.studio?.backdrop, pose: output.pose || "standing" });
         }

@@ -58,6 +58,7 @@ export function createStudioRouter({ config, services }) {
         // What the piece is (the model photos and the write-up follow it), and its other colours: each a
         // name and a photo of that colour, made from this piece's photos once it is applied to a style.
         pieceType: z.enum(["", "top", "bottom", "dress", "set", "layer"]).default(""),
+        styling: z.string().trim().max(300).default(""),
         colours: z.array(z.object({ colour: colourWord, image: z.string().max(500) })).max(8).default([]),
         // Bulk import from a supplier's pictures: make the draft style by itself when the photos are done.
         // colour + design: one of several colours shown in the same picture, each its own piece.
@@ -73,8 +74,8 @@ export function createStudioRouter({ config, services }) {
     );
     const settings = await getSettings(tenantId);
     const extras = { ...body.extras, plain: body.plain, modelEngine: body.extras.modelEngine || settings.studio?.modelEngine || "gemini" };
-    const job = await startStudioJob({ tenantId, config, services, sources: body.images, notes: body.notes, extras, styleId: body.styleId || null, preorder: body.preorder, draft: body.draft || null, pieceType: body.pieceType, colours: body.colours, by: req.user?.name || "" });
-    await audit({ req, action: "studio.start", meta: { studioJobId: job._id, photos: body.images.length, extras: body.extras, plain: body.plain, draft: Boolean(body.draft), pieceType: body.pieceType, colours: body.colours.map((row) => row.colour) } });
+    const job = await startStudioJob({ tenantId, config, services, sources: body.images, notes: body.notes, extras, styleId: body.styleId || null, preorder: body.preorder, draft: body.draft || null, pieceType: body.pieceType, styling: body.styling, colours: body.colours, by: req.user?.name || "" });
+    await audit({ req, action: "studio.start", meta: { studioJobId: job._id, photos: body.images.length, extras: body.extras, plain: body.plain, draft: Boolean(body.draft), pieceType: body.pieceType, styling: body.styling, colours: body.colours.map((row) => row.colour) } });
     res.status(201).json({ job: job.toJSON() });
   }));
 

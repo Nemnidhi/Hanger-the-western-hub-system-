@@ -378,6 +378,7 @@ function findBackdrop(px, w, h, { floor = false } = {}) {
     const off = (i) => Math.max(...[0, 1, 2].map((c) => Math.abs(at(i, c) - lo(i) - (tint[c] - base))));
     const ground = (i) => i >= top && lo(i) >= 150 && off(i) <= 10;
     const step = (a, b) => Math.abs(lo(a) - lo(b)) <= 14;
+    const floorFrom = tail;
     for (let x = 0; x < w; x++) {
       const i = (h - 1) * w + x;
       if (!clear[i] && ground(i)) (clear[i] = 1), (queue[tail++] = i);
@@ -385,6 +386,28 @@ function findBackdrop(px, w, h, { floor = false } = {}) {
     for (let head = 0; head < tail; head++) {
       const i = queue[head];
       for (const n of neighbours(i)) if (n >= 0 && !clear[n] && ground(n) && step(i, n)) (clear[n] = 1), (queue[tail++] = n);
+    }
+    // A pale piece standing on the floor (off-white trousers, a white gown's hem) is as grey as the floor
+    // once evened out: the fill walks up into it and stops only at the lower third's line, cutting the
+    // piece straight across (COR-022's tracksuit went to shorts). Where the fill was stopped by the line
+    // itself (what lies just above it would have passed, and is not cleared), it was either a strip of
+    // floor shadow beside the feet (a few hundred pixels: COR-038) or the piece, running on up.
+    // How much of that goes on above the line: a shadow beside the feet is a thin strip, a piece's legs
+    // run on up to its waist.
+    const above = new Uint8Array(w * h);
+    const reach = [];
+    for (let x = 0; x < w; x++) {
+      const i = top + x;
+      const up = i - w;
+      if (up >= 0 && clear[i] && !clear[up] && !above[up] && lo(up) >= 150 && off(up) <= 10 && step(i, up)) (above[up] = 1), reach.push(up);
+    }
+    for (let k = 0; k < reach.length && reach.length < w * h * 0.05; k++) {
+      const i = reach[k];
+      for (const n of neighbours(i)) if (n >= 0 && n < top && !clear[n] && !above[n] && lo(n) >= 150 && off(n) <= 10 && step(i, n)) (above[n] = 1), reach.push(n);
+    }
+    if (reach.length > w * h * 0.02) {
+      for (let k = floorFrom; k < tail; k++) clear[queue[k]] = 0;
+      tail = floorFrom;
     }
   }
   if (tail < w * h * 0.2) return null;

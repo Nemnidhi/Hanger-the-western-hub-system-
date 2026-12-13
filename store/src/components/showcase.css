@@ -27,7 +27,7 @@
 .hr-hint { color: var(--sc-soft); font-weight: 500; letter-spacing: 0.12em; transition: opacity 0.3s; }
 .hr:has(.hr-stage.focus) .hr-hint { opacity: 0; }
 
-.hr-stage { position: relative; height: clamp(600px, 80vh, 820px); height: clamp(600px, 80svh, 820px); }
+.hr-stage { position: relative; height: clamp(600px, 80vh, 820px); height: clamp(600px, 80svh, 820px); min-height: var(--need, 0px); }
 /* Rails one under another: each wall only as tall as its pieces, opening up while a piece is off. */
 .hr-stage.fit { height: var(--fit); transition: height 0.5s var(--ease); }
 .hr-stage.fit.focus { height: clamp(600px, 80vh, 820px); height: clamp(600px, 80svh, 820px); }

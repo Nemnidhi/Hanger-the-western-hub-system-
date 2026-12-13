@@ -528,6 +528,44 @@ test("a model photo on a warm grey backdrop with a textured floor of its own is 
   }
 });
 
+test("a pale piece standing on a grey floor keeps its legs: the floor step does not cut it across at the lower third (COR-022)", async () => {
+  const dir = path.resolve(config.UPLOAD_DIR);
+  await mkdir(dir, { recursive: true });
+  const width = 600;
+  const height = 800;
+  // The tracksuit's own colours: a neutral wall (224) shading to a grey floor (211) from 70% down, an
+  // off-white jacket with a brown collar, and off-white trousers with soft folds standing on the floor.
+  const pixels = Buffer.alloc(width * height * 3);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const fold = ((x * 7) % 5) - 2;
+      let rgb;
+      if (x >= 220 && x < 380 && y >= 110 && y < 330) rgb = y < 135 && x > 270 && x < 330 ? [150, 100, 70] : [218 + fold, 212 + fold, 210 + fold];
+      else if (((x >= 235 && x < 296) || (x >= 304 && x < 365)) && y >= 330 && y < 772) rgb = [215 + fold, 209 + fold, 208 + fold];
+      else if (y >= 560) {
+        const v = Math.round(226 - (14 * (y - 560)) / 240);
+        rgb = [v, v + 1, v + 1];
+      } else rgb = [224, 224, 223];
+      pixels.set(rgb, (y * width + x) * 3);
+    }
+  }
+  const photo = path.join(dir, "test-pale-legs.jpg");
+  const made = path.join(dir, "frame-v1-test-pale-legs.png");
+  await sharp(pixels, { raw: { width, height, channels: 3 } }).jpeg({ quality: 92 }).toFile(photo);
+  try {
+    assert.match(await clearImage(config, `${mediaBase(config)}/media/test-pale-legs.jpg`, { frame: true }), versionOf(`${mediaBase(config)}/media/frame-v1-test-pale-legs.png`));
+    const { data, info } = await sharp(made).raw().toBuffer({ resolveWithObject: true });
+    const alpha = (x, y) => data[(y * info.width + x) * 4 + 3];
+    assert.equal(alpha(30, 30), 0, "the wall cleared");
+    assert.equal(alpha(60, 760), 0, "the floor cleared");
+    assert.equal(alpha(300, 200), 255, "the jacket kept");
+    assert.equal(alpha(260, 620), 255, "the trousers kept below the lower third");
+    assert.equal(alpha(340, 760), 255, "down to the hem");
+  } finally {
+    for (const file of [photo, made]) await rm(file, { force: true });
+  }
+});
+
 test("the hero ring: at most 8, staff picks first in their order, a sold-out pick drops out, the newest fill", async () => {
   const tenantId = config.TENANT_ID;
   const media = (name) => `${mediaBase(config)}/media/${name}`;

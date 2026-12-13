@@ -15,9 +15,9 @@ const DEFAULT_EXTRAS = { model: true, modelCount: 2, ghost: false, separates: fa
 /** What a piece is: the model photos dress the model to suit, and the write-up's category follows. */
 type PieceType = "top" | "bottom" | "dress" | "set" | "layer";
 const PIECE_TYPES: { value: PieceType; label: string; hint: string }[] = [
-  { value: "top", label: "Top", hint: "Sold alone: the model wears plain, quiet bottoms that don't look part of it." },
-  { value: "bottom", label: "Bottom", hint: "Trousers, skirt or shorts, sold alone: the model wears a plain, quiet top." },
-  { value: "dress", label: "Dress", hint: "One piece: the model wears just the dress." },
+  { value: "top", label: "Top / shirt / sweater", hint: "Sold alone: the model wears plain, quiet bottoms (or what you write in Styling) that don't look part of it." },
+  { value: "bottom", label: "Jeans / trousers / skirt", hint: "A bottom sold alone: the model wears a plain, quiet top (or what you write in Styling)." },
+  { value: "dress", label: "Dress / gown", hint: "One piece: the model wears just the dress." },
   { value: "set", label: "Co-ord set", hint: "Sold together: the model wears every part exactly as photographed. The top and the bottom alone are ticked below." },
   { value: "layer", label: "Jacket / layer", hint: "A jacket, shrug, cardigan or cape: worn over a plain top and trousers." },
 ];
@@ -245,6 +245,7 @@ function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: Studio
   const [colourCrop, setColourCrop] = useState<{ file: File; id: number } | null>(null);
   const [colourBusy, setColourBusy] = useState(0);
   const [notes, setNotes] = useState("");
+  const [styling, setStyling] = useState("");
   const [styleId, setStyleId] = useState("");
   const [extras, setExtras] = useState(DEFAULT_EXTRAS);
   const [price, setPrice] = useState("");
@@ -368,12 +369,14 @@ function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: Studio
         extras: { model: shots > 0 || chosenEngine === "compare", modelCount: shots, modelEngine: chosenEngine, ghost: extras.ghost, separates: extras.separates, detail: extras.detail, piece: extras.piece },
         preorder,
         pieceType,
+        styling: styling.trim(),
         colours: namedColours.map((row) => ({ colour: row.colour.trim(), image: row.url })),
         ...(styleId ? { styleId } : {}),
       };
       const { job } = await api<{ job: StudioJob }>("/api/studio/jobs", { method: "POST", body });
       setPhotos([]);
       setNotes("");
+      setStyling("");
       setStyleId("");
       setExtras(DEFAULT_EXTRAS);
       setPrice("");
@@ -397,6 +400,11 @@ function NewPiece({ styles, ready, onStarted }: { styles: Style[]; ready: Studio
           ))}
         </div>
         <p className="muted small-text">{PIECE_TYPES.find((type) => type.value === pieceType)?.hint || "Choose one: the model photos and the write-up follow it."}</p>
+      </div>
+      <div className="field">
+        <label htmlFor="studio-styling">Styling for the model photos (optional)</label>
+        <input id="studio-styling" className="input" maxLength={300} value={styling} onChange={(event) => setStyling(event.target.value)} placeholder="e.g. blue straight jeans and white sneakers" />
+        <p className="muted small-text">What she wears with this piece. Left empty, the shop&apos;s styling guide in Settings › Photo studio decides.</p>
       </div>
       <label className="check">
         <input type="checkbox" checked={preorder} onChange={(event) => setPreorder(event.target.checked)} disabled={Boolean(styleId)} /> From a supplier&apos;s photo (pre-order, before the pieces arrive)
@@ -592,7 +600,10 @@ interface ImportItem {
   file: File;
   preview: string;
   cuts: File[];
-  set: boolean;
+  /** What the piece is (the model photos are dressed to suit); "set" also makes the top and bottom alone. */
+  piece: PieceType | "";
+  /** What the model wears with it ("" = the shop's styling guide). */
+  styling: string;
   /** The colours this picture shows the design in ("" = one piece): each becomes its own piece. */
   colours: string;
   /** How many of its pieces were started (one per colour). */
@@ -628,7 +639,7 @@ function SupplierImport({ ready, onStarted }: { ready: StudioReady | undefined; 
   const each = gemini == null ? 0 : (shots + (detail ? 1 : 0)) * gemini + (ready?.prices?.copy ?? 0);
   const pieceCount = (item: ImportItem) => Math.max(1, colourList(item.colours).length) - item.done;
   const pieces = waiting.reduce((sum, item) => sum + pieceCount(item), 0);
-  const total = waiting.reduce((sum, item) => sum + pieceCount(item) * (each + (gemini != null ? (item.set ? 2 : alone ? 1 : 0) * gemini : 0)), 0);
+  const total = waiting.reduce((sum, item) => sum + pieceCount(item) * (each + (gemini != null ? (item.piece === "set" ? 2 : alone ? 1 : 0) * gemini : 0)), 0);
   const limit = ready?.monthlyLimit || 0;
   const spent = ready?.spentThisMonth || 0;
   const sizeList = [...new Set(sizes.split(/[\s,]+/).map((size) => size.trim().toUpperCase()).filter(Boolean))];
@@ -650,7 +661,7 @@ function SupplierImport({ ready, onStarted }: { ready: StudioReady | undefined; 
       }
     }
     setError(unreadable ? `${unreadable} picture${unreadable > 1 ? "s" : ""} could not be read; choose ${unreadable > 1 ? "them" : "it"} again.` : "");
-    setItems((list) => [...list, ...kept.map((file) => ({ id: nextId.current++, file, preview: URL.createObjectURL(file), cuts: [], set: false, colours: "", done: 0, state: "" as const, error: "" }))].slice(0, 100));
+    setItems((list) => [...list, ...kept.map((file) => ({ id: nextId.current++, file, preview: URL.createObjectURL(file), cuts: [], piece: "" as PieceType | "", styling: "", colours: "", done: 0, state: "" as const, error: "" }))].slice(0, 100));
   }
   const change = (id: number, patch: Partial<ImportItem>) => setItems((list) => list.map((item) => (item.id === id ? { ...item, ...patch } : item)));
   const remove = (id: number) =>
@@ -663,6 +674,8 @@ function SupplierImport({ ready, onStarted }: { ready: StudioReady | undefined; 
   async function startAll() {
     if (badSize) return setError(`"${badSize}" is not a size: use letters and digits, like S, M, XL, 32 or FREE.`);
     if (!sizeList.length) return setError("Give at least one size (FREE for free size).");
+    const unknown = items.filter((item) => item.state !== "started" && !item.piece).length;
+    if (unknown) return setError(`Choose what ${unknown === 1 ? "one picture's piece is" : `${unknown} pictures' pieces are`} (top, jeans or trousers, dress, co-ord set or jacket): the model is dressed to suit it.`);
     if (limit > 0 && spent + total > limit) return setError(`This would pass this month's studio limit (${rs(spent)} spent of ${rs(limit)}, these about ${rs(total)}). Fewer model photos, fewer pictures, or raise the limit in Settings.`);
     setError("");
     setRunning(true);
@@ -686,7 +699,7 @@ function SupplierImport({ ready, onStarted }: { ready: StudioReady | undefined; 
                 : "This is a supplier's catalogue collage that may show the same design several times and in several colours: use the main, largest piece only, in its colour.";
             await api<{ job: StudioJob }>("/api/studio/jobs", {
               method: "POST",
-              body: { images, notes, preorder, plain: false, extras: { model: shots > 0, modelCount: shots, modelEngine: "gemini", ghost: false, separates: item.set, detail, piece: alone && !item.set }, draft: { sizes: sizeList, colour, design } },
+              body: { images, notes, preorder, plain: false, pieceType: item.piece, styling: item.styling.trim(), extras: { model: shots > 0, modelCount: shots, modelEngine: "gemini", ghost: false, separates: item.piece === "set", detail, piece: alone && item.piece !== "set" }, draft: { sizes: sizeList, colour, design } },
             });
             done += 1;
             change(item.id, { done });
@@ -755,6 +768,17 @@ function SupplierImport({ ready, onStarted }: { ready: StudioReady | undefined; 
                   aria-label="The colours this picture shows the piece in"
                   disabled={locked}
                 />
+                <div className="row wrap import-piece">
+                  <select className="input auto" value={item.piece} onChange={(event) => change(item.id, { piece: event.target.value as PieceType | "", state: item.state === "failed" ? "" : item.state })} aria-label="What this piece is" disabled={locked}>
+                    <option value="">What is it?</option>
+                    {PIECE_TYPES.map((type) => (
+                      <option key={type.value} value={type.value}>
+                        {type.label}
+                      </option>
+                    ))}
+                  </select>
+                  <input className="input" value={item.styling} maxLength={300} onChange={(event) => change(item.id, { styling: event.target.value })} placeholder="Styling (optional): blue jeans, white sneakers" aria-label="What the model wears with it" disabled={locked} />
+                </div>
                 <span className="muted small-text">
                   {item.state === "started" ? `Started: ${Math.max(1, colourList(item.colours).length)} piece${colourList(item.colours).length > 1 ? "s" : ""}` : item.state === "starting" ? "Starting…" : item.state === "failed" ? `Failed: ${item.error}` : `${Math.max(1, colourList(item.colours).length)} piece${colourList(item.colours).length > 1 ? "s" : ""}`}
                   {item.cuts.length ? ` · ${item.cuts.length} cut${item.cuts.length > 1 ? "s" : ""}` : " · whole picture"}
@@ -762,9 +786,6 @@ function SupplierImport({ ready, onStarted }: { ready: StudioReady | undefined; 
               </div>
               {!locked && (
                 <div className="import-row-actions">
-                  <label className="check">
-                    <input type="checkbox" checked={item.set} onChange={(event) => change(item.id, { set: event.target.checked })} /> Set
-                  </label>
                   <button className="btn small" onClick={() => (change(item.id, { cuts: [] }), setCropping(item.id))} title="Box the one piece (front; then 'Use, and cut another' for the back)">
                     Crop
                   </button>
@@ -777,12 +798,24 @@ function SupplierImport({ ready, onStarted }: { ready: StudioReady | undefined; 
           );
         })}
       </ul>
+      {items.some((item) => item.state !== "started") && (
+        <div className="field">
+          <label>Set every picture to</label>
+          <div className="chips">
+            {PIECE_TYPES.map((type) => (
+              <button key={type.value} type="button" className="chip" disabled={running} onClick={() => setItems((list) => list.map((item) => (item.state === "started" || item.done > 0 ? item : { ...item, piece: type.value })))}>
+                {type.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <label className="shot-add import-add">
         <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={(event) => void add(event.target.files)} />
         <span>{items.length ? "+ More pictures" : "+ Choose the pictures"}</span>
       </label>
       <p className="muted small-text">
-        <b>Colours</b>: the same piece in several colours in one picture? Type them (white, grey, black): each colour becomes its own piece, shown on the website as colour choices of one design. <b>Crop</b> the one piece if the picture mixes different designs. <b>Set</b>: a co-ord, also the top and the bottom on their own. × leaves a picture out.
+        <b>Colours</b>: the same piece in several colours in one picture? Type them (white, grey, black): each colour becomes its own piece, shown on the website as colour choices of one design. <b>Crop</b> the one piece if the picture mixes different designs. <b>What is it</b>: the model is dressed to suit (a co-ord set also gets its top and bottom on their own). <b>Styling</b>: what she wears with it; empty, the shop&apos;s styling guide decides. × leaves a picture out.
       </p>
       <div className="row wrap">
         <div className="field">
@@ -817,7 +850,7 @@ function SupplierImport({ ready, onStarted }: { ready: StudioReady | undefined; 
         <input type="checkbox" checked={preorder} onChange={(event) => setPreorder(event.target.checked)} /> The pieces are not in the shop yet (pre-order: &quot;Coming soon&quot; on the website)
       </label>
       <p className="muted small-text">
-        {waiting.length} picture{waiting.length === 1 ? "" : "s"}, {pieces} piece{pieces === 1 ? "" : "s"}: about <strong>{rs(total)}</strong> ({rs(each)} a piece{items.some((item) => item.set) ? ", sets more" : ""}). {limit > 0 ? `This month: ${rs(spent)} of ${rs(limit)}.` : `This month so far: ${rs(spent)}.`} Pieces appear in Catalogue as drafts as they finish.
+        {waiting.length} picture{waiting.length === 1 ? "" : "s"}, {pieces} piece{pieces === 1 ? "" : "s"}: about <strong>{rs(total)}</strong> ({rs(each)} a piece{items.some((item) => item.piece === "set") ? ", sets more" : ""}). {limit > 0 ? `This month: ${rs(spent)} of ${rs(limit)}.` : `This month so far: ${rs(spent)}.`} Pieces appear in Catalogue as drafts as they finish.
       </p>
       <Notice>{error}</Notice>
       <button className="btn primary" onClick={() => void startAll()} disabled={running || !waiting.length}>

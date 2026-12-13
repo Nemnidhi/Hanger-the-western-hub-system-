@@ -220,6 +220,9 @@ const settingsSchema = new mongoose.Schema(
       monthlyLimit: { type: Number, default: 0, min: 0 },
       modelEngine: { type: String, enum: ["gemini", "photoroom"], default: "gemini" },
       modelLook: { type: String, default: "", maxlength: 200 },
+      // How the shop dresses the model around the piece for sale (shoes, the other garments, jewellery):
+      // Gemini follows it in every model photo. "" = the house default in studio/gemini.js.
+      styleGuide: { type: String, default: "", trim: true, maxlength: 800 },
     },
     // Price tags for the label printer: the brand line at the top, an optional link for the QR code
     // ("{code}" is replaced by the size code), a short line under the QR (the website, say), and the

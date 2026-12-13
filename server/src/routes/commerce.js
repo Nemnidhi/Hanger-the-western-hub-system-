@@ -656,6 +656,7 @@ export function createCommerceRouter({ config, services }) {
             monthlyLimit: z.number().int().min(0).max(1_000_000).optional(),
             modelEngine: z.enum(["gemini", "photoroom"]).optional(),
             modelLook: z.string().trim().max(200).optional(),
+            styleGuide: z.string().trim().max(800).optional(),
           })
           .optional(),
         tags: z

@@ -107,6 +107,7 @@ export function HangerRail({
     return rails > 1 ? { left: first, width: length } : { left: (inner - railW) / 2, width: railW };
   });
   const push = Math.max(0, itemW * 0.7 - step) + 8;
+  const need = Math.round((phone ? 78 : 98) + HOOK + itemW * 2.2 + (phone ? 36 : 64));
   const centres = useMemo(() => list.map((_, index) => left0 + (offsets[index] ?? 0) + itemW / 2), [list, left0, offsets, itemW]);
   const shift = (index: number) => {
     if (hover === null || index === hover || groupOf[index] !== groupOf[hover]) return 0;
@@ -287,7 +288,9 @@ export function HangerRail({
       <div
         className={`hr-stage${fit ? " fit" : ""}${focus !== null ? " focus" : ""}${leaving ? " leaving" : ""}`}
         ref={stageRef}
-        style={fit ? ({ "--fit": `${Math.round((phone ? 78 : 98) + HOOK + itemW * 2.2 + (phone ? 36 : 64))}px` } as CSSProperties) : undefined}
+        // As tall as a full-length piece needs, hem and shadow included: on a short screen (a laptop at
+        // 640 px) the stage's 80% of the screen fell 20 px short and cut the gowns off at the hem.
+        style={{ "--need": `${need}px`, ...(fit ? { "--fit": `${need}px` } : {}) } as CSSProperties}
       >
         <div className="hr-scroll" ref={scrollRef} onScroll={swiped ? undefined : (event) => event.currentTarget.scrollLeft > 24 && setSwiped(true)}>
           <div

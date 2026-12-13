@@ -470,6 +470,10 @@ tr.clickable:hover td { background: color-mix(in srgb, var(--accent) 6%, transpa
 .import-rows li.off { opacity: 0.5; }
 .import-rows img { width: 48px; height: 60px; object-fit: cover; border-radius: 6px; flex: none; }
 .import-row-body { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.import-piece { gap: 6px; align-items: center; min-width: 0; }
+.import-piece select { flex: 1 1 150px; min-width: 0; max-width: 100%; }
+.import-piece input { flex: 1 1 150px; min-width: 0; }
+.import-rows img { align-self: flex-start; }
 .import-row-actions { display: flex; gap: 4px; align-items: center; flex: none; }
 .import-add { aspect-ratio: auto; padding: 12px; margin-bottom: 8px; position: relative; }
 

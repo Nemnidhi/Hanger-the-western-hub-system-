@@ -118,6 +118,9 @@ const studioJobSchema = new mongoose.Schema(
     // jacket, shrug...). The model photos dress the model to suit (a top over plain bottoms, a set worn
     // whole) and the write-up's category follows it. "" = not said (older jobs, bulk import).
     pieceType: { type: String, enum: ["", "top", "bottom", "dress", "set", "layer"], default: "" },
+    // How to style this piece's model photos, from staff ("blue jeans and white sneakers"): ahead of the
+    // shop's styling guide.
+    styling: { type: String, default: "", maxlength: 300 },
     // Other colours of the same design, given with the New piece: each a name and a photo of that colour.
     // When the piece is applied to a style, one "Add colours" job per colour starts from its photos.
     colours: {

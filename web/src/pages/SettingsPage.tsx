@@ -192,7 +192,7 @@ const SECTIONS: SectionDef[] = [
     id: "studio",
     tab: "products",
     title: "Photo studio",
-    words: "photo studio backdrop colour voice write-up hashtags model gemini photoroom monthly limit spend",
+    words: "photo studio backdrop colour voice write-up hashtags model gemini photoroom monthly limit spend styling guide shoes sneakers heels outfit",
     summary: ({ settings: s }) => join(`model photos by ${s.studio?.modelEngine === "photoroom" ? "Photoroom" : "Gemini"}`, s.studio?.monthlyLimit ? `up to ₹${s.studio.monthlyLimit.toLocaleString("en-IN")} a month` : "no monthly limit"),
     body: (c) => <StudioForm settings={c.settings} canWrite={c.canWrite} onSaved={c.onSaved} />,
   },
@@ -1335,6 +1335,11 @@ function BroadcastsForm({ settings, canWrite, onSaved }: { settings: Settings; c
   );
 }
 
+// The house styling guide Gemini follows while the shop has none of its own (the same words as
+// DEFAULT_STYLE_GUIDE in server/src/studio/gemini.js): shown greyed in the box, and to start from.
+const HOUSE_STYLE_GUIDE =
+  "Polished, modern Indian boutique styling with good taste; the piece for sale is always the hero. Shoes: clean white sneakers with casual pieces (tops, sweaters, denim, co-ords, tracksuits, knits); nude or tan block heels or strappy heeled sandals with dresses, gowns and evening or party pieces; never loafers, boots, flip-flops or sports shoes. Anything else the model wears is plain and solid in a quiet neutral (white, beige, black, or blue denim), simple and modern, and never competes with the piece. Jewellery: small earrings, at most a fine chain. No hats, scarves, belts, bags or sunglasses.";
+
 function StudioForm({ settings, canWrite, onSaved }: { settings: Settings; canWrite: boolean; onSaved: () => void }) {
   const initial = () => ({
     backdrop: `#${settings.studio?.backdrop || "F4ECE6"}`,
@@ -1343,6 +1348,7 @@ function StudioForm({ settings, canWrite, onSaved }: { settings: Settings; canWr
     monthlyLimit: settings.studio?.monthlyLimit ? String(settings.studio.monthlyLimit) : "",
     modelEngine: settings.studio?.modelEngine || "gemini",
     modelLook: settings.studio?.modelLook || "",
+    styleGuide: settings.studio?.styleGuide || "",
   });
   const [form, setForm] = useState(initial);
   useEffect(() => setForm(initial()), [settings]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1354,7 +1360,7 @@ function StudioForm({ settings, canWrite, onSaved }: { settings: Settings; canWr
       if (hashtags.length > 10) throw new Error("Keep the shop's own hashtags to 10 or fewer; the write-up adds the rest.");
       const monthlyLimit = Number(form.monthlyLimit || 0);
       if (!Number.isInteger(monthlyLimit) || monthlyLimit < 0) throw new Error("The monthly limit is whole rupees (blank or 0 for no limit).");
-      await api("/api/settings", { method: "PATCH", body: { studio: { backdrop: form.backdrop, voice: form.voice.trim(), hashtags, monthlyLimit, modelEngine: form.modelEngine, modelLook: form.modelLook.trim() } } });
+      await api("/api/settings", { method: "PATCH", body: { studio: { backdrop: form.backdrop, voice: form.voice.trim(), hashtags, monthlyLimit, modelEngine: form.modelEngine, modelLook: form.modelLook.trim(), styleGuide: form.styleGuide.trim() } } });
       setSaved("Saved.");
       onSaved();
     });
@@ -1389,6 +1395,19 @@ function StudioForm({ settings, canWrite, onSaved }: { settings: Settings; canWr
           <div className="field">
             <label htmlFor="studio-look">The model (Gemini)</label>
             <input id="studio-look" className="input" maxLength={200} value={form.modelLook} onChange={(event) => setForm({ ...form, modelLook: event.target.value })} placeholder="a young Indian woman model" />
+          </div>
+          <div className="field span-3">
+            <label htmlFor="studio-guide">Styling guide for model photos (Gemini)</label>
+            <textarea id="studio-guide" className="input" rows={5} maxLength={800} value={form.styleGuide} onChange={(event) => setForm({ ...form, styleGuide: event.target.value })} placeholder={HOUSE_STYLE_GUIDE} />
+            <span className="muted small-text">
+              How the model is dressed around the piece you sell: the shoes, anything else she wears, jewellery. Every model photo follows it; a piece&apos;s own styling note comes first.{" "}
+              {form.styleGuide.trim() ? `${form.styleGuide.trim().length} of 800 letters.` : "Empty: Gemini follows the guide shown in grey."}{" "}
+              {!form.styleGuide.trim() && (
+                <button type="button" className="btn link" onClick={() => setForm({ ...form, styleGuide: HOUSE_STYLE_GUIDE })}>
+                  Start from it
+                </button>
+              )}
+            </span>
           </div>
           <div className="field span-3">
             <label htmlFor="studio-voice">Voice for write-ups</label>

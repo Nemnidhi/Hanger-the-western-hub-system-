@@ -607,7 +607,7 @@ test("New piece: staff say what the piece is (the model photos and write-up foll
     copywriter: fakeCopywriter,
     studioGemini: {
       name: "gemini",
-      async model({ pose, piece }) { calls.model.push({ pose, piece }); return { buffer: await knit("#7a1f2b"), mediaType: "image/jpeg" }; },
+      async model({ pose, piece, styling, guide }) { calls.model.push({ pose, piece, styling, guide }); return { buffer: await knit("#7a1f2b"), mediaType: "image/jpeg" }; },
       async product() { return { buffer: await knit("#7a1f2b"), mediaType: "image/jpeg" }; },
       async recolour({ colour, alone }) { calls.recolour.push({ colour, alone }); return { buffer: await knit("#1b1b1d"), mediaType: "image/jpeg" }; },
     },
@@ -620,19 +620,32 @@ test("New piece: staff say what the piece is (the model photos and write-up foll
   assert.match(modelPrompt({ piece: "top" }), /TOP only.*plain, simple bottoms/s);
   assert.match(modelPrompt({ piece: "set" }), /CO-ORD SET: every garment/);
   assert.doesNotMatch(modelPrompt({}), /TOP only|CO-ORD SET/);
+  // Styling: the house guide when the shop has none (never "stylish footwear" left to Gemini's taste:
+  // that gave loafers with a skirt), the shop's own guide in its place, and a piece's own note first.
+  assert.match(modelPrompt({}), /styling guide.*white sneakers with casual pieces.*never loafers/s);
+  assert.doesNotMatch(modelPrompt({}), /Styling for this photo/);
+  const styled = modelPrompt({ piece: "top", guide: "Kolhapuris with everything.", styling: "blue jeans and white sneakers" });
+  assert.match(styled, /styling guide.*Kolhapuris with everything\./s);
+  assert.doesNotMatch(styled, /never loafers/);
+  assert.match(styled, /Styling for this photo, from the shop .*: blue jeans and white sneakers/);
+  assert.match(styled, /unless the shop's styling below names them/);
+  // The owner writes the guide in Settings > Photo studio.
+  assert.equal((await client("/api/settings", { method: "PATCH", body: { studio: { styleGuide: "  Kolhapuris with everything.  " } } })).status, 200);
 
   const front = await send(await knit("#7a1f2b"));
   const blackBox = await send(await knit("#1b1b1d"));
-  const body = { images: [front], pieceType: "top", extras: { model: true, modelCount: 1, piece: true }, colours: [{ colour: "Black", image: blackBox }] };
+  const body = { images: [front], pieceType: "top", styling: "blue jeans and white sneakers", extras: { model: true, modelCount: 1, piece: true }, colours: [{ colour: "Black", image: blackBox }] };
   assert.equal((await client("/api/studio/jobs", { method: "POST", body: { ...body, colours: [{ colour: "black", image: blackBox }, { colour: "Black", image: blackBox }] } })).status, 400, "a colour twice is refused");
   assert.equal((await client("/api/studio/jobs", { method: "POST", body: { ...body, colours: [{ colour: "black", image: "https://elsewhere.test/x.jpg" }] } })).status, 400, "only the shop's own uploads");
   const started = await client("/api/studio/jobs", { method: "POST", body });
   assert.equal(started.status, 201, JSON.stringify(started.data));
   assert.equal(started.data.job.pieceType, "top");
+  assert.equal(started.data.job.styling, "blue jeans and white sneakers");
   assert.deepEqual(started.data.job.colours, [{ colour: "black", image: blackBox }]);
   await drain(app.handlers, { now });
 
   assert.deepEqual(calls.model.map((call) => call.piece), ["top"], "Gemini is told it is a top");
+  assert.deepEqual(calls.model.map((call) => [call.styling, call.guide]), [["blue jeans and white sneakers", "Kolhapuris with everything."]], "and how to style it");
   const job = await StudioJob.findById(started.data.job._id).lean();
   // The writer is told, and its category follows: the stand-in writer said "dresses", a top is filed under tops.
   assert.ok(behaviour.calls.some((call) => /this is a top, sold on its own/.test(call.context?.notes || "")));

@@ -25,24 +25,32 @@ const DEFAULT_LOOK =
 /** When the supplier's picture shows the design in several colours: which one to make. */
 const colourLine = (colour) => (colour ? `The reference may show this design in several colours: show only the ${colour} version, exactly as that one looks in the reference.` : "");
 
+// How the model is dressed around the piece for sale, when the shop has not written its own guide
+// (Settings > Photo studio > Styling guide). Specific, because "stylish footwear" alone gave loafers with
+// a skirt and a sweater (TOP-006).
+export const DEFAULT_STYLE_GUIDE =
+  "Polished, modern Indian boutique styling with good taste; the piece for sale is always the hero. Shoes: clean white sneakers with casual pieces (tops, sweaters, denim, co-ords, tracksuits, knits); nude or tan block heels or strappy heeled sandals with dresses, gowns and evening or party pieces; never loafers, boots, flip-flops or sports shoes. Anything else the model wears is plain and solid in a quiet neutral (white, beige, black, or blue denim), simple and modern, and never competes with the piece. Jewellery: small earrings, at most a fine chain. No hats, scarves, belts, bags or sunglasses.";
+
 // What the piece is, as staff said: a top sold alone must not look as if it came with bottoms, and a
 // co-ord set is worn whole, every part exactly as photographed.
 const PIECE_LINES = {
-  top: "The piece for sale is a TOP only. Style the model in plain, simple bottoms in a quiet neutral (plain off-white, beige or black trousers or jeans) that do not draw attention; nothing that could look like part of the piece.",
-  bottom: "The piece for sale is a BOTTOM only (trousers, skirt or shorts). Style the model in a plain, simple fitted top in a quiet neutral that does not draw attention; nothing that could look like part of the piece.",
+  top: "The piece for sale is a TOP only. Style the model in plain, simple bottoms in a quiet neutral (plain off-white, beige or black trousers, or blue jeans) that do not draw attention, unless the shop's styling below names them; nothing that could look like part of the piece.",
+  bottom: "The piece for sale is a BOTTOM only (jeans, trousers, skirt or shorts). Style the model in a plain, simple fitted top in a quiet neutral that does not draw attention, unless the shop's styling below names it; nothing that could look like part of the piece.",
   dress: "The piece for sale is a dress (one piece): the model wears just this dress, nothing over it.",
   set: "The piece for sale is a CO-ORD SET: every garment in the reference (the top and the bottom, and any jacket or shrug) belongs to it. The model wears all of them together, each exactly as in the reference, and nothing else over them.",
-  layer: "The piece for sale is an outer layer (a jacket, shrug, cardigan or cape). The model wears it over a plain, simple top and trousers in a quiet neutral that do not draw attention.",
+  layer: "The piece for sale is an outer layer (a jacket, shrug, cardigan or cape). The model wears it over a plain, simple top and trousers or jeans in a quiet neutral that do not draw attention, unless the shop's styling below names them.",
 };
 
-export function modelPrompt({ pose = "standing", hasBack = false, notes = "", look = "", colour = "", piece = "" }) {
+export function modelPrompt({ pose = "standing", hasBack = false, notes = "", look = "", colour = "", piece = "", styling = "", guide = "" }) {
   return [
     `The reference photo${hasBack ? "s show" : " shows"} one garment from a women's fashion boutique${hasBack ? " (first photo: the front, second: the back)" : ""}.`,
     PIECE_LINES[piece] || "",
     colourLine(colour),
     `Create a photorealistic, high-end fashion e-commerce photo, the kind a premium Indian fashion label puts on its website, of this exact garment worn by ${look || DEFAULT_LOOK}, full length, ${POSE_WORDS[pose] || POSE_WORDS.standing}.`,
     `Keep the garment exactly as in the reference: the same colour${colour ? ` (${colour})` : ""}, print or pattern, fabric texture, neckline, sleeves, length, buttons, trims and fit. Do not add or remove any detail.`,
-    "The model looks alive and engaging, not stiff or blank: a natural expression, relaxed hands, good posture. Small tasteful earrings are fine; stylish footwear that suits the outfit. Nothing else that hides the garment.",
+    "The model looks alive and engaging, not stiff or blank: a natural expression, relaxed hands, good posture. Nothing that hides the garment.",
+    `The shop's styling guide, for everything the piece itself does not decide (the shoes, any other garment, jewellery): ${guide || DEFAULT_STYLE_GUIDE}`,
+    styling ? `Styling for this photo, from the shop (it comes first: follow it exactly for the other garments and the shoes): ${styling}` : "",
     "The whole figure from head to toe, centred, with a little white space above the head and below the feet.",
     "Bright, clean high-key studio lighting: a large soft key light from the front-side with gentle fill, a subtle rim light separating the model from the background, flattering light on the face. Crisp, vibrant and true-to-life colour, good contrast, never grey, flat or washed out.",
     "A seamless pure white (#FFFFFF) studio background with nothing else in it, and only a soft contact shadow under the feet; sharp focus on the garment and the face. No text, no logos, no watermark.",
@@ -111,8 +119,8 @@ export function geminiFromConfig(config, fetchImpl = fetch) {
   return {
     name: "gemini",
     /** Returns { buffer, mediaType } for one model photo from `images` ([front, back?]). */
-    model({ images, pose, notes = "", look = "", colour = "", piece = "" }) {
-      return generate(modelPrompt({ pose, hasBack: images.length > 1, notes, look, colour, piece }), images);
+    model({ images, pose, notes = "", look = "", colour = "", piece = "", styling = "", guide = "" }) {
+      return generate(modelPrompt({ pose, hasBack: images.length > 1, notes, look, colour, piece, styling, guide }), images);
     },
     /** A product photo with no model: part "top" / "bottom" of a set on its own, or "detail" (a close-up). */
     product({ images, part = "top", notes = "", colour = "" }) {

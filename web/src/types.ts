@@ -182,7 +182,7 @@ export interface Settings {
   templates: { orderUpdate: { name: string; language: string } };
   shipping: { pickupLocation: string; weightGrams: number; lengthCm: number; breadthCm: number; heightCm: number };
   picks?: PickSettings;
-  studio?: { backdrop: string; voice: string; hashtags: string[]; monthlyLimit?: number; modelEngine?: "gemini" | "photoroom"; modelLook?: string };
+  studio?: { backdrop: string; voice: string; hashtags: string[]; monthlyLimit?: number; modelEngine?: "gemini" | "photoroom"; modelLook?: string; styleGuide?: string };
   broadcasts?: { minGapDays: number; dailyLimit: number; sendFromHour: number; sendUntilHour: number };
   eway?: { thresholdPaise: number; defaultDistanceKm: number };
   stylist?: { enabled: boolean; dailyLimit: number; pauseMinutes: number; handoffHours: number; notes: string };
