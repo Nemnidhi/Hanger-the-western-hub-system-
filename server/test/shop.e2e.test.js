@@ -125,6 +125,61 @@ test("the collection shows live styles with sizes in stock online, sold-out last
   assert.equal((await api("/api/shop/styles/TOP-002")).status, 404);
 });
 
+test("the website's lists show a design once, its colours inside (the rail's rule); the sitemap and feeds keep a row a colour", async () => {
+  await seed();
+  const tenantId = config.TENANT_ID;
+  const online = await Location.findOne({ tenantId, code: "ONL" });
+  const day = 24 * 60 * 60 * 1000;
+  await withTransaction(async (session) => {
+    const make = async (code, colour, ageDays, sizes) => {
+      const made = await createStyle({ tenantId, data: { code, name: "Wrap midi dress", category: "dresses", pricePaise: 259900, images: [`https://img.test/${code}.jpg`], attributes: { colour } }, sizes, session });
+      Object.assign(made.style, { status: "live", liveAt: new Date(Date.now() - ageDays * day), design: "DRS-010" });
+      await made.style.save({ session });
+      return made;
+    };
+    const black = await make("DRS-010", "black", 3, ["S", "M"]);
+    const red = await make("DRS-011", "red", 1, ["M", "L"]);
+    await make("DRS-012", "white", 0, ["M"]); // the newest, but sold out
+    await receiveStock({ tenantId, locationId: online._id, items: [{ sku: black.skus[0], qty: 2 }, { sku: red.skus[1], qty: 1 }], by: "test", session });
+  });
+  const api = shopApi();
+  const codes = (rows) => rows.map((style) => style.code);
+
+  // A row a colour without `group` (the sitemap, the feeds, the fitting room, the rail).
+  assert.deepEqual(codes((await api("/api/shop/catalog")).data.styles).filter((code) => code.startsWith("DRS-01")), ["DRS-011", "DRS-010", "DRS-012"]);
+
+  // Grouped: one card, the newest colour in stock first, then the other in stock, the sold-out one last.
+  const grouped = (await api("/api/shop/catalog?group=1")).data;
+  const wrap = grouped.styles.filter((style) => style.code.startsWith("DRS-01"));
+  assert.equal(wrap.length, 1, "the design once");
+  assert.equal(wrap[0].code, "DRS-011");
+  assert.deepEqual(wrap[0].variants.map((row) => [row.code, row.colour, row.inStock]), [["DRS-011", "red", true], ["DRS-010", "black", true], ["DRS-012", "white", false]]);
+  assert.equal(wrap[0].variants[0].slug, "drs-011");
+  assert.equal(wrap[0].variants[1].sizes.length, 2, "each colour carries its sizes for the card's stock note");
+  assert.equal(grouped.styles.find((style) => style.code === "DRS-001").variants, undefined, "a piece in one colour stays as it was");
+  assert.deepEqual(grouped.facets.categories, ["dresses", "jackets", "tops"]);
+
+  // The colour the owner hangs on the rail leads, when it is as available as the newest.
+  await Settings.updateOne({ tenantId }, { $set: { "shop.railPieces": ["DRS-010"] } });
+  assert.equal((await api("/api/shop/catalog?group=1")).data.styles.find((style) => style.design === "DRS-010").code, "DRS-010");
+  // ...but not a sold-out colour over one in stock.
+  await Settings.updateOne({ tenantId }, { $set: { "shop.railPieces": ["DRS-012"] } });
+  assert.equal((await api("/api/shop/catalog?group=1")).data.styles.find((style) => style.design === "DRS-010").code, "DRS-011");
+
+  // Filters pick the colours: only red has L, so the card is red with no other colour offered.
+  const inL = (await api("/api/shop/catalog?group=1&size=L")).data.styles;
+  assert.deepEqual(codes(inL), ["DRS-011"]);
+  assert.equal(inL[0].variants, undefined);
+  // In price order too, the design is there once.
+  assert.equal(codes((await api("/api/shop/catalog?group=1&sort=price_high")).data.styles).filter((code) => code.startsWith("DRS-01")).length, 1);
+
+  // Search: a design once, its best match leading ("black wrap" finds the black one).
+  const found = (await api("/api/shop/search?q=black%20wrap&group=1")).data.styles;
+  assert.deepEqual(codes(found).filter((code) => code.startsWith("DRS-01")), ["DRS-010"]);
+  assert.equal(found[0].variants.length, 3);
+  assert.equal(codes((await api("/api/shop/search?q=wrap")).data.styles).length, 3, "ungrouped search keeps a row a colour");
+});
+
 test("a burst of code guesses sent at once still gets only five tries", async () => {
   await seed();
   const api = shopApi();

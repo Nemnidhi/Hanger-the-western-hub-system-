@@ -26,7 +26,8 @@ export function getCatalog(params: Record<string, string | undefined> = {}) {
 
 export const getStyle = (slug: string) => get<{ style: Style; pairs: Style[]; sizeChart: SizeChart | null }>(`/api/shop/styles/${encodeURIComponent(slug)}`);
 
-export const search = (q: string) => get<{ styles: Style[] }>(`/api/shop/search?q=${encodeURIComponent(q)}`, 30);
+/** Search, one result a design (its colours inside), as the shop's lists show it. */
+export const search = (q: string) => get<{ styles: Style[] }>(`/api/shop/search?q=${encodeURIComponent(q)}&group=1`, 30);
 
 /** The latest posts the shop put on Instagram, for the strip on the home page. */
 export const getInstagram = () => get<{ posts: InstagramTile[] }>("/api/shop/instagram", 300);

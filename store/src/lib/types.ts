@@ -38,7 +38,12 @@ export interface Style {
   preorder?: boolean;
   sizes: Size[];
   liveAt: string | null;
+  /** In a list grouped by design: every colour of this article that matches, this one first. */
+  variants?: DesignColour[];
 }
+
+/** One colour of a design, as a grid card switches to it. */
+export type DesignColour = Pick<Style, "code" | "slug" | "name" | "colour" | "images" | "imageAlt" | "pricePaise" | "listPaise" | "offPct" | "isNew" | "inStock" | "preorder" | "sizes">;
 
 export interface SizeChart {
   name: string;

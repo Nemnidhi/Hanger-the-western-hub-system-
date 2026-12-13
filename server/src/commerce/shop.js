@@ -113,9 +113,55 @@ export function pieceName(name) {
     .join(" ");
 }
 
-/** The live collection, sold-out styles last. Filters: category, size in stock, occasion, on sale. */
-export async function shopCatalog({ tenantId, category = "", size = "", occasion = "", sale = false, sort = "new" }) {
-  const { list } = await liveStyles({ tenantId, filter: category ? { category: String(category).toLowerCase() } : {} });
+/** A colour of a design, as a grid card needs it to switch to that colour. */
+const colourOf = (style) => ({
+  code: style.code,
+  slug: style.slug,
+  name: style.name,
+  colour: style.colour,
+  images: style.images.slice(0, 1),
+  imageAlt: style.imageAlt,
+  pricePaise: style.pricePaise,
+  listPaise: style.listPaise,
+  offPct: style.offPct,
+  isNew: style.isNew,
+  inStock: style.inStock,
+  preorder: style.preorder,
+  sizes: style.sizes,
+});
+
+/**
+ * One row a design, the same rule as the home page's rail: the colours of one article share a design
+ * code, and a list shows the article once with its colours inside (`variants`, when it has more than
+ * one). `rows` are already filtered and sorted: a design takes the place of its first colour there,
+ * and shows that colour, or, in the "new" order, the colour the owner hangs on the rail (Settings >
+ * Website) when it is as available as that one. Only the colours that pass the filters are inside,
+ * in stock first, so "In my size: M" or Sale never offers a colour that does not match.
+ */
+export function byDesign(rows, { picks = [], sort = "new" } = {}) {
+  const groups = new Map();
+  for (const style of rows) {
+    const key = style.design || style.code;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(style);
+  }
+  const picked = new Set(picks.map((code) => String(code).toUpperCase()));
+  return [...groups.values()].map((colours) => {
+    const first = colours[0];
+    const lead = (sort === "new" && colours.find((style) => picked.has(style.code) && shelf(style) === shelf(first))) || first;
+    if (colours.length < 2) return lead;
+    const ordered = [lead, ...colours.filter((style) => style !== lead).sort((a, b) => shelf(b) - shelf(a))];
+    return { ...lead, variants: ordered.map(colourOf) };
+  });
+}
+
+/**
+ * The live collection, sold-out styles last. Filters: category, size in stock, occasion, on sale.
+ * `group`: one row a design with its colours inside (the website's lists); without, a row a colour
+ * (the sitemap, the feeds, the fitting room, the rail).
+ */
+export async function shopCatalog({ tenantId, category = "", size = "", occasion = "", sale = false, sort = "new", group = false }) {
+  const { settings, list } = await liveStyles({ tenantId, filter: category ? { category: String(category).toLowerCase() } : {} });
   const rows = list
     .filter((style) => !size || style.sizes.some((row) => row.size === String(size).toUpperCase() && row.inStock))
     .filter((style) => !occasion || style.occasion.includes(String(occasion).toLowerCase()))
@@ -128,7 +174,7 @@ export async function shopCatalog({ tenantId, category = "", size = "", occasion
     occasions: [...new Set(all.flatMap((style) => style.occasion))].sort(),
     sale: all.some((style) => style.listPaise > 0),
   };
-  return { styles: rows, facets };
+  return { styles: group ? byDesign(rows, { picks: settings.shop?.railPieces || [], sort }) : rows, facets };
 }
 
 /** One style with the pieces it pairs with (live, in stock). */
@@ -149,14 +195,14 @@ export async function shopStyle({ tenantId, code }) {
 }
 
 /** Search the live collection. Each word scores where it is found; best first. */
-export async function shopSearch({ tenantId, q }) {
+export async function shopSearch({ tenantId, q, group = false }) {
   const words = String(q || "")
     .toLowerCase()
     .split(/[^a-z0-9-]+/)
     .filter((word) => word.length >= 2)
     .slice(0, 6);
   if (!words.length) return { styles: [] };
-  const { list } = await liveStyles({ tenantId });
+  const { settings, list } = await liveStyles({ tenantId });
   const score = (style) =>
     words.reduce((sum, word) => {
       const stem = word.replace(/(es|s)$/, "");
@@ -177,7 +223,8 @@ export async function shopSearch({ tenantId, q }) {
     .sort((a, b) => b.score - a.score || Number(b.style.inStock) - Number(a.style.inStock))
     .slice(0, 48)
     .map((row) => row.style);
-  return { styles };
+  // Grouped, a design shows its best-matching colour ("black dress" finds the black one), the colours inside.
+  return { styles: group ? byDesign(styles, { picks: settings.shop?.railPieces || [], sort: "match" }) : styles };
 }
 
 /** The size chart for a category (Settings > Website), else the first chart. */

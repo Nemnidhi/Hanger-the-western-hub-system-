@@ -57,8 +57,8 @@ export function createShopRouter({ config, services }) {
   router.get("/api/shop/info", route(async (req, res) => res.json(await shopInfo({ tenantId, razorpayReady, demo: config.DEMO_MODE }))));
 
   router.get("/api/shop/catalog", route(async (req, res) => {
-    const query = z.object({ category: z.string().max(40).default(""), size: z.string().max(12).default(""), occasion: z.string().max(40).default(""), sale: z.string().optional(), sort: z.enum(["new", "price_low", "price_high"]).default("new") }).parse(req.query);
-    res.json(await shopCatalog({ tenantId, ...query, sale: query.sale === "1" }));
+    const query = z.object({ category: z.string().max(40).default(""), size: z.string().max(12).default(""), occasion: z.string().max(40).default(""), sale: z.string().optional(), sort: z.enum(["new", "price_low", "price_high"]).default("new"), group: z.string().optional() }).parse(req.query);
+    res.json(await shopCatalog({ tenantId, ...query, sale: query.sale === "1", group: query.group === "1" }));
   }));
 
   router.get("/api/shop/styles/:code", route(async (req, res) => res.json(await shopStyle({ tenantId, code: req.params.code }))));
@@ -130,7 +130,7 @@ export function createShopRouter({ config, services }) {
     });
   }));
 
-  router.get("/api/shop/search", route(async (req, res) => res.json(await shopSearch({ tenantId, q: String(req.query.q || "").slice(0, 100) }))));
+  router.get("/api/shop/search", route(async (req, res) => res.json(await shopSearch({ tenantId, q: String(req.query.q || "").slice(0, 100), group: req.query.group === "1" }))));
 
   // ---- The fitting room ----------------------------------------------------------------------------
   router.get("/api/shop/fitting", route(async (req, res) => res.json(await fittingRoom({ tenantId, config }))));

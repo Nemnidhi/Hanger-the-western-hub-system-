@@ -33,10 +33,10 @@ export async function generateMetadata(): Promise<Metadata> {
 export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: "#fbf7f2" };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const [info, catalog] = await Promise.all([getInfo(), getCatalog()]);
+  const [info, catalog] = await Promise.all([getInfo(), getCatalog({ group: "1" })]);
   const brand = brandOf(info);
   const facets = catalog?.facets;
-  // Every category and how many pieces it has (the same count the shop page shows), most first.
+  // Every category and how many designs it has (the same count the shop page shows), most first.
   const counts = new Map<string, number>();
   for (const style of catalog?.styles || []) if (style.category) counts.set(style.category, (counts.get(style.category) || 0) + 1);
   const menuCategories = [...counts].map(([key, count]) => ({ key, count })).sort((a, b) => b.count - a.count);

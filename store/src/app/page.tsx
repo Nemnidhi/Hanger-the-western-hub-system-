@@ -17,7 +17,7 @@ export const revalidate = 60;
 const SHOW_TRY_THE_LOOK = false;
 
 export default async function Home() {
-  const [catalog, info, showcase] = await Promise.all([getCatalog({ sort: "new" }), getInfo(), getShowcase()]);
+  const [catalog, info, showcase] = await Promise.all([getCatalog({ sort: "new", group: "1" }), getInfo(), getShowcase()]);
   const styles = catalog?.styles || [];
   const inStock = styles.filter((style) => style.inStock);
   const rail = inStock.filter((style) => style.images[0]).slice(0, 3);

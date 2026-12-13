@@ -24,7 +24,7 @@ export async function generateMetadata({ searchParams }: { searchParams: Promise
 
 export default async function Shop({ searchParams }: { searchParams: Promise<Params> }) {
   const params = await searchParams;
-  const catalog = await getCatalog({ category: params.category, size: params.size, occasion: params.occasion, sale: params.sale, sort: params.sort });
+  const catalog = await getCatalog({ category: params.category, size: params.size, occasion: params.occasion, sale: params.sale, sort: params.sort, group: "1" });
   const styles = catalog?.styles || [];
   const facets = catalog?.facets;
   const link = (changes: Partial<Params>) => {
@@ -39,7 +39,9 @@ export default async function Shop({ searchParams }: { searchParams: Promise<Par
       {params.category && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: ldJson(breadcrumbs(siteUrl(), [{ name: "Shop", path: "/shop" }, { name: heading, path: `/shop?category=${encodeURIComponent(params.category)}` }])) }} />}
       <TrackList id={params.category || params.occasion || (params.sale ? "sale" : "shop")} name={heading} items={styles.map((style) => gaItem({ code: style.code, name: style.name, category: style.category, colour: style.colour, pricePaise: style.pricePaise }))} />
       <div className="shop-head">
-        <div className="eyebrow">{styles.length} pieces</div>
+        <div className="eyebrow">
+          {styles.length} {styles.length === 1 ? "design" : "designs"}
+        </div>
         <h1>{params.sale ? <em>{heading}</em> : heading}</h1>
       </div>
       <div className="filters" aria-label="Filters">
