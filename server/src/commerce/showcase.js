@@ -227,7 +227,10 @@ async function modelOutline(config, file, out) {
   if (known !== undefined) return known;
   const outliner = (modelOutline.make || outlinerFromConfig)(config);
   if (!outliner) return null;
-  const points = await outliner.outline(file).catch(() => undefined);
+  // Gemini now and then answers with an outline that is no use (the tracksuit's first answer, 12-16) and
+  // gets it right when asked again: once more, then the copy is made without one.
+  let points = await outliner.outline(file).catch(() => undefined);
+  if (points === null) points = await outliner.outline(file).catch(() => undefined);
   if (points === undefined) return null;
   await writeFile(saved, JSON.stringify(points)).catch(() => {});
   return points;

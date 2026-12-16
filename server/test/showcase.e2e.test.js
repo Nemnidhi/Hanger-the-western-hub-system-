@@ -627,6 +627,21 @@ test("a white piece on a white wall: the model's outline from Gemini keeps the c
     await clearImage(config, url, { frame: true });
     assert.equal(calls, 1);
     assert.equal(kept(await sharp(made).raw().toBuffer({ resolveWithObject: true }), 300, 300), 255);
+    // An answer that is no use (null) is asked once more; a second miss is kept, and not asked again.
+    for (const [answers, kept, asked] of [[[null, figure], figure, 2], [[null, null], null, 2]]) {
+      await rm(made, { force: true });
+      await rm(outline, { force: true });
+      let n = 0;
+      setOutliner(() => ({ async outline() { return answers[n++]; } }));
+      await clearImage(config, url, { frame: true });
+      assert.equal(n, asked);
+      assert.deepEqual(JSON.parse(await readFile(outline, "utf8")), kept);
+    }
+    await rm(made, { force: true });
+    await rm(outline, { force: true });
+    await rm(`${made}.none`, { force: true });
+    setOutliner(() => ({ async outline() { return figure; } }));
+    await clearImage(config, url, { frame: true });
     // The hourly recheck measures it with the same outline: the white shirt is not taken for a patch of wall.
     const done = await recheckCopies({ config });
     assert.equal(done.removed, 0);
