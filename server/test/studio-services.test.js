@@ -127,6 +127,14 @@ test("Product photos with no model: a co-ord's top and bottom each alone and a c
   assert.match(productPrompt({ part: "top" }), /only the TOP[\s\S]*Leave out the bottom[\s\S]*No model, no hanger/);
   assert.match(productPrompt({ part: "bottom", hasBack: true }), /first photo: the front[\s\S]*only the BOTTOM/);
   assert.match(productPrompt({ part: "detail", notes: "gold buttons" }), /close-up[\s\S]*texture[\s\S]*gold buttons/);
+  // The piece alone follows what staff said it is: a cardigan comes without the wearer's trousers (CRD-005).
+  assert.match(productPrompt({ part: "piece", piece: "layer" }), /worn by someone[\s\S]*only the outer layer for sale[\s\S]*Leave out the top under it, the trousers/);
+  assert.match(productPrompt({ part: "piece", piece: "top" }), /only the TOP for sale[\s\S]*Leave out the trousers/);
+  assert.match(productPrompt({ part: "piece", piece: "bottom" }), /only the BOTTOM for sale/);
+  assert.match(productPrompt({ part: "piece", piece: "dress" }), /only the DRESS for sale/);
+  for (const piece of ["set", ""]) assert.match(productPrompt({ part: "piece", piece }), /the WHOLE piece exactly as sold/, "a set (or no type) keeps every garment");
+  const { modelPrompt } = await import("../src/studio/gemini.js");
+  assert.match(modelPrompt({ pose: "34turn" }), /standing still[\s\S]*both feet planted[\s\S]*true-to-life body proportions/);
 
   // The Gemini client sends the product prompt with the photos.
   let sent;

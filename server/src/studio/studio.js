@@ -501,7 +501,7 @@ export function createStudioHandlers({ config, services }) {
           const images = [await readSource(config, job.sources[0])];
           if (job.sources[1]) images.push(await readSource(config, job.sources[1]));
           made = output.kind === "product"
-            ? await studioGemini.product({ images, part: output.part || "top", notes: job.notes, colour: job.draft?.colour || "" })
+            ? await studioGemini.product({ images, part: output.part || "top", notes: job.notes, colour: job.draft?.colour || "", piece: job.pieceType || "" })
             : await studioGemini.model({ images, pose: output.pose || "standing", notes: job.notes, look: settings.studio?.modelLook || "", colour: job.draft?.colour || "", piece: job.pieceType || "", styling: job.styling || "", guide: settings.studio?.styleGuide || "" });
         } else {
           made = await studioImages.render({ image: source, kind: output.kind, backdrop: settings.studio?.backdrop, pose: output.pose || "standing" });

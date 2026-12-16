@@ -404,13 +404,14 @@ test("bulk import: one picture showing a design in three colours makes three pie
 test("the rail never hangs a model photo: a piece with only model photos stays off until its piece-alone photo is made, then hangs that", async () => {
   const jpeg = await sharp({ create: { width: 400, height: 500, channels: 3, background: "#777777" } }).jpeg().toBuffer();
   const parts = [];
+  const pieces = [];
   const services = {
     ...createServices(config),
     studioImages: fakeImages,
     studioGemini: {
       name: "gemini",
       async model() { return { buffer: jpeg, mediaType: "image/jpeg" }; },
-      async product({ part }) { parts.push(part); return { buffer: jpeg, mediaType: "image/jpeg" }; },
+      async product({ part, piece }) { parts.push(part); pieces.push(piece); return { buffer: jpeg, mediaType: "image/jpeg" }; },
     },
     copywriter: fakeCopywriter,
   };
@@ -424,7 +425,7 @@ test("the rail never hangs a model photo: a piece with only model photos stays o
 
   // A bulk-import piece with only model photos, put live with stock.
   const photo = await upload(baseUrl, client);
-  const started = await client("/api/studio/jobs", { method: "POST", body: { images: [photo], plain: false, extras: { model: true, modelCount: 1, modelEngine: "gemini" }, draft: { sizes: ["FREE"] } } });
+  const started = await client("/api/studio/jobs", { method: "POST", body: { images: [photo], plain: false, pieceType: "layer", extras: { model: true, modelCount: 1, modelEngine: "gemini" }, draft: { sizes: ["FREE"] } } });
   assert.equal(started.status, 201, JSON.stringify(started.data));
   await drain(app.handlers, { now });
   const style = await Style.findOne({ tenantId: config.TENANT_ID });
@@ -442,6 +443,7 @@ test("the rail never hangs a model photo: a piece with only model photos stays o
   assert.equal((await client(`/api/studio/jobs/${started.data.job._id}/piece`, { method: "POST", body: {} })).status, 409, "not twice");
   await drain(app.handlers, { now });
   assert.deepEqual(parts, ["piece"]);
+  assert.deepEqual(pieces, ["layer"], "Gemini is told what the piece is (a cardigan comes without the wearer's trousers)");
   const after = await Style.findById(style._id).lean();
   const pieceUrl = after.images.at(-1);
   assert.match(pieceUrl, /product-piece/);

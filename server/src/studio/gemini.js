@@ -10,7 +10,8 @@ import { RetryableError } from "../jobs/queue.js";
 // Poses with some life in them (a lookbook, not a passport photo), each keeping the garment in view.
 const POSE_WORDS = {
   standing: "standing tall and at ease, weight on one leg, shoulders relaxed, one hand lightly at her side and the other resting near the hip, facing the camera",
-  "34turn": "turned three-quarters to the side with an easy, confident posture, looking at the camera",
+  // (standing still: "turned" alone gave a twisted mid-step with legs too long and crossed, CRD-005)
+  "34turn": "standing still, body turned three-quarters to the side, both feet planted on the floor and her weight evenly balanced, an easy, confident posture, looking at the camera",
   walkingforward: "walking towards the camera mid-stride with energy, arms moving naturally",
   handinpocket: "one hand on the hip, the other relaxed, a confident, playful stance",
   overtheshoulder: "turned away and looking back over the shoulder with a smile",
@@ -49,6 +50,7 @@ export function modelPrompt({ pose = "standing", hasBack = false, notes = "", lo
     `Create a photorealistic, high-end fashion e-commerce photo, the kind a premium Indian fashion label puts on its website, of this exact garment worn by ${look || DEFAULT_LOOK}, full length, ${POSE_WORDS[pose] || POSE_WORDS.standing}.`,
     `Keep the garment exactly as in the reference: the same colour${colour ? ` (${colour})` : ""}, print or pattern, fabric texture, neckline, sleeves, length, buttons, trims and fit. Do not add or remove any detail.`,
     "The model looks alive and engaging, not stiff or blank: a natural expression, relaxed hands, good posture. Nothing that hides the garment.",
+    "Natural, true-to-life body proportions and anatomy: legs, arms, hands and feet in proportion to her height, hips and shoulders lined up naturally, her weight balanced on her feet. Never twisted, stretched or off balance.",
     `The shop's styling guide, for everything the piece itself does not decide (the shoes, any other garment, jewellery): ${guide || DEFAULT_STYLE_GUIDE}`,
     styling ? `Styling for this photo, from the shop (it comes first: follow it exactly for the other garments and the shoes): ${styling}` : "",
     "The whole figure from head to toe, centred, with a little white space above the head and below the feet.",
@@ -64,9 +66,18 @@ const PART_WORDS = {
   bottom: "only the BOTTOM (the lower garment: trousers, skirt, shorts or palazzo). Leave out the top completely",
 };
 
+// "The piece alone" by what staff said the piece is: the shop's photo may be someone wearing it with
+// other clothes, and "the whole piece" alone gave a cardigan with the wearer's trousers (CRD-005).
+const PIECE_ALONE = {
+  top: "only the TOP for sale (the upper garment). Leave out the trousers, skirt, jeans or anything else worn with it, and any other garment in the reference",
+  layer: "only the outer layer for sale (the jacket, cardigan, shrug or cape). Leave out the top under it, the trousers, skirt or jeans, and any other garment in the reference",
+  bottom: "only the BOTTOM for sale (the trousers, jeans, skirt or shorts). Leave out the top and any other garment in the reference",
+  dress: "only the DRESS for sale, on its own. Leave out any jacket, shrug or other garment in the reference",
+};
+
 /** The prompt for a product photo with no model: one part of a set on its own, or a close-up. */
-export function productPrompt({ part = "top", hasBack = false, notes = "", colour = "" }) {
-  const reference = `The reference photo${hasBack ? "s show" : " shows"} clothing from a women's fashion boutique${hasBack ? " (first photo: the front, second: the back)" : ""}, photographed by the shop on a hanger or laid flat.`;
+export function productPrompt({ part = "top", hasBack = false, notes = "", colour = "", piece = "" }) {
+  const reference = `The reference photo${hasBack ? "s show" : " shows"} clothing from a women's fashion boutique${hasBack ? " (first photo: the front, second: the back)" : ""}, photographed by the shop on a hanger, laid flat, or worn by someone.`;
   const keep = "Keep everything exactly as in the reference: the same colour and shade, print or pattern, fabric texture and knit, buttons, braid, embroidery, trims, pockets, collar, zip and proportions. Do not add, remove or restyle any detail.";
   const lines = part === "detail"
     ? [
@@ -77,7 +88,7 @@ export function productPrompt({ part = "top", hasBack = false, notes = "", colou
       ]
     : [
         reference,
-        `Create a clean e-commerce product photo of ${PART_WORDS[part] || PART_WORDS.top}.`,
+        `Create a clean e-commerce product photo of ${(part === "piece" && PIECE_ALONE[piece]) || PART_WORDS[part] || PART_WORDS.top}.`,
         "Show it front-on, neatly shaped as if on an invisible mannequin (ghost mannequin), the whole garment in frame and centred, smoothed of creases, on a plain pure white background with a soft natural shadow.",
         keep,
         "No model, no hanger, no clips, no hands, no visible mannequin, nothing else from the reference photo. Accurate colour under soft even studio light. No text, no logos, no watermark.",
@@ -123,8 +134,8 @@ export function geminiFromConfig(config, fetchImpl = fetch) {
       return generate(modelPrompt({ pose, hasBack: images.length > 1, notes, look, colour, piece, styling, guide }), images);
     },
     /** A product photo with no model: part "top" / "bottom" of a set on its own, or "detail" (a close-up). */
-    product({ images, part = "top", notes = "", colour = "" }) {
-      return generate(productPrompt({ part, hasBack: images.length > 1, notes, colour }), images);
+    product({ images, part = "top", notes = "", colour = "", piece = "" }) {
+      return generate(productPrompt({ part, hasBack: images.length > 1, notes, colour, piece }), images);
     },
     /** "Add colours": `base` (the shop's photo) recoloured to the colourway in `swatch` (the supplier's box). */
     recolour({ base, swatch, colour, accent = "", alone = false }) {
