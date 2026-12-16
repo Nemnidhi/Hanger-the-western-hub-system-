@@ -615,6 +615,11 @@ export async function googleFeed({ tenantId, siteUrl }) {
   const brand = settings.brandName;
   // Pieces kept out of Google Shopping and ads (another brand's logo in the photo) are not in the feed.
   const off = new Set((await Style.find({ tenantId, adsOff: true }, { code: 1 }).lean()).map((row) => row.code));
+  // What delivery costs on this piece bought alone, as checkout charges it (orders.js): the shop's charge,
+  // free from the free-delivery amount up. Google checks it against checkout; "free" on every piece
+  // while checkout added the charge would get the pieces disapproved.
+  const delivery = settings.delivery || {};
+  const deliveryOn = (paise) => (!delivery.chargePaise || (delivery.freeAbovePaise > 0 && paise >= delivery.freeAbovePaise) ? 0 : delivery.chargePaise);
   const items = list.filter((style) => !off.has(style.code)).flatMap((style) =>
     style.sizes.map((size) => {
       const fields = [
@@ -643,7 +648,7 @@ export async function googleFeed({ tenantId, siteUrl }) {
         ["g:shipping", ""],
       ].filter(([key, value]) => key === "g:shipping" || value);
       const body = fields
-        .map(([key, value]) => (key === "g:shipping" ? "<g:shipping><g:country>IN</g:country><g:price>0.00 INR</g:price></g:shipping>" : `<${key}>${xml(value)}</${key}>`))
+        .map(([key, value]) => (key === "g:shipping" ? `<g:shipping><g:country>IN</g:country><g:price>${money(deliveryOn(size.pricePaise))}</g:price></g:shipping>` : `<${key}>${xml(value)}</${key}>`))
         .join("");
       return `<item>${body}</item>`;
     }),

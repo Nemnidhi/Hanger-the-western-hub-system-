@@ -17,17 +17,23 @@ export function exchangeDays(info: ShopInfo | null | undefined): number {
   return found ? Number(found[1]) : 2;
 }
 
-/** Each offer's shipping (India-wide, the owner's delivery charge) and exchange terms. */
-export function offerTerms(info: ShopInfo | null | undefined) {
+/**
+ * Each offer's shipping (India-wide) and exchange terms. The delivery charge is what checkout adds on
+ * this piece bought alone: the owner's charge, free from the free-delivery amount up (as the feed says).
+ */
+export function offerTerms(info: ShopInfo | null | undefined, pricePaise = 0) {
   const days = deliveryDays(info);
+  const charge = info?.deliveryPaise || 0;
+  const freeFrom = info?.freeDeliveryAbovePaise || 0;
+  const deliveryPaise = !charge || (freeFrom > 0 && pricePaise >= freeFrom) ? 0 : charge;
   return {
     shippingDetails: {
       "@type": "OfferShippingDetails",
-      shippingRate: { "@type": "MonetaryAmount", value: ((info?.deliveryPaise || 0) / 100).toFixed(2), currency: "INR" },
+      shippingRate: { "@type": "MonetaryAmount", value: (deliveryPaise / 100).toFixed(2), currency: "INR" },
       shippingDestination: { "@type": "DefinedRegion", addressCountry: "IN" },
       deliveryTime: {
         "@type": "ShippingDeliveryTime",
-        handlingTime: { "@type": "QuantitativeValue", minValue: 0, maxValue: 1, unitCode: "DAY" },
+        handlingTime: { "@type": "QuantitativeValue", minValue: 1, maxValue: 2, unitCode: "DAY" },
         transitTime: { "@type": "QuantitativeValue", minValue: days.min, maxValue: days.max, unitCode: "DAY" },
       },
     },

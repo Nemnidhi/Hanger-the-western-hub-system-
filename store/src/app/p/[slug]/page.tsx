@@ -43,7 +43,6 @@ export default async function ProductPage({ params, searchParams }: Props) {
   const look = (await getShowcase(style.code)).looks.find((row) => row.key === style.code && ringCount(row) > 1);
 
   // Google's product data: one offer per size, in stock or not, with the delivery and exchange terms.
-  const terms = offerTerms(info);
   const crumbs = breadcrumbs(siteUrl(), [
     { name: "Shop", path: "/shop" },
     { name: titleCase(style.category), path: `/shop?category=${encodeURIComponent(style.category)}` },
@@ -74,7 +73,7 @@ export default async function ProductPage({ params, searchParams }: Props) {
         price: (size.pricePaise / 100).toFixed(2),
         availability: size.inStock ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
         itemCondition: "https://schema.org/NewCondition",
-        ...terms,
+        ...offerTerms(info, size.pricePaise),
       },
     })),
   };

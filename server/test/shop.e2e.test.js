@@ -344,4 +344,11 @@ test("the Google product feed lists every size with availability, the sale price
   assert.match(text, /<g:price>2499.00 INR<\/g:price><g:sale_price>1999.00 INR<\/g:sale_price>/);
   assert.match(text, /<link>https:\/\/store.hanger.test\/p\/drs-001\?size=S<\/link>/);
   assert.ok(!text.includes("TOP-002"));
+  // Delivery as checkout charges it on the piece alone: free without a charge set...
+  assert.match(text, /<g:id>DRS-001-S<\/g:id>[\s\S]*?<g:shipping><g:country>IN<\/g:country><g:price>0.00 INR<\/g:price><\/g:shipping>/);
+  // ...the charge below the free-delivery amount, free from it up.
+  await Settings.updateOne({ tenantId: config.TENANT_ID }, { $set: { "delivery.chargePaise": 8000, "delivery.freeAbovePaise": 200000 } });
+  const priced = await (await fetch(`${baseUrl}/feeds/google-products.xml`)).text();
+  assert.match(priced, /<g:id>DRS-001-S<\/g:id>[\s\S]*?<g:shipping><g:country>IN<\/g:country><g:price>80.00 INR<\/g:price>/, "₹1,999 on sale: under ₹2,000");
+  assert.match(priced, /<g:id>JKT-001-S<\/g:id>[\s\S]*?<g:shipping><g:country>IN<\/g:country><g:price>0.00 INR<\/g:price>/, "₹2,499: free");
 });
