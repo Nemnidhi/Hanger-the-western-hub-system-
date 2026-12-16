@@ -9,6 +9,8 @@ import { shopCatalog } from "./shop.js";
 import { mediaBase, mediaFile } from "../studio/studio.js";
 import { raiseAlert, resolveAlert } from "../alerts/alerts.js";
 import { PATCH } from "./clear.js";
+import { outlinerFromConfig } from "../studio/outline.js";
+import { readFile } from "node:fs/promises";
 
 // The website's home page showcase: "the rail" (the pieces in stock hanging side by side on one rail,
 // from the photo studio's cut-outs, which keep the hanger) and "Try the Look" (the AI model photos
@@ -119,10 +121,10 @@ export async function whenCopiesMade() {
 }
 
 /** makeClear (clear.js) on a thread of its own; settles when the thread ends, with what it reported ({} if nothing). */
-function makeClearOffThread(file, out, none, frame, check = "") {
+function makeClearOffThread(file, out, none, frame, check = "", guard = null) {
   return new Promise((resolve) => {
     let made = {};
-    const worker = new Worker(new URL("./clear-worker.js", import.meta.url), { workerData: { file, out, none, frame, check } });
+    const worker = new Worker(new URL("./clear-worker.js", import.meta.url), { workerData: { file, out, none, frame, check, guard } });
     worker.on("message", (message) => (made = message || {}));
     worker.on("error", () => {});
     worker.on("exit", () => resolve(made));
@@ -170,12 +172,14 @@ export async function recheckCopies({ config }) {
     const checked = await stat(marker).catch(() => null);
     if (!made || (checked && checked.mtimeMs >= made.mtimeMs)) continue;
     done.checked++;
-    const { patch } = await makeClearOffThread("", "", "", false, out);
+    // (a ring copy keeps the outline it was made with, measured and remade with it; the recheck never asks Gemini for a new one)
+    const guard = match[1] === "frame-v1" ? await readFile(`${out}.outline.json`, "utf8").then((text) => JSON.parse(text), () => null) : null;
+    const { patch } = await makeClearOffThread("", "", "", false, out, guard);
     if (patch >= PATCH) {
       const source = [".jpg", ".jpeg", ".png", ".webp"].map((ext) => `${match[2]}${ext}`).find((file) => names.has(file));
       if (!source) continue;
       const none = `${out}.none`;
-      const again = await makeClearOffThread(path.join(dir, source), out, none, match[1] === "frame-v1");
+      const again = await makeClearOffThread(path.join(dir, source), out, none, match[1] === "frame-v1", "", guard);
       if (await exists(none)) {
         await rm(out, { force: true });
         await reportPatch(config, source, name, again?.patch || patch);
@@ -212,6 +216,27 @@ async function clearPending(config, url, { frame = false } = {}) {
 }
 
 /**
+ * The model's rough outline in a ring photo (studio/outline.js), so its see-through copy never cuts into
+ * a white piece on the white wall. Asked of Gemini once per photo and kept beside the copy
+ * (<copy>.outline.json, "null" when its answer was no usable outline); without a Gemini key, or when
+ * Gemini does not answer (nothing kept then), the copy is made as before.
+ */
+async function modelOutline(config, file, out) {
+  const saved = `${out}.outline.json`;
+  const known = await readFile(saved, "utf8").then((text) => JSON.parse(text), () => undefined);
+  if (known !== undefined) return known;
+  const outliner = (modelOutline.make || outlinerFromConfig)(config);
+  if (!outliner) return null;
+  const points = await outliner.outline(file).catch(() => undefined);
+  if (points === undefined) return null;
+  await writeFile(saved, JSON.stringify(points)).catch(() => {});
+  return points;
+}
+// (tests stand in their own outliner here)
+modelOutline.make = null;
+export const setOutliner = (make) => (modelOutline.make = make);
+
+/**
  * A see-through copy of a piece's photo on white, for pieces with no studio cut-out. Before this the
  * website laid the white photo on its grey wall with a "darken" blend, which hides the white but also
  * greys out any piece lighter than the wall: a cream or white piece went see-through. Here the backdrop
@@ -243,7 +268,7 @@ export async function clearImage(config, url, { wait = true, frame = false } = {
   if (await exists(none)) return "";
   if (!making.has(out)) {
     const work = (clearing = clearing
-      .then(() => makeClearOffThread(media.file, out, none, frame))
+      .then(async () => makeClearOffThread(media.file, out, none, frame, "", frame ? await modelOutline(config, media.file, out) : null))
       // (a photo the thread could not read at all gets the marker too: the rail never waits on it for good)
       .then(async (made) => ((await exists(out)) || (await exists(none)) ? reportPatch(config, media.name, name, made?.patch) : writeFile(none, "")))
       .catch(() => {})).finally(() => making.delete(out));

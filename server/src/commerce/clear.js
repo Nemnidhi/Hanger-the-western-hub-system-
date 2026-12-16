@@ -1,14 +1,18 @@
 import { rename, writeFile } from "node:fs/promises";
 import sharp from "sharp";
+import { outlineMask } from "../studio/outline.js";
 
 // The see-through copy itself (see clearImage in showcase.js). It runs on its own thread
 // (clear-worker.js): the flood fills are plain loops that would hold the shop's requests for
 // seconds at a time on the server's one processor.
 // With `frame` the copy keeps the photo's whole frame (a model photo in the ring stands where the
 // photo stood); without it, it is trimmed to the piece.
-export async function makeClear(file, out, none, { frame = false } = {}) {
+// With `guard` (the model's rough outline from Gemini, see studio/outline.js) nothing inside it is
+// cleared: a white piece on a white wall has no edge the colour steps can stop at.
+export async function makeClear(file, out, none, { frame = false, guard = null } = {}) {
   const { data, info } = await sharp(file).rotate().removeAlpha().resize({ width: 900, withoutEnlargement: true }).raw().toBuffer({ resolveWithObject: true });
   const { width: w, height: h } = info;
+  const protect = guard ? await outlineMask(guard, w, h) : null;
   // First as the photo is. A backdrop that is tinted (warm grey) or darker than studio white reads as
   // "colour" or "too dark" and nothing is cleared: then once more on a copy evened out to a neutral
   // white by the backdrop's own colour (the middle value of each channel along the photo's edges). The
@@ -19,12 +23,12 @@ export async function makeClear(file, out, none, { frame = false } = {}) {
   // the tint shows and leaves white islands (TOP-003's recoloured photos). Only the tint is taken off,
   // nothing brightened, and only islands of backdrop are taken from that try: what it clears where the
   // piece is on one side (a white shoulder against the white backdrop) stays, as the first try left it.
-  const first = findBackdrop(data, w, h);
+  const first = findBackdrop(data, w, h, { protect });
   const evened = first ? null : evenedOut(data, w, h);
-  let found = evened ? findBackdrop(evened, w, h, { floor: true }) : first;
+  let found = evened ? findBackdrop(evened, w, h, { floor: true, protect }) : first;
   if (found === first && first) {
     const balanced = tintRemoved(data, w, h);
-    const second = balanced ? findBackdrop(balanced, w, h) : null;
+    const second = balanced ? findBackdrop(balanced, w, h, { protect }) : null;
     if (second) first.cleared += backdropIslands(first, second.clear, w, h);
   }
   // A photo whose edges are not a plain backdrop (a room, a street): leave it to the blend.
@@ -57,8 +61,11 @@ export async function makeClear(file, out, none, { frame = false } = {}) {
   return { patch: made.patch, rescued };
 }
 
-/** The patch a see-through copy already made kept (leftoverPatch on the copy itself). */
-export async function measureCopy(file) {
+/**
+ * The patch a see-through copy already made kept (leftoverPatch on the copy itself). `guard`: the
+ * model's outline the copy was made with (a ring copy keeps its whole frame, so it lines up).
+ */
+export async function measureCopy(file, guard = null) {
   const { data, info } = await sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const { width: w, height: h } = info;
   const colour = Buffer.alloc(w * h * 3);
@@ -69,7 +76,7 @@ export async function measureCopy(file) {
     colour[i * 3 + 2] = data[i * 4 + 2];
     alpha[i] = data[i * 4 + 3];
   }
-  return { patch: leftoverPatch(colour, alpha, w, h) };
+  return { patch: leftoverPatch(colour, alpha, w, h, guard ? await outlineMask(guard, w, h) : null) };
 }
 
 /** Over this share of the photo, a patch of backdrop left behind shows as a white blotch on the website. */
@@ -77,7 +84,7 @@ export const PATCH = 0.003;
 
 /** Steps 2 to 4 on what findBackdrop found: the copy's colours and its see-through edge, and the patch left. */
 async function finish(found, data, w, h) {
-  const { clear, queue, grey, close, neighbours, at, lo, chroma } = found;
+  const { clear, queue, grey, close, neighbours, at, lo, chroma, protect } = found;
   let { cleared } = found;
   // 2. Enclosed gaps (between a sleeve and the body, between the legs): backdrop grey that no step above
   // could reach, if big enough to be a gap and not so big it could be a grey piece itself.
@@ -112,6 +119,8 @@ async function finish(found, data, w, h) {
     for (let k = 0; k < n0; k++) clear[queue[k]] = 1;
     cleared += n0;
   }
+  // Inside the model's outline nothing is backdrop, whichever step (or a rescue of a tinted corner) took it.
+  if (protect) for (let i = 0; i < w * h; i++) if (protect[i] && clear[i]) (clear[i] = 0), cleared--;
   // 3. The edge. Its pixels are part piece, part white backdrop (a light rim on the wall if kept as they
   // are): each takes the colour of the piece just inside it, and shows as much as it is not white.
   // Against a piece too pale to tell from the white, the edge is just pulled in a pixel.
@@ -167,7 +176,7 @@ async function finish(found, data, w, h) {
   // Softened inwards only: spread outwards, it would show the cleared white pixels as a faint rim.
   const edge = await sharp(alpha, { raw: { width: w, height: h, channels: 1 } }).blur(0.6).extractChannel(0).raw().toBuffer();
   for (let i = 0; i < w * h; i++) edge[i] = Math.min(edge[i], alpha[i]);
-  return { colour, edge, patch: leftoverPatch(colour, edge, w, h) };
+  return { colour, edge, patch: leftoverPatch(colour, edge, w, h, found.protect) };
 }
 
 /**
@@ -252,10 +261,11 @@ export function tintedCorners(found, w, h) {
  * and edged mostly by what was cleared (or the photo's edge) rather than by the piece. Studio white the
  * clearing could not reach shows on the website's wall as a white blotch beside the model (TOP-003);
  * over 0.3% of the photo, the shop is told (clearImage in showcase.js). 0 when there is none.
+ * Inside the model's outline (`protect`) light is her white piece, never a patch.
  */
-export function leftoverPatch(colour, alpha, w, h) {
+export function leftoverPatch(colour, alpha, w, h, protect = null) {
   const light = (i) => {
-    if (alpha[i] <= 200) return false;
+    if (alpha[i] <= 200 || protect?.[i]) return false;
     const r = colour[i * 3];
     const g = colour[i * 3 + 1];
     const b = colour[i * 3 + 2];
@@ -288,14 +298,16 @@ export function leftoverPatch(colour, alpha, w, h) {
 }
 
 /** Steps 1 to 1c on the pixels `px`: what is backdrop, or null when too little of it is (not a plain backdrop). */
-function findBackdrop(px, w, h, { floor = false } = {}) {
+function findBackdrop(px, w, h, { floor = false, protect = null } = {}) {
   const at = (i, c) => px[i * 3 + c];
+  // (inside the model's outline, when there is one, nothing is backdrop: no step walks into it)
+  const open = protect ? (i) => !protect[i] : () => true;
   const lo = (i) => Math.min(at(i, 0), at(i, 1), at(i, 2));
   const chroma = (i) => Math.max(at(i, 0), at(i, 1), at(i, 2)) - lo(i);
   // Only the studio white itself: a cream, ivory or off-white piece sits below this (its brightest
   // channel may reach 250, its weakest stays lower), so the clearing stops at its edge and never
   // walks into it through small steps, as the looser "pale" rule of onWhite does.
-  const pale = (i) => lo(i) >= 246 && chroma(i) <= 6;
+  const pale = (i) => open(i) && lo(i) >= 246 && chroma(i) <= 6;
   const near = (a, b) => Math.abs(at(a, 0) - at(b, 0)) <= 4 && Math.abs(at(a, 1) - at(b, 1)) <= 4 && Math.abs(at(a, 2) - at(b, 2)) <= 4;
   const clear = new Uint8Array(w * h);
   const queue = new Int32Array(w * h);
@@ -335,7 +347,7 @@ function findBackdrop(px, w, h, { floor = false } = {}) {
     }
     return max - min <= most;
   };
-  const soft = (i) => lo(i) >= 200 && chroma(i) <= 6 && smooth(i);
+  const soft = (i) => open(i) && lo(i) >= 200 && chroma(i) <= 6 && smooth(i);
   const gentle = (a, b) => Math.abs(at(a, 0) - at(b, 0)) <= 2 && Math.abs(at(a, 1) - at(b, 1)) <= 2 && Math.abs(at(a, 2) - at(b, 2)) <= 2;
   for (let head = 0; head < tail; head++) {
     const i = queue[head];
@@ -352,7 +364,7 @@ function findBackdrop(px, w, h, { floor = false } = {}) {
     if (x < 1 || x >= w - 1 || i < w || i >= w * (h - 1)) return false;
     return Math.abs(lo(i - 1) + lo(i + 1) - 2 * lo(i)) <= 3 && Math.abs(lo(i - w) + lo(i + w) - 2 * lo(i)) <= 3;
   };
-  const grey = (i) => lo(i) >= 150 && chroma(i) <= 4 && (smooth(i, 1, 6) || ramp(i));
+  const grey = (i) => open(i) && lo(i) >= 150 && chroma(i) <= 4 && (smooth(i, 1, 6) || ramp(i));
   const close = (a, b) => Math.abs(lo(a) - lo(b)) <= 6;
   for (let head = 0; head < tail; head++) {
     const i = queue[head];
@@ -376,7 +388,7 @@ function findBackdrop(px, w, h, { floor = false } = {}) {
     });
     const base = Math.min(...tint);
     const off = (i) => Math.max(...[0, 1, 2].map((c) => Math.abs(at(i, c) - lo(i) - (tint[c] - base))));
-    const ground = (i) => i >= top && lo(i) >= 150 && off(i) <= 10;
+    const ground = (i) => open(i) && i >= top && lo(i) >= 150 && off(i) <= 10;
     const step = (a, b) => Math.abs(lo(a) - lo(b)) <= 14;
     const floorFrom = tail;
     for (let x = 0; x < w; x++) {
@@ -411,7 +423,7 @@ function findBackdrop(px, w, h, { floor = false } = {}) {
     }
   }
   if (tail < w * h * 0.2) return null;
-  return { clear, queue, grey, close, neighbours, at, lo, chroma, cleared: tail };
+  return { clear, queue, grey, close, neighbours, at, lo, chroma, protect, cleared: tail };
 }
 
 /**

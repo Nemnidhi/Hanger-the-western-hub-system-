@@ -12,7 +12,9 @@ import { receiveStock } from "../src/commerce/stock.js";
 import { Alert, Location, Settings, StudioJob } from "../src/models/index.js";
 import { apiClient, clearCollections, connectTestDb, listen, testConfig } from "./helpers.js";
 import { mediaBase } from "../src/studio/studio.js";
-import { clearImage, showcase } from "../src/commerce/showcase.js";
+import { clearImage, recheckCopies, setOutliner, showcase } from "../src/commerce/showcase.js";
+import { usableOutline } from "../src/studio/outline.js";
+import { readFile } from "node:fs/promises";
 
 // The website home page's showcase: the rail of pieces (studio cut-outs with the hanger first) and
 // "Try the Look" (model photos staff chose, with the piece and what it pairs with).
@@ -563,6 +565,76 @@ test("a pale piece standing on a grey floor keeps its legs: the floor step does 
     assert.equal(alpha(340, 760), 255, "down to the hem");
   } finally {
     for (const file of [photo, made]) await rm(file, { force: true });
+  }
+});
+
+test("a white piece on a white wall: the model's outline from Gemini keeps the clearing out of her (SHT-003's shirt had a hole)", async () => {
+  // Gemini's outline is checked before it is trusted: enough points, in the photo, a sensible size.
+  const box = (top, left, bottom, right) => [
+    ...[0, 1, 2, 3].map((k) => [top, left + ((right - left) * k) / 3]),
+    ...[0, 1, 2].map((k) => [top + ((bottom - top) * (k + 1)) / 4, right]),
+    ...[0, 1, 2, 3].map((k) => [bottom, right - ((right - left) * k) / 3]),
+    ...[0, 1, 2].map((k) => [bottom - ((bottom - top) * (k + 1)) / 4, left]),
+  ].map(([y, x]) => [Math.round(y), Math.round(x)]);
+  assert.equal(usableOutline(box(188, 333, 975, 667)).length, 14);
+  assert.equal(usableOutline(box(188, 333, 975, 667).slice(0, 6)), null, "too few points");
+  assert.equal(usableOutline(box(500, 500, 520, 520)), null, "a dot, not a figure");
+  assert.equal(usableOutline(box(0, 0, 1000, 1000)), null, "the whole frame");
+  assert.equal(usableOutline([...box(188, 333, 975, 667).slice(1), [1200, 400]]), null, "a point outside the photo");
+
+  const dir = path.resolve(config.UPLOAD_DIR);
+  await mkdir(dir, { recursive: true });
+  const width = 600;
+  const height = 800;
+  // A white shirt as bright as the wall (a step of 3, no edge to stop at), blue jeans below.
+  const pixels = Buffer.alloc(width * height * 3);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      let rgb = [251, 250, 252];
+      if (x >= 200 && x < 400 && y >= 150 && y < 450) rgb = [248, 247, 249];
+      else if (x >= 220 && x < 380 && y >= 450 && y < 780) rgb = [70, 90, 140];
+      pixels.set(rgb, (y * width + x) * 3);
+    }
+  }
+  const files = ["test-white-shirt.jpg", "frame-v1-test-white-shirt.png", "frame-v1-test-white-shirt.png.outline.json", "clear-v2-test-white-shirt.png"].map((name) => path.join(dir, name));
+  const [photo, made, outline] = files;
+  const url = `${mediaBase(config)}/media/test-white-shirt.jpg`;
+  await sharp(pixels, { raw: { width, height, channels: 3 } }).png().toFile(photo.replace(/\.jpg$/, ".png"));
+  await sharp(photo.replace(/\.jpg$/, ".png")).jpeg({ quality: 100, chromaSubsampling: "4:4:4" }).toFile(photo);
+  await rm(photo.replace(/\.jpg$/, ".png"), { force: true });
+  let calls = 0;
+  try {
+    // Without an outline (no Gemini key: the rail's copies are never outlined) the shirt is cleared away.
+    await clearImage(config, url);
+    const bare = await sharp(files[3]).raw().toBuffer({ resolveWithObject: true });
+    const kept = (copy, x, y) => copy.data[(y * copy.info.width + x) * 4 + 3];
+    assert.ok(bare.info.height < 600, "only the jeans are left of her");
+
+    // Her outline as Gemini gives it: round the shirt, then in to the jeans and down them.
+    const figure = [[188, 333], [188, 500], [188, 667], [375, 667], [563, 667], [563, 633], [770, 633], [975, 633], [975, 500], [975, 367], [770, 367], [563, 367], [563, 333], [375, 333]];
+    assert.ok(usableOutline(figure));
+    setOutliner(() => ({ async outline() { calls++; return figure; } }));
+    await clearImage(config, url, { frame: true });
+    const copy = await sharp(made).raw().toBuffer({ resolveWithObject: true });
+    assert.equal(kept(copy, 30, 30), 0, "the wall cleared");
+    assert.equal(kept(copy, 300, 300), 255, "the shirt kept whole");
+    assert.equal(kept(copy, 225, 175), 255, "to near its edge");
+    assert.equal(kept(copy, 300, 700), 255, "the jeans kept");
+    assert.equal(calls, 1);
+    assert.deepEqual(JSON.parse(await readFile(outline, "utf8")), figure, "the outline kept beside the copy");
+    // Made again (a remake): the saved outline is used, Gemini is not asked twice.
+    await rm(made, { force: true });
+    await clearImage(config, url, { frame: true });
+    assert.equal(calls, 1);
+    assert.equal(kept(await sharp(made).raw().toBuffer({ resolveWithObject: true }), 300, 300), 255);
+    // The hourly recheck measures it with the same outline: the white shirt is not taken for a patch of wall.
+    const done = await recheckCopies({ config });
+    assert.equal(done.removed, 0);
+    assert.equal(done.remade, 0);
+    assert.ok(await stat(made), "the copy stays");
+  } finally {
+    setOutliner(null);
+    for (const file of [...files, ...[made, files[3]].flatMap((copy) => [`${copy}.checked`, `${copy}.none`])]) await rm(file, { force: true });
   }
 });
 
